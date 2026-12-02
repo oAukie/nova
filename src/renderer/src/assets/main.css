@@ -1,0 +1,862 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
+
+  --color-ink: #eef1f8;
+  --color-ink-dim: rgb(238 241 248 / 0.66);
+  --color-ink-faint: rgb(238 241 248 / 0.4);
+  --color-accent: var(--accent);
+  --color-accent-2: var(--accent-2);
+}
+
+:root {
+  /* Defaults; App.tsx overrides accent, tint, and tile size from Settings. */
+  --accent: #8b97ff;
+  --accent-2: #5fe3d6;
+  --tint: 0.4;
+  --tile-w: 108px;
+  --cover-w: 138px;
+  --glass-1: rgb(255 255 255 / 0.075);
+  --glass-2: rgb(255 255 255 / 0.035);
+  --hairline: rgb(255 255 255 / 0.085);
+  --hairline-strong: rgb(255 255 255 / 0.16);
+  color-scheme: dark;
+}
+:root[data-tiles='compact'] {
+  --tile-w: 94px;
+  --cover-w: 118px;
+}
+:root[data-tiles='large'] {
+  --tile-w: 124px;
+  --cover-w: 164px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  /* Transparent so the window's acrylic material shows through. */
+  background: transparent;
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+/* ---------- window shell ---------- */
+
+.app-shell {
+  /* Dark tint + soft accent glows layered over the acrylic blur. */
+  background:
+    radial-gradient(1100px 620px at 8% -12%, color-mix(in srgb, var(--accent) 24%, transparent), transparent 62%),
+    radial-gradient(900px 560px at 108% 112%, color-mix(in srgb, var(--accent-2) 14%, transparent), transparent 60%),
+    rgb(9 11 19 / var(--tint));
+  isolation: isolate;
+}
+/* Cursor spotlight, ambient part: a soft accent light that follows the mouse behind everything. */
+.app-shell::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(
+    640px circle at var(--mx, -9999px) var(--my, -9999px),
+    color-mix(in srgb, var(--accent) 15%, transparent),
+    transparent 62%
+  );
+}
+
+/* ---------- cursor spotlight on surfaces (.spot) ---------- */
+/* useSpotlight() sets --sx/--sy on the hovered .spot element. */
+.spot {
+  position: relative;
+}
+.spot::before,
+.spot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 260ms ease;
+}
+/* Soft light on the surface under the cursor (white core with an accent halo). */
+.spot::after {
+  background: radial-gradient(
+    260px circle at var(--sx, 50%) var(--sy, 50%),
+    rgb(255 255 255 / 0.12),
+    color-mix(in srgb, var(--accent) 10%, transparent) 40%,
+    transparent 70%
+  );
+}
+/* Edge highlight: a 1.5px ring that lights up nearest the cursor. */
+.spot::before {
+  padding: 1.5px;
+  background: radial-gradient(
+    220px circle at var(--sx, 50%) var(--sy, 50%),
+    color-mix(in srgb, var(--accent-2) 45%, white),
+    color-mix(in srgb, var(--accent) 70%, transparent) 35%,
+    transparent 75%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+.spot:hover::before,
+.spot:hover::after {
+  opacity: 1;
+}
+
+/* ---------- opening animation ---------- */
+
+.intro-backdrop {
+  --hole: 0px;
+  background: radial-gradient(ellipse 75% 65% at 50% 44%, #141a38 0%, #080a16 52%, #04050a 100%);
+  /* Fully solid while --hole is 0; as it grows, a soft-edged hole opens from the center. */
+  -webkit-mask-image: radial-gradient(circle at 50% 44%, transparent calc(var(--hole) - 240px), #000 var(--hole));
+  mask-image: radial-gradient(circle at 50% 44%, transparent calc(var(--hole) - 240px), #000 var(--hole));
+}
+.intro-streak {
+  position: absolute;
+  left: 0;
+  top: -1px;
+  height: 2px;
+  border-radius: 99px;
+  transform-origin: left center;
+  background: linear-gradient(90deg, #fff, var(--accent) 30%, color-mix(in srgb, var(--accent-2) 60%, transparent) 70%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.intro-dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 99px;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent);
+}
+.intro-dot.alt {
+  background: var(--accent-2);
+  box-shadow: 0 0 8px var(--accent-2);
+}
+.intro-bloom {
+  position: absolute;
+  width: 640px;
+  height: 640px;
+  margin: -320px 0 0 -320px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--accent) 55%, transparent) 0%,
+    color-mix(in srgb, var(--accent-2) 16%, transparent) 34%,
+    transparent 68%
+  );
+  pointer-events: none;
+}
+.intro-ring {
+  position: absolute;
+  width: 140px;
+  height: 140px;
+  margin: -70px 0 0 -70px;
+  border-radius: 50%;
+  border: 1.5px solid color-mix(in srgb, var(--accent-2) 75%, white);
+  box-shadow:
+    0 0 24px color-mix(in srgb, var(--accent) 70%, transparent),
+    inset 0 0 18px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.intro-ring.thin {
+  border-width: 1px;
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  box-shadow: none;
+}
+.intro-star {
+  position: absolute;
+  overflow: visible;
+  filter: drop-shadow(0 0 16px color-mix(in srgb, var(--accent) 85%, transparent))
+    drop-shadow(0 0 44px color-mix(in srgb, var(--accent-2) 45%, transparent));
+}
+.intro-word {
+  font-family: var(--font-display);
+  font-size: 66px;
+  font-weight: 300;
+  line-height: 1;
+  white-space: nowrap;
+}
+.intro-word > span {
+  background: linear-gradient(180deg, #ffffff 30%, color-mix(in srgb, var(--accent) 55%, white));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+}
+
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+/* ---------- glass surfaces ---------- */
+
+.glass {
+  background: linear-gradient(180deg, var(--glass-1), var(--glass-2));
+  border: 1px solid var(--hairline);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.06),
+    0 10px 30px -18px rgb(0 0 0 / 0.7);
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: var(--color-ink-dim);
+  transition:
+    background 160ms,
+    color 160ms;
+}
+.icon-btn:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: var(--color-ink);
+}
+
+.ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--color-ink-faint);
+  transition:
+    background 160ms,
+    color 160ms;
+}
+.ghost-btn:hover {
+  background: rgb(255 255 255 / 0.07);
+  color: var(--color-ink);
+}
+
+.kbd {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  background: rgb(255 255 255 / 0.04);
+  color: var(--color-ink-faint);
+}
+
+/* ---------- tiles ---------- */
+
+.grid-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--tile-w));
+  gap: 10px;
+}
+
+.grid-covers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, var(--cover-w));
+  gap: 14px;
+}
+
+.tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: var(--tile-w);
+  padding: 16px 8px 12px;
+  border-radius: 16px;
+  border: 1px solid transparent;
+  outline: none;
+  transition:
+    background 180ms,
+    border-color 180ms;
+}
+.tile:hover,
+.tile:focus-visible {
+  background: rgb(255 255 255 / 0.065);
+  border-color: var(--hairline);
+}
+.tile[data-match='true'] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.tile-icon {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 15px;
+  color: white;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.28),
+    inset 0 -8px 16px rgb(0 0 0 / 0.14),
+    0 8px 18px -8px var(--glow, transparent);
+  transition: box-shadow 220ms;
+}
+.tile:hover .tile-icon {
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.3),
+    inset 0 -8px 16px rgb(0 0 0 / 0.12),
+    0 10px 26px -6px var(--glow, transparent);
+}
+
+.tile-label {
+  max-width: 100%;
+  font-size: 12.5px;
+  line-height: 1.25;
+  color: var(--color-ink-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tile:hover .tile-label {
+  color: var(--color-ink);
+}
+
+.cover {
+  position: relative;
+  width: var(--cover-w);
+  aspect-ratio: 2 / 3;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  outline: none;
+  box-shadow: 0 16px 30px -18px rgb(0 0 0 / 0.9);
+  /* (::before/::after are used by the cursor spotlight, see .spot) */
+}
+.cover:hover,
+.cover:focus-visible,
+.cover[data-match='true'] {
+  border-color: color-mix(in srgb, var(--accent) 70%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent),
+    0 18px 40px -14px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+/* Real app icons sit bare on the glass with a soft shadow. */
+.app-icon {
+  object-fit: contain;
+  filter: drop-shadow(0 6px 12px rgb(0 0 0 / 0.42));
+  transition: filter 220ms;
+}
+.tile:hover .app-icon {
+  filter: drop-shadow(0 8px 18px rgb(0 0 0 / 0.5)) brightness(1.06);
+}
+
+.web-plate {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(180deg, #ffffff, #e9ecf4);
+  box-shadow:
+    inset 0 -2px 6px rgb(0 0 0 / 0.06),
+    0 8px 18px -8px rgb(0 0 0 / 0.55);
+}
+.web-plate img {
+  object-fit: contain;
+}
+
+/* Quick pulse when a tile is launched. */
+@keyframes launch-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 14px transparent;
+  }
+}
+.launching {
+  animation: launch-pulse 650ms ease-out;
+}
+
+.empty-slot {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 92px;
+  border-radius: 16px;
+  border: 1.5px dashed rgb(255 255 255 / 0.13);
+  color: var(--color-ink-faint);
+  font-size: 13px;
+  transition:
+    border-color 160ms,
+    color 160ms,
+    background 160ms;
+}
+.empty-slot:hover {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--color-ink);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+/* ---------- edit mode ---------- */
+
+.edit-section {
+  background: rgb(255 255 255 / 0.025);
+  border: 1px dashed rgb(255 255 255 / 0.1);
+}
+.section-title-input {
+  width: 260px;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--color-ink);
+  outline: none;
+  border: 1px solid transparent;
+}
+.section-title-input:hover {
+  border-color: var(--hairline);
+}
+.section-title-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  background: rgb(0 0 0 / 0.2);
+}
+.tile.editing,
+.cover.editing {
+  touch-action: none;
+}
+.tile.editing {
+  background: rgb(255 255 255 / 0.04);
+  border-color: var(--hairline);
+}
+.remove-badge {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 99px;
+  background: #3a3f52;
+  color: white;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.4);
+  transition: background 140ms;
+}
+.remove-badge:hover {
+  background: #e5484d;
+}
+.dragging {
+  cursor: grabbing;
+  transform: scale(1.05);
+  box-shadow: 0 24px 50px -16px rgb(0 0 0 / 0.8);
+  background: rgb(40 44 64 / 0.9);
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.add-tile,
+.add-cover {
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  border: 1.5px dashed rgb(255 255 255 / 0.13);
+  color: var(--color-ink-faint);
+  transition:
+    border-color 160ms,
+    color 160ms;
+}
+.add-tile {
+  width: var(--tile-w);
+  height: 104px;
+}
+.add-cover {
+  width: var(--cover-w);
+  aspect-ratio: 2 / 3;
+  border-radius: 14px;
+}
+.add-tile:hover,
+.add-cover:hover {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+  color: var(--color-ink);
+}
+.seg {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--color-ink-faint);
+}
+.seg-on {
+  background: rgb(255 255 255 / 0.12);
+  color: var(--color-ink);
+}
+
+/* ---------- dialogs & controls ---------- */
+
+.modal {
+  background: rgb(22 25 40 / 0.94);
+  border: 1px solid var(--hairline-strong);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.06),
+    0 30px 80px -20px rgb(0 0 0 / 0.75);
+  backdrop-filter: blur(24px);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: var(--color-ink);
+  background: rgb(255 255 255 / 0.07);
+  border: 1px solid var(--hairline);
+  transition:
+    background 160ms,
+    opacity 160ms;
+}
+.btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.12);
+}
+.btn:disabled {
+  opacity: 0.45;
+}
+.btn-primary {
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 70%, var(--accent-2)));
+  border-color: transparent;
+  color: #0b0d18;
+  font-weight: 600;
+}
+.btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 85%, white), var(--accent));
+}
+.btn-danger {
+  background: #e5484d;
+  border-color: transparent;
+  color: white;
+  font-weight: 600;
+}
+.btn-danger:hover:not(:disabled) {
+  background: #f2555a;
+}
+.btn-ghost-danger {
+  background: transparent;
+  border-color: transparent;
+  color: #ff8a94;
+}
+.btn-ghost-danger:hover:not(:disabled) {
+  background: rgb(229 72 77 / 0.14);
+}
+
+.input {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background: rgb(0 0 0 / 0.22);
+  border: 1px solid var(--hairline);
+  font-size: 13.5px;
+  color: var(--color-ink);
+  outline: none;
+  line-height: 36px;
+  transition: border-color 160ms;
+}
+.input:focus,
+.input:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 65%, transparent);
+}
+input.input::placeholder {
+  color: var(--color-ink-faint);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 99px;
+  font-size: 12px;
+  color: var(--color-ink-dim);
+  background: rgb(255 255 255 / 0.06);
+  border: 1px solid var(--hairline);
+  transition:
+    background 160ms,
+    color 160ms;
+}
+.chip:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.11);
+  color: var(--color-ink);
+}
+
+.picker-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 6px 10px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  transition:
+    background 140ms,
+    border-color 140ms;
+}
+.picker-cell:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.06);
+}
+.picker-cell:disabled {
+  opacity: 0.45;
+}
+.picker-on {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.picker-check {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: #0b0d18;
+}
+
+.big-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 26px 16px 22px;
+  border-radius: 16px;
+  background: rgb(255 255 255 / 0.04);
+  border: 1px solid var(--hairline);
+  transition:
+    background 160ms,
+    border-color 160ms;
+}
+.big-choice:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+/* Covers with real art hide their title + shade until hovered, focused, or selected in search. */
+.cover-reveal {
+  opacity: 0;
+  transition: opacity 180ms;
+}
+.cover:hover .cover-reveal,
+.cover:focus-visible .cover-reveal,
+.cover[data-match='true'] .cover-reveal,
+.cover.dragging .cover-reveal {
+  opacity: 1;
+}
+
+/* Game library picker (Add dialog) */
+.lib-cell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  text-align: left;
+  transition:
+    background 140ms,
+    border-color 140ms;
+}
+.lib-cell:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.06);
+}
+.lib-cell:disabled {
+  opacity: 0.4;
+}
+.lib-art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 8px 18px -10px rgb(0 0 0 / 0.8);
+}
+.cover-pick {
+  position: relative;
+  display: block;
+  width: 120px;
+  aspect-ratio: 2 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1.5px dashed rgb(255 255 255 / 0.16);
+  transition: border-color 160ms;
+}
+.cover-pick:hover {
+  border-color: color-mix(in srgb, var(--accent) 60%, transparent);
+}
+
+/* ---------- settings controls ---------- */
+
+.switch {
+  position: relative;
+  width: 38px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.14);
+  transition: background 180ms;
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  background: #dfe3ee;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.switch[aria-checked='true'] {
+  background: var(--accent);
+}
+.switch[aria-checked='true']::after {
+  transform: translateX(16px);
+  background: white;
+}
+
+.range {
+  appearance: none;
+  height: 4px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, rgb(255 255 255 / 0.12), rgb(255 255 255 / 0.32));
+  outline: none;
+}
+.range::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  background: white;
+  border: 3px solid var(--accent);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
+  cursor: pointer;
+}
+
+select.input {
+  appearance: none;
+  padding-right: 30px;
+  background-image: linear-gradient(45deg, transparent 50%, rgb(238 241 248 / 0.6) 50%),
+    linear-gradient(135deg, rgb(238 241 248 / 0.6) 50%, transparent 50%);
+  background-position:
+    calc(100% - 16px) 16px,
+    calc(100% - 11px) 16px;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  background-color: rgb(0 0 0 / 0.22);
+}
+select.input option {
+  background: #1a1d2e;
+}
+
+/* ---------- stats bars ---------- */
+
+.meter {
+  height: 5px;
+  border-radius: 99px;
+  background: rgb(255 255 255 / 0.07);
+  overflow: hidden;
+}
+.meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: background 400ms;
+}
+/* Heavy load (85%+) turns the bar warm. */
+.meter > span.hot {
+  background: linear-gradient(90deg, #f0a35e, #ff6b6b);
+}
+
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--accent-2);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-2) 60%, transparent);
+  animation: live-pulse 2s ease-out infinite;
+}
+@keyframes live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-2) 55%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+/* "Saved" note that fades out after each notes save (re-keyed per save). */
+.saved-flash {
+  animation: saved-flash 1.8s ease-out forwards;
+}
+@keyframes saved-flash {
+  0%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---------- scrollbars ---------- */
+
+.scroll-area {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.scroll-area::-webkit-scrollbar {
+  width: 8px;
+}
+.scroll-area::-webkit-scrollbar-thumb {
+  background: rgb(255 255 255 / 0.1);
+  border-radius: 99px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.scroll-area::-webkit-scrollbar-thumb:hover {
+  background: rgb(255 255 255 / 0.18);
+  background-clip: content-box;
+}
+
+input,
+textarea {
+  user-select: text;
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 45%, transparent);
+}

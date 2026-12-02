@@ -1,0 +1,407 @@
+import { useEffect, useState } from 'react'
+import { AlertCircle, Check, Download, FolderOpen, Sparkles, Upload } from 'lucide-react'
+import type { AppInfo, BackupSummary, Settings } from '@shared/types'
+import { HOTKEY_CHOICES, TINT_RANGE, type FullSettings } from '@shared/settings'
+import { Modal } from './Modal'
+import { ACCENTS } from '../lib/visuals'
+
+interface Props {
+  open: boolean
+  settings: FullSettings
+  onChange: (patch: Partial<Settings>) => void
+  onClose: () => void
+  onPreviewIntro: () => void
+}
+
+function Section({
+  title,
+  children
+}: {
+  title: string
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <section className="border-b border-white/[0.06] py-4 first:pt-1 last:border-0">
+      <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-faint">
+        {title}
+      </h3>
+      <div className="flex flex-col gap-3.5">{children}</div>
+    </section>
+  )
+}
+
+function Row({
+  label,
+  hint,
+  children
+}: {
+  label: string
+  hint?: React.ReactNode
+  children: React.ReactNode
+}): React.JSX.Element {
+  return (
+    <div className="flex items-center gap-4">
+      <div className="min-w-0 flex-1">
+        <div className="text-[13.5px] text-ink">{label}</div>
+        {hint && <div className="mt-0.5 text-[12px] leading-snug text-ink-faint">{hint}</div>}
+      </div>
+      <div className="flex shrink-0 items-center">{children}</div>
+    </div>
+  )
+}
+
+function Switch({
+  on,
+  onChange,
+  label
+}: {
+  on: boolean
+  onChange: (v: boolean) => void
+  label: string
+}): React.JSX.Element {
+  return (
+    <button
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      className="switch"
+      onClick={() => onChange(!on)}
+    />
+  )
+}
+
+function Segmented<T extends string>({
+  value,
+  options,
+  onChange
+}: {
+  value: T
+  options: { value: T; label: string }[]
+  onChange: (v: T) => void
+}): React.JSX.Element {
+  return (
+    <div className="flex rounded-lg bg-white/[0.05] p-0.5 text-[12.5px]">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          onClick={() => onChange(o.value)}
+          className={`rounded-md px-3 py-1.5 transition-colors ${value === o.value ? 'bg-white/[0.13] text-ink' : 'text-ink-faint hover:text-ink-dim'}`}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+const describeBackup = (s: BackupSummary): string =>
+  `${s.tiles} tiles in ${s.sections} sections` +
+  (s.todos ? `, ${s.todos} to-do${s.todos === 1 ? '' : 's'}` : '') +
+  (s.hasNotes ? ', notes' : '')
+
+/** Back up to a file, or restore from one (shows what's inside and asks before replacing anything). */
+function DataSection(): React.JSX.Element {
+  const [status, setStatus] = useState<string | null>(null)
+  const [pending, setPending] = useState<BackupSummary | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const backup = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      const s = await window.api.backupExport()
+      if (s) setStatus(`Backed up ${describeBackup(s)}.`)
+    } catch (e) {
+      setStatus(`Backup failed: ${(e as Error).message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const choose = async (): Promise<void> => {
+    setBusy(true)
+    setStatus(null)
+    try {
+      const s = await window.api.backupChooseRestore()
+      if (s) setPending(s)
+    } catch (e) {
+      setStatus(
+        `Couldn’t read that file: ${(e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const apply = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      await window.api.backupApplyRestore()
+      location.reload() // reload the UI with the restored layout and settings
+    } catch (e) {
+      setStatus(`Restore failed: ${(e as Error).message}`)
+      setPending(null)
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Section title="Your data">
+      <Row
+        label="Back up"
+        hint={status ?? 'Saves your tiles, sections, settings, notes, and custom icons to a file.'}
+      >
+        <button className="btn" disabled={busy} onClick={backup}>
+          <Download size={14} /> Back up…
+        </button>
+      </Row>
+      <Row
+        label="Restore"
+        hint={
+          pending ? (
+            <span className="text-ink-dim">
+              Replace your current layout with {describeBackup(pending)} (from{' '}
+              {new Date(pending.date).toLocaleString(undefined, {
+                dateStyle: 'medium',
+                timeStyle: 'short'
+              })}
+              )?
+            </span>
+          ) : (
+            'From a .novabackup file, or a Nova data folder’s config.json.'
+          )
+        }
+      >
+        {pending ? (
+          <div className="flex gap-2">
+            <button className="btn" disabled={busy} onClick={() => setPending(null)}>
+              Cancel
+            </button>
+            <button className="btn btn-danger" disabled={busy} onClick={apply}>
+              Replace
+            </button>
+          </div>
+        ) : (
+          <button className="btn" disabled={busy} onClick={choose}>
+            <Upload size={14} /> Restore…
+          </button>
+        )}
+      </Row>
+    </Section>
+  )
+}
+
+export function SettingsDialog({
+  open,
+  settings,
+  onChange,
+  onClose,
+  onPreviewIntro
+}: Props): React.JSX.Element {
+  const [info, setInfo] = useState<AppInfo | null>(null)
+
+  const refreshInfo = (delay = 0): void => {
+    setTimeout(() => {
+      window.api
+        .getAppInfo()
+        .then(setInfo)
+        .catch(() => {})
+    }, delay)
+  }
+
+  // Re-read app info (version, hotkey status, login item) each time the dialog opens.
+  useEffect(() => {
+    if (!open) return
+    window.api
+      .getAppInfo()
+      .then(setInfo)
+      .catch(() => {})
+  }, [open])
+
+  const change = (patch: Partial<Settings>): void => {
+    onChange(patch)
+    // Main applies hotkey / login changes after the save; re-read their real state.
+    if ('hotkey' in patch || 'startAtLogin' in patch || 'closeToTray' in patch) refreshInfo(350)
+  }
+
+  const hotkeyStatus =
+    info && settings.hotkey ? (
+      info.hotkeyOk && info.hotkey === settings.hotkey ? (
+        <span className="flex items-center gap-1 text-accent-2">
+          <Check size={12} /> Active. Press it anywhere to bring Nova forward or put it away.
+        </span>
+      ) : (
+        <span className="flex items-center gap-1 text-[#ff8a94]">
+          <AlertCircle size={12} /> Another app already uses this shortcut. Pick a different one.
+        </span>
+      )
+    ) : (
+      'Bring Nova forward from anywhere.'
+    )
+
+  const loginHint =
+    info && !info.packaged
+      ? 'Takes effect once Nova is installed. Running from source never adds a startup entry.'
+      : info?.loginItem
+        ? 'Nova opens when you sign in to Windows.'
+        : 'Nova won’t open by itself.'
+
+  return (
+    <Modal open={open} title="Settings" onClose={onClose} width={600}>
+      <div className="scroll-area -mr-3 max-h-[min(640px,calc(100vh-180px))] pr-3">
+        <Section title="You">
+          <Row label="Your name" hint="Used in the greeting, e.g. “Good morning, Sam.”">
+            <input
+              className="input w-[220px]"
+              value={settings.userName}
+              maxLength={40}
+              placeholder="Leave empty for no name"
+              onChange={(e) => change({ userName: e.target.value })}
+            />
+          </Row>
+        </Section>
+
+        <Section title="Look">
+          <Row label="Accent color">
+            <div className="flex gap-2">
+              {Object.entries(ACCENTS).map(([key, { name, colors }]) => (
+                <button
+                  key={key}
+                  title={name}
+                  aria-label={`${name} accent`}
+                  onClick={() => change({ accent: key })}
+                  className={`h-7 w-7 rounded-full transition-transform hover:scale-110 ${
+                    settings.accent === key
+                      ? 'ring-2 ring-white/85 ring-offset-2 ring-offset-[#171a2b]'
+                      : ''
+                  }`}
+                  style={{ background: `linear-gradient(135deg, ${colors[0]}, ${colors[1]})` }}
+                />
+              ))}
+            </div>
+          </Row>
+          <Row label="Glass" hint="How much of your desktop shows through.">
+            <div className="flex items-center gap-3 text-[11.5px] text-ink-faint">
+              Clear
+              <input
+                type="range"
+                className="range w-[150px]"
+                aria-label="Glass darkness"
+                min={TINT_RANGE.min}
+                max={TINT_RANGE.max}
+                step={0.01}
+                value={settings.tint}
+                onChange={(e) => change({ tint: Number(e.target.value) })}
+              />
+              Dark
+            </div>
+          </Row>
+          <Row label="Tile size">
+            <Segmented
+              value={settings.tileSize}
+              onChange={(tileSize) => change({ tileSize })}
+              options={[
+                { value: 'compact', label: 'Compact' },
+                { value: 'normal', label: 'Normal' },
+                { value: 'large', label: 'Large' }
+              ]}
+            />
+          </Row>
+          <Row
+            label="Opening animation"
+            hint={
+              <button
+                className="mt-0.5 flex items-center gap-1 text-accent hover:underline"
+                onClick={onPreviewIntro}
+              >
+                <Sparkles size={12} /> Preview it now
+              </button>
+            }
+          >
+            <Segmented
+              value={settings.intro}
+              onChange={(intro) => change({ intro })}
+              options={[
+                { value: 'daily', label: 'Once a day' },
+                { value: 'always', label: 'Every launch' },
+                { value: 'off', label: 'Off' }
+              ]}
+            />
+          </Row>
+        </Section>
+
+        <Section title="Widgets">
+          <Row label="System stats" hint="CPU, memory, GPU, and disks.">
+            <Switch
+              label="Show system stats"
+              on={settings.showStats}
+              onChange={(showStats) => change({ showStats })}
+            />
+          </Row>
+          <Row label="To-do & notes">
+            <Switch
+              label="Show to-do and notes"
+              on={settings.showNotes}
+              onChange={(showNotes) => change({ showNotes })}
+            />
+          </Row>
+        </Section>
+
+        <Section title="Behavior">
+          <Row label="Start Nova when I sign in" hint={loginHint}>
+            <Switch
+              label="Start at login"
+              on={settings.startAtLogin}
+              onChange={(startAtLogin) => change({ startAtLogin })}
+            />
+          </Row>
+          <Row
+            label="Closing the window"
+            hint={
+              settings.closeToTray
+                ? 'Nova keeps running in the tray (bottom right). Quit from its tray menu.'
+                : 'The ✕ button quits Nova.'
+            }
+          >
+            <Segmented
+              value={settings.closeToTray ? 'tray' : 'quit'}
+              onChange={(v) => change({ closeToTray: v === 'tray' })}
+              options={[
+                { value: 'quit', label: 'Quit' },
+                { value: 'tray', label: 'Keep in tray' }
+              ]}
+            />
+          </Row>
+          <Row label="Shortcut" hint={hotkeyStatus}>
+            <select
+              className="input w-[200px]"
+              aria-label="Shortcut to bring Nova forward"
+              value={settings.hotkey}
+              onChange={(e) => change({ hotkey: e.target.value })}
+            >
+              {HOTKEY_CHOICES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </Row>
+        </Section>
+
+        <DataSection />
+
+        <div className="flex items-center justify-between pb-1 pt-3 text-[12px] text-ink-faint">
+          <span>
+            Nova {info?.version ?? ''}
+            {info && !info.packaged ? ' (running from source)' : ''}
+          </span>
+          <button
+            className="flex items-center gap-1.5 hover:text-ink"
+            onClick={() => window.api.openDataFolder()}
+          >
+            <FolderOpen size={13} /> Open data folder
+          </button>
+        </div>
+      </div>
+    </Modal>
+  )
+}

@@ -1,0 +1,45 @@
+# Nova's Windows installer (electron-builder → NSIS). Build with: npm run build:win  → dist/Nova-Setup-<version>.exe
+#
+# Per-user, one-click install: no admin prompt, installs to %LOCALAPPDATA%\Programs\Nova, adds Start menu
+# (and optionally desktop) shortcuts, and registers an uninstaller under Settings → Apps.
+# User data lives separately in %APPDATA%\Nova and is kept on uninstall.
+appId: com.nova.launcher
+productName: Nova
+copyright: Copyright © 2026 oAukie
+directories:
+  buildResources: build
+  output: dist
+files:
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!scripts/*'
+  - '!build/*'
+  - '!dist/*'
+  - '!docs/**'
+  - '!release-notes/**'
+  - '!CLAUDE.md'
+  - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,.editorconfig,dev-app-update.yml,CHANGELOG.md,README.md}'
+  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
+  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+# PowerShell must read scan-apps.ps1 from real disk, so resources/ stays outside the asar archive.
+asarUnpack:
+  - resources/**
+win:
+  executableName: Nova
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+nsis:
+  oneClick: true
+  perMachine: false
+  runAfterFinish: true
+  createStartMenuShortcut: true
+  createDesktopShortcut: true
+  shortcutName: Nova
+  uninstallDisplayName: Nova
+  deleteAppDataOnUninstall: false
+  artifactName: Nova-Setup-${version}.${ext}
+npmRebuild: false

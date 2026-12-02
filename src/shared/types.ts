@@ -1,0 +1,194 @@
+// Types shared by the main process, preload, and renderer.
+
+/** What a tile opens. */
+export type ItemKind = 'app' | 'game' | 'web' | 'path'
+
+export interface LaunchItem {
+  id: string
+  kind: ItemKind
+  name: string
+  /**
+   * How to open it. One of:
+   * - a Start menu AppID (opened through `shell:AppsFolder\<AppID>`), e.g. `com.squirrel.Discord.Discord`
+   * - an absolute path to an .exe / .lnk / file / folder
+   * - a URI: `https://…`, `steam://rungameid/…`, `com.epicgames.launcher://…`
+   */
+  target: string
+  /** Icon file name in the app's icons folder (renderer shows it as `nova-icon://i/<file>`). */
+  icon?: string
+  /** Built-in glyph chosen by the user (see renderer/src/lib/visuals.ts). Shown instead of `icon`. */
+  glyph?: string
+  /** Two-stop gradient behind a glyph or monogram. */
+  colors?: [string, string]
+  /** Tall 2:3 cover art file name (icons folder), used by game tiles. '' = the user removed it (don't auto-fill). */
+  cover?: string
+  /** Wide background art + transparent logo, combined into a cover when there's no portrait art. */
+  hero?: string
+  logo?: string
+  /** Where a game came from, shown as a badge. */
+  source?: 'steam' | 'epic' | 'manual'
+  /** Original Start menu name, used to re-find the app if its path changes after an update. */
+  startMenuName?: string
+  launchCount?: number
+  lastLaunchedAt?: number
+}
+
+export interface Section {
+  id: string
+  title: string
+  /** 'tiles' = square icon tiles, 'covers' = tall game covers. */
+  layout: 'tiles' | 'covers'
+  items: LaunchItem[]
+}
+
+/** User settings (stored in config.json). Defaults live in shared/settings.ts. */
+export interface Settings {
+  /** Shown in the greeting ("Good morning, <name>"). */
+  userName?: string
+  /** Accent color preset key (see ACCENTS in renderer/src/lib/visuals.ts). */
+  accent?: string
+  /** Darkness of the tint over the glass, 0.15 (clear) to 0.75 (dark). */
+  tint?: number
+  tileSize?: 'compact' | 'normal' | 'large'
+  showStats?: boolean
+  showNotes?: boolean
+  /** true: the window's close button hides Nova to the tray instead of quitting. */
+  closeToTray?: boolean
+  /** Global shortcut that brings Nova forward (Electron accelerator); '' = off. */
+  hotkey?: string
+  /** Start Nova when you sign in to Windows. Only applied by the installed app. */
+  startAtLogin?: boolean
+  /** When the opening animation plays: first open of the day, every launch, or never. */
+  intro?: 'daily' | 'always' | 'off'
+}
+
+/** Facts about the running app, shown in Settings. */
+export interface AppInfo {
+  version: string
+  /** false while running from source (`npm run dev`). */
+  packaged: boolean
+  /** The hotkey that is actually registered right now ('' if none). */
+  hotkey: string
+  /** false when the chosen hotkey couldn't be registered (another app already uses it). */
+  hotkeyOk: boolean
+  /** Whether Windows will start Nova at sign-in; null when not applicable (dev mode). */
+  loginItem: boolean | null
+  dataPath: string
+}
+
+export interface NovaConfig {
+  version: 1
+  sections: Section[]
+  settings: Settings
+}
+
+/** A Start menu entry found by the scanner. */
+export interface StartApp {
+  name: string
+  appId: string
+  icon?: string
+  isGame: boolean
+  source?: 'steam' | 'epic'
+}
+
+/** An installed game found in a launcher's library (Steam, Epic). */
+export interface LibraryGame {
+  /** 'steam:<appid>' or 'epic:<AppName>' — see gameKey() in shared/games.ts. */
+  key: string
+  name: string
+  source: 'steam' | 'epic'
+  /** Launch URI. */
+  target: string
+  cover?: string
+  hero?: string
+  logo?: string
+  icon?: string
+}
+
+/** One live sample for the System widget. Sizes are bytes; loads and temps are plain numbers. */
+export interface SystemStats {
+  cpu: { load: number; model: string; ghz: number; threads: number }
+  memory: { used: number; total: number }
+  /** Missing when no GPU was found. load/temp are only known for NVIDIA cards (via nvidia-smi). */
+  gpu?: { name: string; load?: number; temp?: number; memUsed?: number; memTotal?: number }
+  disks: { mount: string; used: number; total: number }[]
+  at: number
+}
+
+export interface Todo {
+  id: string
+  text: string
+  done: boolean
+}
+
+/** Contents of %APPDATA%\Nova\notes.json. */
+export interface NotesData {
+  todos: Todo[]
+  notes: string
+  tab: 'todo' | 'notes'
+}
+
+/** A .novabackup file: layout + settings + notes + the icon/cover files tiles reference (base64). */
+export interface NovaBackup {
+  format: 'nova-backup'
+  version: 1
+  exportedAt: string
+  config: NovaConfig
+  notes: NotesData | null
+  files: Record<string, string>
+}
+
+/** What a backup contains, shown before restoring. */
+export interface BackupSummary {
+  sections: number
+  tiles: number
+  todos: number
+  hasNotes: boolean
+  files: number
+  date: string
+}
+
+/** A file, folder, or program the user picked in a file dialog. */
+export interface PickedPath {
+  path: string
+  name: string
+  isDirectory: boolean
+  icon?: string
+}
+
+export type LaunchResult =
+  | { ok: true; /** Set when the app moved and Nova re-found it in the Start menu. */ newTarget?: string }
+  | { ok: false; error: string }
+
+/** The API the preload script exposes to the renderer as `window.api`. */
+export interface NovaApi {
+  getConfig(): Promise<NovaConfig>
+  saveConfig(config: NovaConfig): Promise<void>
+  launch(itemId: string): Promise<LaunchResult>
+  reveal(itemId: string): Promise<void>
+  scanApps(force?: boolean): Promise<StartApp[]>
+  /** Installed Steam + Epic games with cover art copied into the icons folder. */
+  scanGames(force?: boolean): Promise<LibraryGame[]>
+  pickPaths(kind: 'folder' | 'file' | 'program'): Promise<PickedPath[]>
+  /** Lets the user choose an image; copies it into the icons folder and returns its file name. */
+  pickImage(): Promise<string | null>
+  /** Downloads the site's best icon into the icons folder and returns its file name. */
+  fetchFavicon(url: string): Promise<string | null>
+  /** Live system stats every ~2s. Returns an unsubscribe function. */
+  onStats(callback: (stats: SystemStats) => void): () => void
+  /** Pause/resume stats (e.g. while the page is hidden). */
+  setStatsActive(active: boolean): void
+  getNotes(): Promise<NotesData>
+  saveNotes(data: NotesData): Promise<void>
+  /** Blocking save, only for when the window is closing. */
+  saveNotesSync(data: NotesData): void
+  getAppInfo(): Promise<AppInfo>
+  /** Opens %APPDATA%\Nova in File Explorer. */
+  openDataFolder(): Promise<void>
+  /** Save a backup file (asks where). null if cancelled. */
+  backupExport(): Promise<BackupSummary | null>
+  /** Pick a backup (or a Nova data folder's config.json) and read it; nothing changes yet. null if cancelled. */
+  backupChooseRestore(): Promise<BackupSummary | null>
+  /** Apply the backup chosen with backupChooseRestore (replaces layout, settings, notes). */
+  backupApplyRestore(): Promise<void>
+}
