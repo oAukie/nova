@@ -9,7 +9,7 @@
   <a href="https://oaukie.github.io/nova/"><b>Download for Windows</b></a>
 </p>
 
----
+![Nova's window with pinned apps, game covers, websites, a now-playing bar, and system stats](docs/assets/hub.jpg)
 
 Nova is a launcher hub for Windows 10 and 11. Pin your apps, games, websites, and folders into sections, then
 open anything with a click or by typing its name. It's a normal app window with Windows 11 frosted glass. It
@@ -20,7 +20,10 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 - **Pin anything:** desktop and Store apps (with their real icons), websites, folders, and files.
 - **Your games, with real covers:** finds installed Steam and Epic Games titles and uses their library art.
 - **Type to launch:** start typing anywhere, press Enter to open the top match.
+- **Now playing:** see and control what's playing in Spotify, YouTube, and other media apps.
 - **Widgets:** clock and greeting, live CPU / memory / GPU / disk, to-do and notes.
+- **Quick setup:** the first launch walks you through pinning your apps, games, and sites.
+- **Updates itself** from this repo's releases.
 - **Opens when you sign in**, and **Ctrl+Alt+O** brings it forward from anywhere.
 - **Make it yours:** drag tiles between sections, rename anything, pick an accent color, tile size, and glass tint.
 - **Back up and restore** your layout to a file.

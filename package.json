@@ -1,6 +1,6 @@
 {
   "name": "nova",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Nova: a personal launcher hub for Windows",
   "main": "./out/main/index.js",
   "author": "oAukie",

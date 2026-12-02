@@ -99,7 +99,6 @@ export function initMedia(win: BrowserWindow): void {
       { windowsHide: true }
     )
     proc = p
-    log('media helper started', p.pid)
     let buf = ''
     p.stdout.setEncoding('utf8')
     p.stdout.on('data', (chunk: string) => {
@@ -136,7 +135,6 @@ export function initMedia(win: BrowserWindow): void {
     const p = proc
     if (!p) return
     proc = null
-    log('media helper stopped', p.pid)
     p.stdin.end() // the helper exits when its input closes
     setTimeout(() => {
       if (p.exitCode === null) p.kill()
