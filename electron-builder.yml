@@ -43,3 +43,10 @@ nsis:
   deleteAppDataOnUninstall: false
   artifactName: Nova-Setup-${version}.${ext}
 npmRebuild: false
+# Auto-update source (electron-updater). Builds write latest.yml + a .blockmap next to the installer; upload all
+# three to the GitHub release (see "How to release" in CLAUDE.md). Nothing is published by the build itself.
+publish:
+  provider: github
+  owner: oAukie
+  repo: nova
+  releaseType: release

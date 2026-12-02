@@ -1,10 +1,10 @@
-# Builds the Windows installer: dist\Nova-Setup-<version>.exe   (run via: npm run build:win)
+# Builds the Windows installer: dist\Nova-Setup-<version>.exe + .blockmap + latest.yml   (run via: npm run build:win)
 #
 # Why the detour: NSIS (the installer compiler) can't open files whose full path is longer than 260
-# characters, and this project sits deep enough on disk that node_modules\app-builder-lib\templates\...
-# crosses that limit. So the app is compiled here, then packaged from a short temporary copy
-# (%TEMP%\nova-build), and the finished installer is copied back. The temporary copy is deleted afterwards.
-# Nothing outside this project and that temp folder is touched.
+# characters, which bit when the project lived in a deep folder. Packaging from a short temporary copy
+# (%TEMP%\nova-build) avoids that anywhere, and keeps the ~370 MB win-unpacked folder out of OneDrive.
+# Only the finished files are copied back. The temporary copy is deleted afterwards.
+# Nothing outside this project and that temp folder is touched, and nothing is published.
 param([switch]$KeepTemp)
 $ErrorActionPreference = 'Stop'
 
@@ -25,14 +25,14 @@ try {
 
   Write-Host "==> Copying the project to $tmp (short path for NSIS)"
   # Exclude only this project's own top-level folders (full paths: a bare "src" would also skip node_modules\*\src).
-  robocopy $root $tmp /MIR /XD (Join-Path $root '.git') (Join-Path $root 'dist') (Join-Path $root 'src') /NFL /NDL /NJH /NJS /NP | Out-Null
+  robocopy $root $tmp /MIR /XD (Join-Path $root '.git') (Join-Path $root 'dist') (Join-Path $root 'src') (Join-Path $root 'docs') /NFL /NDL /NJH /NJS /NP | Out-Null
   if ($LASTEXITCODE -ge 8) { throw "robocopy failed with code $LASTEXITCODE" }
 
   Write-Host '==> Packaging with electron-builder'
   Push-Location $tmp
   try {
     $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false' # unsigned build; don't look for a code-signing certificate
-    npx electron-builder --win
+    npx electron-builder --win --publish never
     if ($LASTEXITCODE) { throw 'electron-builder failed' }
   } finally {
     Pop-Location
@@ -40,9 +40,10 @@ try {
 
   $dist = Join-Path $root 'dist'
   New-Item -ItemType Directory -Force -Path $dist | Out-Null
-  Copy-Item (Join-Path $tmp 'dist\*.exe') $dist -Force
+  $built = @('*.exe', '*.exe.blockmap', 'latest.yml') | ForEach-Object { Get-ChildItem (Join-Path $tmp 'dist') -Filter $_ }
+  $built | Copy-Item -Destination $dist -Force
   Write-Host '==> Done'
-  Get-ChildItem $dist -Filter '*.exe' | ForEach-Object { '{0}  ({1:N1} MB)' -f $_.FullName, ($_.Length / 1MB) }
+  $built | ForEach-Object { '{0}  ({1:N1} MB)' -f (Join-Path $dist $_.Name), ($_.Length / 1MB) }
 } finally {
   Pop-Location
   if (-not $KeepTemp -and (Test-Path $tmp)) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }

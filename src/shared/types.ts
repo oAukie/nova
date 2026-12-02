@@ -60,7 +60,39 @@ export interface Settings {
   startAtLogin?: boolean
   /** When the opening animation plays: first open of the day, every launch, or never. */
   intro?: 'daily' | 'always' | 'off'
+  /** Check GitHub for new versions in the background and download them. Installed app only. */
+  autoUpdate?: boolean
+  /** Show the now-playing bar in the header while music or video plays. */
+  showMedia?: boolean
+  /** true once the first-run welcome was finished or skipped. */
+  welcomed?: boolean
 }
+
+/** Where the updater is at (installed app only). */
+export type UpdateStatus =
+  | { state: 'disabled' } // running from source
+  | { state: 'idle' }
+  | { state: 'checking' }
+  | { state: 'none'; checkedAt: number } // up to date
+  | { state: 'downloading'; version: string; percent: number }
+  | { state: 'ready'; version: string }
+  | { state: 'error'; message: string }
+
+/** What's playing right now, from Windows' media controls. */
+export interface MediaState {
+  title: string
+  artist: string
+  /** Friendly name of the app playing it, e.g. "Spotify". */
+  app: string
+  playing: boolean
+  canToggle: boolean
+  canPrev: boolean
+  canNext: boolean
+  /** Album/video art as a data: URL, when the app provides one. */
+  art?: string
+}
+
+export type MediaCommand = 'toggle' | 'next' | 'prev'
 
 /** Facts about the running app, shown in Settings. */
 export interface AppInfo {
@@ -191,4 +223,13 @@ export interface NovaApi {
   backupChooseRestore(): Promise<BackupSummary | null>
   /** Apply the backup chosen with backupChooseRestore (replaces layout, settings, notes). */
   backupApplyRestore(): Promise<void>
+  getUpdateStatus(): Promise<UpdateStatus>
+  /** Check GitHub for a newer Nova now (downloads it if found). */
+  checkForUpdates(): Promise<void>
+  /** Quit, install the downloaded update, and reopen Nova. */
+  installUpdate(): void
+  onUpdateStatus(callback: (status: UpdateStatus) => void): () => void
+  /** What's playing (null = nothing). Runs only while subscribed. Returns an unsubscribe function. */
+  onMedia(callback: (media: MediaState | null) => void): () => void
+  mediaControl(command: MediaCommand): void
 }

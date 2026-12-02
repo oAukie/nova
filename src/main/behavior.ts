@@ -7,6 +7,7 @@ import { app, BrowserWindow, globalShortcut, Menu, nativeImage, Tray } from 'ele
 import type { AppInfo, Settings } from '@shared/types'
 import { withDefaults, type FullSettings } from '@shared/settings'
 import { paths } from './store'
+import { setAutoUpdate } from './updater'
 import trayIcon from '../../resources/tray.png?asset'
 
 let win: BrowserWindow | null = null
@@ -85,6 +86,7 @@ export function applySettings(settings: Settings): void {
   applyHotkey(current.hotkey)
   ensureTray(current.closeToTray)
   applyLoginItem(current.startAtLogin)
+  setAutoUpdate(current.autoUpdate)
 }
 
 export function initBehavior(window: BrowserWindow, settings: Settings): void {

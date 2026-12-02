@@ -10,6 +10,7 @@ import { scanStartApps } from './scanners/apps'
 import { setupStats } from './stats'
 import { loadWindowState, trackWindowState } from './windowState'
 import { initBehavior, showWindow } from './behavior'
+import { initUpdater } from './updater'
 import { log } from './log'
 
 // Data folder: %APPDATA%\Nova for the installed app, %APPDATA%\Nova Dev when running from source.
@@ -18,8 +19,10 @@ import { log } from './log'
 // Note: when dev runs from inside a packaged Windows app (e.g. Claude's desktop app), Windows also
 // redirects these AppData writes into that app's private LocalCache folder.
 const appData = app.getPath('appData')
-const dataDir = join(appData, app.isPackaged ? 'Nova' : 'Nova Dev')
-if (!existsSync(join(dataDir, 'config.json'))) {
+// Dev-only: NOVA_DATA_DIR points dev at a throwaway profile (first-run tests, demo screenshots).
+const devDataDir = !app.isPackaged ? process.env['NOVA_DATA_DIR'] : undefined
+const dataDir = devDataDir || join(appData, app.isPackaged ? 'Nova' : 'Nova Dev')
+if (!devDataDir && !existsSync(join(dataDir, 'config.json'))) {
   // First run of this data folder: carry the layout over from the app's old name (Orbit) or, in dev,
   // from the main Nova folder. Only Nova's own files are copied; the source is left untouched.
   const sources = app.isPackaged
@@ -132,6 +135,7 @@ if (isPrimary) {
     registerIpc()
     const win = createWindow()
     initBehavior(win, getConfig().settings)
+    initUpdater(win)
 
     // Warm the Start menu scan so the "Add apps" picker opens instantly.
     scanStartApps().catch((err) => console.error('App scan failed:', err))

@@ -1,0 +1,100 @@
+// Auto-update from GitHub Releases (oAukie/nova) via electron-updater. Installed app only.
+//
+// The build publishes latest.yml + the installer + its .blockmap to each release. Nova checks ~15s after launch
+// and every 6 hours (when Settings → "Update automatically" is on), downloads in the background, and installs on
+// quit or right away when the user clicks Restart. Unsigned builds update fine: electron-updater only verifies
+// signatures when the running app is signed.
+import { app, type BrowserWindow } from 'electron'
+import { autoUpdater } from 'electron-updater'
+import type { UpdateStatus } from '@shared/types'
+import { log } from './log'
+
+const FIRST_CHECK_MS = 15_000
+const EVERY_MS = 6 * 60 * 60 * 1000
+
+let win: BrowserWindow | null = null
+let status: UpdateStatus = { state: app.isPackaged ? 'idle' : 'disabled' }
+let initialized = false
+let auto = true
+let firstTimer: ReturnType<typeof setTimeout> | null = null
+let repeatTimer: ReturnType<typeof setInterval> | null = null
+
+function set(next: UpdateStatus): void {
+  status = next
+  if (win && !win.isDestroyed()) win.webContents.send('update:status', status)
+}
+
+export function getUpdateStatus(): UpdateStatus {
+  return status
+}
+
+export async function checkForUpdates(): Promise<void> {
+  if (!initialized) return
+  // Nothing to do while a download is running or an update is waiting to install.
+  if (status.state === 'checking' || status.state === 'downloading' || status.state === 'ready') return
+  try {
+    await autoUpdater.checkForUpdates()
+  } catch (err) {
+    set({ state: 'error', message: friendly(err) })
+  }
+}
+
+export function installUpdate(): void {
+  if (status.state !== 'ready') return
+  log('updater: restarting to install', status.version)
+  // Silent install, then reopen Nova.
+  autoUpdater.quitAndInstall(true, true)
+}
+
+function friendly(err: unknown): string {
+  const msg = (err as Error)?.message ?? String(err)
+  if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|ENETUNREACH|net::/i.test(msg)) return 'You seem to be offline.'
+  return 'Couldn’t reach GitHub.'
+}
+
+function schedule(): void {
+  if (firstTimer) clearTimeout(firstTimer)
+  if (repeatTimer) clearInterval(repeatTimer)
+  firstTimer = repeatTimer = null
+  if (!initialized || !auto) return
+  firstTimer = setTimeout(() => void checkForUpdates(), FIRST_CHECK_MS)
+  repeatTimer = setInterval(() => void checkForUpdates(), EVERY_MS)
+}
+
+/** Follows Settings → "Update automatically". Safe to call before initUpdater. */
+export function setAutoUpdate(on: boolean): void {
+  // Called on every config save: leave running timers alone unless the setting actually changed.
+  if (on === auto && repeatTimer) return
+  auto = on
+  schedule()
+}
+
+export function initUpdater(window: BrowserWindow): void {
+  win = window
+  if (!app.isPackaged) {
+    log('updater: skipped (not packaged)')
+    return
+  }
+  autoUpdater.logger = {
+    info: (m?: unknown) => log('updater:', m),
+    warn: (m?: unknown) => log('updater warn:', m),
+    error: (m?: unknown) => log('updater error:', m),
+    debug: () => {}
+  }
+  autoUpdater.autoDownload = true
+  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.on('checking-for-update', () => set({ state: 'checking' }))
+  autoUpdater.on('update-not-available', () => set({ state: 'none', checkedAt: Date.now() }))
+  autoUpdater.on('update-available', (info) => set({ state: 'downloading', version: info.version, percent: 0 }))
+  autoUpdater.on('download-progress', (p) => {
+    const version = status.state === 'downloading' ? status.version : ''
+    set({ state: 'downloading', version, percent: Math.round(p.percent) })
+  })
+  autoUpdater.on('update-downloaded', (info) => set({ state: 'ready', version: info.version }))
+  autoUpdater.on('error', (err) => {
+    // Keep a finished download usable even if a later check fails.
+    if (status.state !== 'ready') set({ state: 'error', message: friendly(err) })
+  })
+  initialized = true
+  schedule()
+}

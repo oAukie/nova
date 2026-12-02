@@ -11,6 +11,7 @@ import { iconsForPaths, scanStartApps } from './scanners/apps'
 import { scanGames } from './scanners/games'
 import { fetchFavicon, importImage } from './icons'
 import { loadNotes, saveNotes, saveNotesSync } from './notes'
+import { checkForUpdates, getUpdateStatus, installUpdate } from './updater'
 import { log } from './log'
 
 const PROGRAM_EXTS = ['.exe', '.lnk', '.bat', '.cmd', '.url', '.appref-ms']
@@ -62,6 +63,10 @@ export function registerIpc(): void {
     await applyPendingRestore()
     applySettings(getConfig().settings)
   })
+
+  ipcMain.handle('update:get', () => getUpdateStatus())
+  ipcMain.handle('update:check', () => checkForUpdates())
+  ipcMain.on('update:install', () => installUpdate())
 
   ipcMain.handle('item:launch', async (_e, id: string): Promise<LaunchResult> => {
     const item = findItem(id)

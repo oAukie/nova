@@ -87,6 +87,23 @@ function App(): React.JSX.Element {
     if (error) show({ message: error, tone: 'error' }, 6000)
   }, [error, show])
 
+  // A downloaded update: offer to restart now (it also installs by itself the next time Nova quits).
+  useEffect(() => {
+    let offered = ''
+    return window.api.onUpdateStatus((s) => {
+      if (s.state !== 'ready' || s.version === offered) return
+      offered = s.version
+      show(
+        {
+          message: `Nova ${s.version} is ready to install.`,
+          tone: 'success',
+          action: { label: 'Restart', run: () => window.api.installUpdate() }
+        },
+        20000
+      )
+    })
+  }, [show])
+
   // Once the layout is loaded, read the Steam/Epic libraries and give pinned games their cover art.
   const [library, setLibrary] = useState<LibraryGame[]>([])
   const loaded = !!config

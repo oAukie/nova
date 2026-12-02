@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react'
-import { AlertCircle, Check, Download, FolderOpen, Sparkles, Upload } from 'lucide-react'
-import type { AppInfo, BackupSummary, Settings } from '@shared/types'
+import {
+  AlertCircle,
+  Check,
+  Download,
+  FolderOpen,
+  RefreshCw,
+  RotateCw,
+  Sparkles,
+  Upload
+} from 'lucide-react'
+import type { AppInfo, BackupSummary, Settings, UpdateStatus } from '@shared/types'
 import { HOTKEY_CHOICES, TINT_RANGE, type FullSettings } from '@shared/settings'
 import { Modal } from './Modal'
 import { ACCENTS } from '../lib/visuals'
@@ -91,6 +100,75 @@ function Segmented<T extends string>({
         </button>
       ))}
     </div>
+  )
+}
+
+function updateText(s: UpdateStatus | null): string {
+  switch (s?.state) {
+    case 'disabled':
+      return 'Only the installed Nova checks for updates.'
+    case 'checking':
+      return 'Checking for updates…'
+    case 'none':
+      return `You’re up to date (checked ${new Date(s.checkedAt).toLocaleTimeString(undefined, { timeStyle: 'short' })}).`
+    case 'downloading':
+      return `Downloading Nova ${s.version}… ${s.percent}%`
+    case 'ready':
+      return `Nova ${s.version} is ready. It installs when you restart Nova.`
+    case 'error':
+      return `${s.message} Try again later.`
+    default:
+      return 'New versions come from Nova’s GitHub page.'
+  }
+}
+
+/** Version status, Check now / Restart to update, and the auto-update switch. */
+function UpdatesSection({
+  auto,
+  onAuto
+}: {
+  auto: boolean
+  onAuto: (on: boolean) => void
+}): React.JSX.Element {
+  const [status, setStatus] = useState<UpdateStatus | null>(null)
+  useEffect(() => {
+    let live = true
+    window.api
+      .getUpdateStatus()
+      .then((s) => live && setStatus(s))
+      .catch(() => {})
+    const off = window.api.onUpdateStatus(setStatus)
+    return () => {
+      live = false
+      off()
+    }
+  }, [])
+
+  const state = status?.state
+  return (
+    <Section title="Updates">
+      <Row label="Nova updates" hint={updateText(status)}>
+        {state === 'ready' ? (
+          <button className="btn btn-primary" onClick={() => window.api.installUpdate()}>
+            <RotateCw size={14} /> Restart to update
+          </button>
+        ) : (
+          <button
+            className="btn"
+            disabled={!status || state === 'disabled' || state === 'checking' || state === 'downloading'}
+            onClick={() => window.api.checkForUpdates().catch(() => {})}
+          >
+            <RefreshCw size={14} className={state === 'checking' ? 'animate-spin' : ''} /> Check now
+          </button>
+        )}
+      </Row>
+      <Row
+        label="Update automatically"
+        hint="Downloads new versions in the background and installs them when Nova restarts."
+      >
+        <Switch label="Update automatically" on={auto} onChange={onAuto} />
+      </Row>
+    </Section>
   )
 }
 
@@ -386,6 +464,8 @@ export function SettingsDialog({
             </select>
           </Row>
         </Section>
+
+        <UpdatesSection auto={settings.autoUpdate} onAuto={(autoUpdate) => change({ autoUpdate })} />
 
         <DataSection />
 

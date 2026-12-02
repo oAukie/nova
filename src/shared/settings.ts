@@ -14,7 +14,10 @@ export const DEFAULT_SETTINGS: FullSettings = {
   // Ctrl+Alt+Space and Ctrl+Shift+O were already taken on the user's PC (other apps' overlays).
   hotkey: 'Control+Alt+O',
   startAtLogin: true,
-  intro: 'daily'
+  intro: 'daily',
+  autoUpdate: true,
+  showMedia: true,
+  welcomed: false
 }
 
 /** Hotkeys offered in Settings (Electron accelerator strings). '' = off. */
@@ -40,7 +43,15 @@ export function cleanSettings(raw: unknown): Settings {
   if (typeof s.tint === 'number' && Number.isFinite(s.tint))
     out.tint = Math.min(TINT_RANGE.max, Math.max(TINT_RANGE.min, s.tint))
   if (s.tileSize === 'compact' || s.tileSize === 'normal' || s.tileSize === 'large') out.tileSize = s.tileSize
-  for (const key of ['showStats', 'showNotes', 'closeToTray', 'startAtLogin'] as const) {
+  for (const key of [
+    'showStats',
+    'showNotes',
+    'closeToTray',
+    'startAtLogin',
+    'autoUpdate',
+    'showMedia',
+    'welcomed'
+  ] as const) {
     if (typeof s[key] === 'boolean') out[key] = s[key] as boolean
   }
   if (typeof s.hotkey === 'string' && HOTKEY_CHOICES.some((c) => c.value === s.hotkey)) out.hotkey = s.hotkey

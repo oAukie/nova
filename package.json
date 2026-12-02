@@ -28,6 +28,7 @@
   },
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
+    "electron-updater": "^6.8.11",
     "systeminformation": "^5.33.31"
   },
   "devDependencies": {

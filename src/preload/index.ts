@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { NovaApi, SystemStats } from '@shared/types'
+import type { MediaState, NovaApi, SystemStats, UpdateStatus } from '@shared/types'
 
 // The only bridge between the UI and the system. Every call is a narrow, typed IPC request.
 const api: NovaApi = {
@@ -31,7 +31,27 @@ const api: NovaApi = {
   openDataFolder: () => ipcRenderer.invoke('app:open-data-folder'),
   backupExport: () => ipcRenderer.invoke('backup:export'),
   backupChooseRestore: () => ipcRenderer.invoke('backup:choose-restore'),
-  backupApplyRestore: () => ipcRenderer.invoke('backup:apply-restore')
+  backupApplyRestore: () => ipcRenderer.invoke('backup:apply-restore'),
+  getUpdateStatus: () => ipcRenderer.invoke('update:get'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.send('update:install'),
+  onUpdateStatus: (callback) => {
+    const listener = (_e: IpcRendererEvent, status: UpdateStatus): void => callback(status)
+    ipcRenderer.on('update:status', listener)
+    return () => {
+      ipcRenderer.removeListener('update:status', listener)
+    }
+  },
+  onMedia: (callback) => {
+    const listener = (_e: IpcRendererEvent, media: MediaState | null): void => callback(media)
+    ipcRenderer.on('media:update', listener)
+    ipcRenderer.send('media:subscribe', true)
+    return () => {
+      ipcRenderer.removeListener('media:update', listener)
+      ipcRenderer.send('media:subscribe', false)
+    }
+  },
+  mediaControl: (command) => ipcRenderer.send('media:control', command)
 }
 
 contextBridge.exposeInMainWorld('api', api)
