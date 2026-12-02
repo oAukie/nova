@@ -16,6 +16,7 @@ import { ConfirmDialog } from './components/Modal'
 import { ContextMenu } from './components/ContextMenu'
 import { Toast } from './components/Toast'
 import { SettingsDialog } from './components/SettingsDialog'
+import { Welcome, type WelcomePicks } from './components/Welcome'
 import { useToast } from './state/useToast'
 import { useNova } from './state/useNova'
 import { TileIconSize } from './state/tileSize'
@@ -173,8 +174,19 @@ function App(): React.JSX.Element {
     [actions, show]
   )
 
+  // First run: a board with nothing but the default folder tiles gets the welcome setup.
+  const needsWelcome =
+    !!config && !settings.welcomed && sections.every((s) => s.items.every((i) => i.kind === 'path'))
+  const showWelcome = needsWelcome && boot === 'ready' && previewKey === 0
+
   const anyDialogOpen =
-    !!addTo || !!editItem || !!deleteSection || settingsOpen || boot !== 'ready' || previewKey > 0
+    !!addTo ||
+    !!editItem ||
+    !!deleteSection ||
+    settingsOpen ||
+    showWelcome ||
+    boot !== 'ready' ||
+    previewKey > 0
 
   // Type anywhere to search; Ctrl+K focuses the search box.
   useEffect(() => {
@@ -197,6 +209,26 @@ function App(): React.JSX.Element {
   }, [anyDialogOpen, editing])
 
   const totalItems = sections.reduce((n, s) => n + s.items.length, 0)
+
+  const finishWelcome = ({ apps, games, sites }: WelcomePicks): void => {
+    // Put picks into the matching section by name, creating it if the user already deleted it.
+    const find = (re: RegExp, title: string, layout: Section['layout']): string =>
+      sections.find((s) => s.layout === layout && re.test(s.title))?.id ?? actions.addSection(title, layout)
+    if (apps.length) actions.addItems(find(/daily|apps/i, 'Daily', 'tiles'), apps)
+    if (games.length) actions.addItems(find(/games/i, 'Games', 'covers'), games)
+    if (sites.length) {
+      actions.addItems(find(/web|sites/i, 'Web', 'tiles'), sites)
+      for (const s of sites) {
+        window.api
+          .fetchFavicon(s.target)
+          .then((icon) => icon && actions.updateItem(s.id, { icon }))
+          .catch(() => {})
+      }
+    }
+    actions.updateSettings({ welcomed: true })
+    const n = apps.length + games.length + sites.length
+    if (n) show({ message: `Pinned ${n} ${n === 1 ? 'item' : 'items'}. Welcome to Nova!`, tone: 'success' }, 3500)
+  }
 
   return (
     <div className="app-shell flex h-full flex-col">
@@ -224,6 +256,7 @@ function App(): React.JSX.Element {
         >
           <Header
             name={settings.userName.trim()}
+            showMedia={settings.showMedia}
             query={query}
             onQuery={changeQuery}
             onSubmit={() => selected && launch(selected)}
@@ -399,6 +432,18 @@ function App(): React.JSX.Element {
           setTimeout(() => setPreviewKey(Date.now()), 250)
         }}
       />
+
+      <AnimatePresence>
+        {showWelcome && (
+          <Welcome
+            key="welcome"
+            settings={settings}
+            onSettings={actions.updateSettings}
+            onFinish={finishWelcome}
+            onSkip={() => actions.updateSettings({ welcomed: true })}
+          />
+        )}
+      </AnimatePresence>
 
       <Toast toast={toast} onHide={hide} />
     </div>

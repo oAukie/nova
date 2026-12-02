@@ -231,5 +231,7 @@ export interface NovaApi {
   onUpdateStatus(callback: (status: UpdateStatus) => void): () => void
   /** What's playing (null = nothing). Runs only while subscribed. Returns an unsubscribe function. */
   onMedia(callback: (media: MediaState | null) => void): () => void
+  /** Pause/resume the media watcher (e.g. while the page is hidden). */
+  setMediaActive(active: boolean): void
   mediaControl(command: MediaCommand): void
 }

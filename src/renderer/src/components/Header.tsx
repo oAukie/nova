@@ -2,6 +2,7 @@ import { useEffect, useState, type RefObject } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { CornerDownLeft, Search } from 'lucide-react'
 import { greetingFor } from '../lib/time'
+import { NowPlaying } from './NowPlaying'
 
 /** Text whose characters roll up into place when they change (used for the clock). */
 function RollingText({ text }: { text: string }): React.JSX.Element {
@@ -115,13 +116,18 @@ function SearchBar({ query, onQuery, onSubmit, onMove, topMatch, inputRef }: Sea
 
 interface HeaderProps extends SearchProps {
   name?: string
+  /** Show the now-playing bar above the search box. */
+  showMedia: boolean
 }
 
-export function Header({ name, ...search }: HeaderProps): React.JSX.Element {
+export function Header({ name, showMedia, ...search }: HeaderProps): React.JSX.Element {
   return (
     <header className="flex shrink-0 items-end justify-between gap-8 px-10 pb-7 pt-3">
       <Clock name={name} />
-      <SearchBar {...search} />
+      <div className="flex w-[440px] max-w-full flex-col items-end gap-3">
+        <NowPlaying enabled={showMedia} />
+        <SearchBar {...search} />
+      </div>
     </header>
   )
 }

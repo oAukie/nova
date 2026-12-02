@@ -51,6 +51,7 @@ const api: NovaApi = {
       ipcRenderer.send('media:subscribe', false)
     }
   },
+  setMediaActive: (active) => ipcRenderer.send('media:active', active),
   mediaControl: (command) => ipcRenderer.send('media:control', command)
 }
 

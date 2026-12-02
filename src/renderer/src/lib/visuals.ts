@@ -103,6 +103,18 @@ export const COLOR_PRESETS: [string, string][] = [
 
 export const FOLDER_COLORS: [string, string] = ['#b7791f', '#f2c14e']
 
+/** Popular sites offered in the Add dialog and the welcome setup. */
+export const WEB_SUGGESTIONS = [
+  ['YouTube', 'https://www.youtube.com'],
+  ['Gmail', 'https://mail.google.com'],
+  ['Claude', 'https://claude.ai'],
+  ['GitHub', 'https://github.com'],
+  ['Reddit', 'https://www.reddit.com'],
+  ['Twitch', 'https://www.twitch.tv'],
+  ['Netflix', 'https://www.netflix.com'],
+  ['ChatGPT', 'https://chatgpt.com']
+] as const
+
 /** Stable gradient for an item that has no colors set. */
 export function colorsFor(item: Pick<LaunchItem, 'colors' | 'name'>): [string, string] {
   if (item.colors) return item.colors

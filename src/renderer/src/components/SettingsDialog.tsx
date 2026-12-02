@@ -408,6 +408,16 @@ export function SettingsDialog({
         </Section>
 
         <Section title="Widgets">
+          <Row
+            label="Now playing"
+            hint="Shows what’s playing (Spotify, YouTube, and more) above the search box, with play/pause and skip."
+          >
+            <Switch
+              label="Show now playing"
+              on={settings.showMedia}
+              onChange={(showMedia) => change({ showMedia })}
+            />
+          </Row>
           <Row label="System stats" hint="CPU, memory, GPU, and disks.">
             <Switch
               label="Show system stats"

@@ -11,6 +11,7 @@ import { setupStats } from './stats'
 import { loadWindowState, trackWindowState } from './windowState'
 import { initBehavior, showWindow } from './behavior'
 import { initUpdater } from './updater'
+import { initMedia } from './media'
 import { log } from './log'
 
 // Data folder: %APPDATA%\Nova for the installed app, %APPDATA%\Nova Dev when running from source.
@@ -107,6 +108,7 @@ function createWindow(): BrowserWindow {
 
   trackWindowState(mainWindow)
   setupStats(mainWindow)
+  initMedia(mainWindow)
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)

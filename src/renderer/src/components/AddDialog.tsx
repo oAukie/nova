@@ -16,7 +16,7 @@ import type { LaunchItem, PickedPath, Section, StartApp } from '@shared/types'
 import { LibraryTab } from './LibraryTab'
 import { Modal } from './Modal'
 import { ItemIcon } from './ItemIcon'
-import { FOLDER_COLORS, nameFromUrl, normalizeUrl } from '../lib/visuals'
+import { FOLDER_COLORS, nameFromUrl, normalizeUrl, WEB_SUGGESTIONS } from '../lib/visuals'
 import { newId } from '../state/useNova'
 
 type Tab = 'apps' | 'library' | 'web' | 'files'
@@ -36,17 +36,6 @@ function defaultTab(section: Section): Tab {
   if (/folder|file|doc/i.test(section.title)) return 'files'
   return 'apps'
 }
-
-const WEB_SUGGESTIONS = [
-  ['YouTube', 'https://www.youtube.com'],
-  ['Gmail', 'https://mail.google.com'],
-  ['Claude', 'https://claude.ai'],
-  ['GitHub', 'https://github.com'],
-  ['Reddit', 'https://www.reddit.com'],
-  ['Twitch', 'https://www.twitch.tv'],
-  ['Netflix', 'https://www.netflix.com'],
-  ['ChatGPT', 'https://chatgpt.com']
-] as const
 
 export function AddDialog({ section: liveSection, onAdd, onUpdateItem, onError, onClose }: Props): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('apps')
