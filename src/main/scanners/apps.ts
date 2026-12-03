@@ -40,14 +40,15 @@ export function scanStartApps(force = false): Promise<StartApp[]> {
   if (inFlight) return inFlight
   inFlight = runScan(['-Mode', 'apps'])
     .then((list) => {
-      cache = (list as { name: string; appId: string; icon?: string | null }[]).map((a) => {
+      cache = (list as { name: string; appId: string; icon?: string | null; exe?: string | null }[]).map((a) => {
         const source = sourceOf(a.appId)
         return {
           name: a.name,
           appId: a.appId,
           icon: a.icon ?? undefined,
           isGame: !!source || /^(uplay|origin|eadm|battlenet|riotclient):/i.test(a.appId),
-          source
+          source,
+          exe: a.exe ?? undefined
         }
       })
       return cache

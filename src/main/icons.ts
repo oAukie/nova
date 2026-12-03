@@ -45,6 +45,50 @@ export async function importImage(src: string): Promise<string> {
   return name
 }
 
+/** Picture type from its first bytes (Windows' own wallpaper copy has no file extension). */
+function pictureExt(data: Buffer): string | null {
+  if (data[0] === 0xff && data[1] === 0xd8) return '.jpg'
+  if (data.subarray(0, 4).toString('hex') === '89504e47') return '.png'
+  if (data.subarray(0, 2).toString('latin1') === 'BM') return '.bmp'
+  if (data.subarray(0, 3).toString('latin1') === 'GIF') return '.gif'
+  if (
+    data.subarray(0, 4).toString('latin1') === 'RIFF' &&
+    data.subarray(8, 12).toString('latin1') === 'WEBP'
+  )
+    return '.webp'
+  return null
+}
+
+const MAX_BACKGROUND = 40 * 1024 * 1024
+
+/** Copies a picture into the icons folder as the window background ('bg-<hash>.<ext>'). Null if it isn't one. */
+export async function importBackground(src: string): Promise<string | null> {
+  const stat = await fs.stat(src)
+  if (!stat.isFile() || stat.size > MAX_BACKGROUND) return null
+  const data = await fs.readFile(src)
+  const ext = pictureExt(data)
+  if (!ext) return null
+  const name = `bg-${hash(data)}${ext}`
+  await fs.writeFile(join(paths.icons, name), data)
+  return name
+}
+
+/**
+ * Called when a saved config switched to a different background picture (or none): deletes the other bg-* copies
+ * so swapping pictures doesn't pile up big files. Only touches bg-* files in Nova's own icons folder.
+ */
+export function pruneBackgrounds(current: string): void {
+  fs.readdir(paths.icons)
+    .then((files) =>
+      Promise.all(
+        files
+          .filter((f) => /^bg-[a-f0-9]+\.\w+$/i.test(f) && f !== current)
+          .map((f) => fs.unlink(join(paths.icons, f)).catch(() => {}))
+      )
+    )
+    .catch(() => {})
+}
+
 async function fetchWithTimeout(url: string, ms = 7000): Promise<Response> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), ms)

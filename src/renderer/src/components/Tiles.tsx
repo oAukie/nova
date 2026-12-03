@@ -15,22 +15,39 @@ import {
   type DragOverEvent,
   type DragStartEvent
 } from '@dnd-kit/core'
-import { SortableContext, arrayMove, rectSortingStrategy, sortableKeyboardCoordinates, useSortable } from '@dnd-kit/sortable'
+import {
+  SortableContext,
+  arrayMove,
+  rectSortingStrategy,
+  sortableKeyboardCoordinates,
+  useSortable
+} from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ChevronDown, ChevronUp, GalleryVertical, LayoutGrid, Minus, Plus, Trash2 } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronUp,
+  GalleryVertical,
+  LayoutGrid,
+  Minus,
+  Plus,
+  Trash2
+} from 'lucide-react'
 import type { LaunchItem, Section } from '@shared/types'
 import { ItemIcon } from './ItemIcon'
 import { CoverArt } from './CoverArt'
 import { TileIconSize } from '../state/tileSize'
+import { RunningIds, useStatsLine } from '../state/board'
 
 /* ---------------- tile faces (pure visuals) ---------------- */
 
 function TileFace({ item }: { item: LaunchItem }): React.JSX.Element {
   const size = useContext(TileIconSize)
+  const running = useContext(RunningIds).has(item.id)
   return (
     <>
-      <div className="grid place-items-center" style={{ width: size, height: size }}>
+      <div className="relative grid place-items-center" style={{ width: size, height: size }}>
         <ItemIcon item={item} size={size} />
+        {running && <span className="run-dot" title="Running" />}
       </div>
       <span className="tile-label">{item.name}</span>
     </>
@@ -42,6 +59,8 @@ const sourceLabel = { steam: 'Steam', epic: 'Epic', manual: 'PC' } as const
 function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
   // Real cover art already shows the title, so its label only appears on hover / when selected.
   const hasArt = !!(item.cover || item.hero)
+  const running = useContext(RunningIds).has(item.id)
+  const stats = useStatsLine(item)
   return (
     <>
       <CoverArt item={item} />
@@ -55,11 +74,23 @@ function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
           {sourceLabel[item.source]}
         </span>
       )}
-      <span
-        className={`absolute inset-x-3 bottom-2.5 line-clamp-2 font-semibold leading-tight text-white drop-shadow ${hasArt ? 'cover-reveal text-[12.5px]' : 'text-[14px]'}`}
+      {running && (
+        <span className="run-pill absolute right-2.5 top-2.5">
+          <i /> Running
+        </span>
+      )}
+      <div
+        className={`absolute inset-x-3 bottom-2.5 text-white drop-shadow ${hasArt ? 'cover-reveal' : ''}`}
       >
-        {item.name}
-      </span>
+        <span
+          className={`line-clamp-2 font-semibold leading-tight ${hasArt ? 'text-[12.5px]' : 'text-[14px]'}`}
+        >
+          {item.name}
+        </span>
+        {stats && (
+          <span className="mt-0.5 block text-[11px] font-medium text-white/70">{stats}</span>
+        )}
+      </div>
     </>
   )
 }
@@ -76,8 +107,17 @@ interface TileProps {
   onContext: (item: LaunchItem, x: number, y: number) => void
 }
 
-function LaunchTile({ item, layout, index, selected, launching, onLaunch, onContext }: TileProps): React.JSX.Element {
+function LaunchTile({
+  item,
+  layout,
+  index,
+  selected,
+  launching,
+  onLaunch,
+  onContext
+}: TileProps): React.JSX.Element {
   const covers = layout === 'covers'
+  const stats = useStatsLine(item)
   return (
     <motion.button
       layout
@@ -89,7 +129,7 @@ function LaunchTile({ item, layout, index, selected, launching, onLaunch, onCont
       whileTap={{ scale: 0.94 }}
       className={`${covers ? 'cover text-left' : 'tile'} spot ${launching ? 'launching' : ''}`}
       data-match={selected}
-      title={item.name}
+      title={stats ? `${item.name} · ${stats}` : item.name}
       onClick={() => onLaunch(item)}
       onContextMenu={(e) => {
         e.preventDefault()
@@ -109,12 +149,16 @@ interface SectionViewProps {
   onLaunch: (item: LaunchItem) => void
   onContext: (item: LaunchItem, x: number, y: number) => void
   onAdd: (section: Section) => void
+  /** Shown between the heading and the covers (the game spotlight). */
+  banner?: React.ReactNode
 }
 
 function SectionHeading({ section }: { section: Section }): React.JSX.Element {
   return (
     <>
-      <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.16em] text-ink-dim">{section.title}</h2>
+      <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.16em] text-ink-dim">
+        {section.title}
+      </h2>
       <span className="text-[11px] tabular-nums text-ink-faint">{section.items.length}</span>
     </>
   )
@@ -127,7 +171,16 @@ function emptyHint(section: Section): string {
   return 'Add apps'
 }
 
-function SectionView({ section, selectedId, launchingId, searching, onLaunch, onContext, onAdd }: SectionViewProps): React.JSX.Element {
+function SectionView({
+  section,
+  selectedId,
+  launchingId,
+  searching,
+  onLaunch,
+  onContext,
+  onAdd,
+  banner
+}: SectionViewProps): React.JSX.Element {
   return (
     <motion.section layout="position" className="mb-8">
       <div className="mb-3 flex items-center gap-3">
@@ -139,6 +192,7 @@ function SectionView({ section, selectedId, launchingId, searching, onLaunch, on
           </button>
         )}
       </div>
+      {banner}
       {section.items.length === 0 ? (
         <button className="empty-slot" onClick={() => onAdd(section)}>
           <Plus size={18} strokeWidth={1.8} /> {emptyHint(section)}
@@ -183,12 +237,18 @@ function SortableTile({
   onRemove: (item: LaunchItem) => void
   onEdit: (item: LaunchItem) => void
 }): React.JSX.Element {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.id })
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: item.id
+  })
   const covers = layout === 'covers'
   return (
     <div
       ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition, opacity: isDragging ? 0.3 : 1 }}
+      style={{
+        transform: CSS.Translate.toString(transform),
+        transition,
+        opacity: isDragging ? 0.3 : 1
+      }}
       className={`${covers ? 'cover' : 'tile'} editing cursor-grab active:cursor-grabbing`}
       onDoubleClick={() => onEdit(item)}
       {...attributes}
@@ -265,25 +325,52 @@ function EditSection({
             <GalleryVertical size={14} />
           </button>
         </div>
-        <button className="icon-btn" title="Move up" disabled={index === 0} onClick={() => callbacks.onMove(section.id, -1)}>
+        <button
+          className="icon-btn"
+          title="Move up"
+          disabled={index === 0}
+          onClick={() => callbacks.onMove(section.id, -1)}
+        >
           <ChevronUp size={16} />
         </button>
-        <button className="icon-btn" title="Move down" disabled={index === count - 1} onClick={() => callbacks.onMove(section.id, 1)}>
+        <button
+          className="icon-btn"
+          title="Move down"
+          disabled={index === count - 1}
+          onClick={() => callbacks.onMove(section.id, 1)}
+        >
           <ChevronDown size={16} />
         </button>
-        <button className="icon-btn hover:!text-[#ff8a94]" title="Delete section" onClick={() => callbacks.onDelete(section)}>
+        <button
+          className="icon-btn hover:!text-[#ff8a94]"
+          title="Delete section"
+          onClick={() => callbacks.onDelete(section)}
+        >
           <Trash2 size={15} />
         </button>
       </div>
-      <SortableContext id={section.id} items={section.items.map((i) => i.id)} strategy={rectSortingStrategy}>
+      <SortableContext
+        id={section.id}
+        items={section.items.map((i) => i.id)}
+        strategy={rectSortingStrategy}
+      >
         <div
           ref={setNodeRef}
           className={`${section.layout === 'covers' ? 'grid-covers' : 'grid-tiles'} min-h-[96px] rounded-xl transition-colors ${isOver ? 'bg-accent/[0.08]' : ''}`}
         >
           {section.items.map((item) => (
-            <SortableTile key={item.id} item={item} layout={section.layout} onRemove={onRemoveItem} onEdit={onEditItem} />
+            <SortableTile
+              key={item.id}
+              item={item}
+              layout={section.layout}
+              onRemove={onRemoveItem}
+              onEdit={onEditItem}
+            />
           ))}
-          <button className={section.layout === 'covers' ? 'add-cover' : 'add-tile'} onClick={() => onAdd(section)}>
+          <button
+            className={section.layout === 'covers' ? 'add-cover' : 'add-tile'}
+            onClick={() => onAdd(section)}
+          >
             <Plus size={20} strokeWidth={1.6} />
           </button>
         </div>
@@ -338,7 +425,9 @@ function EditBoard({
   )
 
   const sectionOf = (list: Section[], id: string): Section | undefined =>
-    id.startsWith('section:') ? list.find((s) => `section:${s.id}` === id) : list.find((s) => s.items.some((i) => i.id === id))
+    id.startsWith('section:')
+      ? list.find((s) => `section:${s.id}` === id)
+      : list.find((s) => s.items.some((i) => i.id === id))
 
   const onDragStart = ({ active }: DragStartEvent): void => setActiveId(String(active.id))
 
@@ -355,7 +444,8 @@ function EditBoard({
       const insertAt = overIndex >= 0 ? overIndex : to.items.length
       return prev.map((s) => {
         if (s.id === from.id) return { ...s, items: s.items.filter((i) => i.id !== item.id) }
-        if (s.id === to.id) return { ...s, items: [...s.items.slice(0, insertAt), item, ...s.items.slice(insertAt)] }
+        if (s.id === to.id)
+          return { ...s, items: [...s.items.slice(0, insertAt), item, ...s.items.slice(insertAt)] }
         return s
       })
     })
@@ -369,14 +459,17 @@ function EditBoard({
       if (sec && sec.items.some((i) => i.id === over.id)) {
         const a = sec.items.findIndex((i) => i.id === active.id)
         const b = sec.items.findIndex((i) => i.id === over.id)
-        if (a !== b) next = local.map((s) => (s.id === sec.id ? { ...s, items: arrayMove(s.items, a, b) } : s))
+        if (a !== b)
+          next = local.map((s) => (s.id === sec.id ? { ...s, items: arrayMove(s.items, a, b) } : s))
       }
     }
     setLocal(next)
     onSectionsChange(next)
   }
 
-  const activeItem = activeId ? local.flatMap((s) => s.items).find((i) => i.id === activeId) : undefined
+  const activeItem = activeId
+    ? local.flatMap((s) => s.items).find((i) => i.id === activeId)
+    : undefined
   const activeLayout = activeId ? sectionOf(local, activeId)?.layout : undefined
 
   return (
@@ -409,7 +502,11 @@ function EditBoard({
       <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }}>
         {activeItem ? (
           <div className={`${activeLayout === 'covers' ? 'cover' : 'tile'} dragging`}>
-            {activeLayout === 'covers' ? <CoverFace item={activeItem} /> : <TileFace item={activeItem} />}
+            {activeLayout === 'covers' ? (
+              <CoverFace item={activeItem} />
+            ) : (
+              <TileFace item={activeItem} />
+            )}
           </div>
         ) : null}
       </DragOverlay>
@@ -432,9 +529,14 @@ export interface BoardProps extends SectionEditCallbacks {
   onRemoveItem: (item: LaunchItem) => void
   onEditItem: (item: LaunchItem) => void
   onNewSection: () => void
+  /** Banner for the first games (covers) section, e.g. the game spotlight. Not shown while searching. */
+  gamesBanner?: React.ReactNode
 }
 
 export function Board(props: BoardProps): React.JSX.Element {
+  const bannerFor = props.searching
+    ? undefined
+    : props.sections.find((s) => s.layout === 'covers')?.id
   if (props.editing) {
     return (
       <EditBoard
@@ -460,6 +562,7 @@ export function Board(props: BoardProps): React.JSX.Element {
           onLaunch={props.onLaunch}
           onContext={props.onContext}
           onAdd={props.onAdd}
+          banner={s.id === bannerFor ? props.gamesBanner : undefined}
         />
       ))}
     </AnimatePresence>

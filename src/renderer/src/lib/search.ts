@@ -11,7 +11,14 @@ export function matchScore(name: string, q: string): number {
   const words = n.split(WORDS).filter(Boolean)
   if (words.some((w) => w.startsWith(q))) return 1
   // "gta" → Grand Theft Auto, "vsc" → Visual Studio Code
-  if (q.length >= 2 && words.map((w) => w[0]).join('').startsWith(q)) return 2
+  if (
+    q.length >= 2 &&
+    words
+      .map((w) => w[0])
+      .join('')
+      .startsWith(q)
+  )
+    return 2
   if (n.includes(q)) return 3
   return -1
 }
@@ -61,6 +68,21 @@ export function foundKey(id: string): { kind: 'app' | 'game'; key: string } | nu
   return null
 }
 
+/** A Steam/Epic library game as an unpinned (transient) tile; launching it goes through 'found:launch'. */
+export function libraryItem(g: LibraryGame): LaunchItem {
+  return {
+    id: FOUND_GAME + g.key,
+    kind: 'game',
+    name: g.name,
+    target: g.target,
+    cover: g.cover,
+    hero: g.hero,
+    logo: g.logo,
+    icon: g.icon,
+    source: g.source
+  }
+}
+
 /** Start menu apps and Steam/Epic games that match but aren't pinned yet. */
 export function findOnPc(
   query: string,
@@ -89,20 +111,7 @@ export function findOnPc(
     if (pinnedGames.has(g.key)) continue
     const score = matchScore(g.name, q)
     if (score < 0) continue
-    hits.push({
-      score,
-      item: {
-        id: FOUND_GAME + g.key,
-        kind: 'game',
-        name: g.name,
-        target: g.target,
-        cover: g.cover,
-        hero: g.hero,
-        logo: g.logo,
-        icon: g.icon,
-        source: g.source
-      }
-    })
+    hits.push({ score, item: libraryItem(g) })
   }
   for (const a of apps) {
     if (pinnedTargets.has(a.appId.toLowerCase()) || pinnedNames.has(a.name.toLowerCase())) continue

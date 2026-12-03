@@ -2,7 +2,7 @@
 # Called by src/main/scanners/apps.ts. Writes UTF-8 JSON to -OutFile (stdout encoding is unreliable on PS 5.1).
 #
 #   -Mode apps   : every Start menu app (Win32, Store/UWP, Steam/Epic game shortcuts)
-#                  -> [{ name, appId, icon }]
+#                  -> [{ name, appId, icon, exe }]  (exe: the program it starts, when Windows knows it)
 #   -Mode paths  : icons for files/folders/exes listed (one per line) in -TargetsFile
 #                  -> [{ target, icon }]
 param(
@@ -95,12 +95,23 @@ $results = New-Object System.Collections.Generic.List[object]
 if ($Mode -eq 'apps') {
   # Skip clutter: uninstallers, readmes, docs, and plain web links.
   $junk = '(?i)uninstall|readme|release notes|documentation|\bhelp\b|\bfaqs?\b|license|changelog|\bmanual\b|error report|reference|localization|website'
+  # AppID -> the .exe it starts (read from the Apps folder's shortcut info; ~0.6 s for ~230 apps). Store apps have
+  # none; Nova recognizes those by their WindowsApps package folder instead.
+  $exes = @{}
+  try {
+    foreach ($it in (New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder').Items()) {
+      $t = $null
+      try { $t = $it.ExtendedProperty('System.Link.TargetParsingPath') } catch { }
+      if ($t -and "$t" -match '(?i)^[a-z]:\\.+\.exe$') { $exes[$it.Path] = "$t" }
+    }
+  } catch { }
   foreach ($a in (Get-StartApps | Sort-Object Name -Unique)) {
     if ($a.Name -match $junk -or $a.AppID -match '^https?://') { continue }
     $results.Add([pscustomobject]@{
         name  = $a.Name
         appId = $a.AppID
         icon  = (Export-Icon "shell:AppsFolder\$($a.AppID)")
+        exe   = $exes[$a.AppID]
       })
   }
 } else {

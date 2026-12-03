@@ -13,7 +13,9 @@ import { gameKey } from '@shared/games'
 import { TitleBar } from './components/TitleBar'
 import { Header } from './components/Header'
 import { Board } from './components/Tiles'
-import { NotesWidget, StatsWidget } from './components/Widgets'
+import { FocusWidget, NotesWidget, StatsWidget } from './components/Widgets'
+import { GameSpotlight } from './components/GameSpotlight'
+import { GameStatsContext, RunningIds, useGameStats, useRunning } from './state/board'
 import { AddDialog } from './components/AddDialog'
 import { EditDialog } from './components/EditDialog'
 import { ConfirmDialog } from './components/Modal'
@@ -25,7 +27,7 @@ import { useToast } from './state/useToast'
 import { newId, useNova } from './state/useNova'
 import { TileIconSize } from './state/tileSize'
 import { withDefaults } from '@shared/settings'
-import { ACCENTS, TILE_ICON_SIZE } from './lib/visuals'
+import { ACCENTS, iconUrl, TILE_ICON_SIZE } from './lib/visuals'
 
 const isPathTarget = (t: string): boolean => /^([a-z]:\\|\\\\)/i.test(t)
 
@@ -78,8 +80,24 @@ function App(): React.JSX.Element {
     root.style.setProperty('--accent-2', b)
     root.style.setProperty('--tint', String(settings.tint))
     root.dataset.tiles = settings.tileSize
-    root.dataset.surface = settings.surface
-  }, [settings.accent, settings.tint, settings.tileSize, settings.surface])
+    // Image without a picture yet looks like Solid (the window uses the solid material for both).
+    const image = settings.surface === 'image' && !!settings.backgroundImage
+    root.dataset.surface = image
+      ? 'image'
+      : settings.surface === 'image'
+        ? 'solid'
+        : settings.surface
+    if (image) root.style.setProperty('--wallpaper', `url("${iconUrl(settings.backgroundImage)}")`)
+    else root.style.removeProperty('--wallpaper')
+    root.style.setProperty('--wall-blur', `${settings.backgroundBlur}px`)
+  }, [
+    settings.accent,
+    settings.tint,
+    settings.tileSize,
+    settings.surface,
+    settings.backgroundImage,
+    settings.backgroundBlur
+  ])
 
   useEffect(() => {
     if (error) show({ message: error, tone: 'error' }, 6000)
@@ -104,6 +122,8 @@ function App(): React.JSX.Element {
   // Once the layout is loaded, read the Steam/Epic libraries and give pinned games their cover art.
   const [library, setLibrary] = useState<LibraryGame[]>([])
   const loaded = !!config
+  const running = useRunning(loaded && settings.showRunning)
+  const gameStats = useGameStats(loaded)
   useEffect(() => {
     if (!loaded) return
     window.api
@@ -158,7 +178,15 @@ function App(): React.JSX.Element {
       .webSearch(query)
       .then((ok) => {
         if (!ok) return
-        show({ message: web.isSite ? `${web.label}…` : `Searching ${web.short.replace(/^Search /, '')}…`, tone: 'success' }, 1600)
+        show(
+          {
+            message: web.isSite
+              ? `${web.label}…`
+              : `Searching ${web.short.replace(/^Search /, '')}…`,
+            tone: 'success'
+          },
+          1600
+        )
         setQuery('')
       })
       .catch(() => {})
@@ -251,7 +279,11 @@ function App(): React.JSX.Element {
   const pinTargets = (item: LaunchItem): Section[] => {
     const wantCovers = item.kind === 'game'
     return [...sections]
-      .sort((a, b) => Number((b.layout === 'covers') === wantCovers) - Number((a.layout === 'covers') === wantCovers))
+      .sort(
+        (a, b) =>
+          Number((b.layout === 'covers') === wantCovers) -
+          Number((a.layout === 'covers') === wantCovers)
+      )
       .slice(0, 4)
   }
   const pinFound = (item: LaunchItem, section: Section): void => {
@@ -262,7 +294,8 @@ function App(): React.JSX.Element {
   const finishWelcome = ({ apps, games, sites }: WelcomePicks): void => {
     // Put picks into the matching section by name, creating it if the user already deleted it.
     const find = (re: RegExp, title: string, layout: Section['layout']): string =>
-      sections.find((s) => s.layout === layout && re.test(s.title))?.id ?? actions.addSection(title, layout)
+      sections.find((s) => s.layout === layout && re.test(s.title))?.id ??
+      actions.addSection(title, layout)
     if (apps.length) actions.addItems(find(/daily|apps/i, 'Daily', 'tiles'), apps)
     if (games.length) actions.addItems(find(/games/i, 'Games', 'covers'), games)
     if (sites.length) {
@@ -276,259 +309,291 @@ function App(): React.JSX.Element {
     }
     actions.updateSettings({ welcomed: true })
     const n = apps.length + games.length + sites.length
-    if (n) show({ message: `Pinned ${n} ${n === 1 ? 'item' : 'items'}. Welcome to Nova!`, tone: 'success' }, 3500)
+    if (n)
+      show(
+        { message: `Pinned ${n} ${n === 1 ? 'item' : 'items'}. Welcome to Nova!`, tone: 'success' },
+        3500
+      )
   }
 
   return (
-    <div className="app-shell flex h-full flex-col">
-      <TitleBar
-        editing={editing}
-        onToggleEdit={() => {
-          setEditing((e) => !e)
-          setQuery('')
-        }}
-        onSettings={() => setSettingsOpen(true)}
-        logoRef={logoRef}
-        logoHidden={
-          boot === 'pending' || boot === 'intro' || boot === 'revealing' || previewKey > 0
-        }
-        updateReady={update?.later ? update.version : undefined}
-        onShowUpdate={() => setUpdate((u) => u && { ...u, later: false })}
-      />
-
-      {contentVisible && (
-        <motion.div
-          className="flex min-h-0 flex-1 flex-col"
-          initial={
-            playedIntro ? { opacity: 0, scale: 0.965, filter: 'blur(12px)' } : { opacity: 0 }
-          }
-          animate={{ opacity: 1, scale: 1, filter: 'blur(0px)', transitionEnd: { filter: 'none' } }}
-          transition={{ duration: playedIntro ? 0.85 : 0.35, ease: [0.2, 0.8, 0.2, 1] }}
-        >
-          <Header
-            name={settings.userName.trim()}
-            media={mediaPrefs}
-            query={query}
-            onQuery={changeQuery}
-            onSubmit={() => (selected ? launch(selected) : webSelected && runWebSearch())}
-            onMove={(d) =>
-              setSelIndex(() => (resultCount ? (selIdx + d + resultCount) % resultCount : 0))
+    <RunningIds.Provider value={running}>
+      <GameStatsContext.Provider value={gameStats}>
+        <div className="app-shell flex h-full flex-col">
+          <TitleBar
+            editing={editing}
+            onToggleEdit={() => {
+              setEditing((e) => !e)
+              setQuery('')
+            }}
+            onSettings={() => setSettingsOpen(true)}
+            logoRef={logoRef}
+            logoHidden={
+              boot === 'pending' || boot === 'intro' || boot === 'revealing' || previewKey > 0
             }
-            topMatch={selected?.name ?? (webSelected ? web?.short : undefined)}
-            inputRef={searchRef}
+            updateReady={update?.later ? update.version : undefined}
+            onShowUpdate={() => setUpdate((u) => u && { ...u, later: false })}
           />
 
-          <div className="flex min-h-0 flex-1 gap-7 pb-6 pl-10 pr-8">
-            <main className="scroll-area min-w-0 flex-1 pr-3">
-              <AnimatePresence initial={false}>
-                {config && !editing && !searching && recent.length > 0 && (
-                  <RecentRow
-                    key="recent"
-                    items={recent}
-                    launchingId={launchingId}
-                    onLaunch={launch}
-                    onContext={(item, x, y) => setMenu({ item, x, y })}
-                  />
+          {contentVisible && (
+            <motion.div
+              className="flex min-h-0 flex-1 flex-col"
+              initial={
+                playedIntro ? { opacity: 0, scale: 0.965, filter: 'blur(12px)' } : { opacity: 0 }
+              }
+              animate={{
+                opacity: 1,
+                scale: 1,
+                filter: 'blur(0px)',
+                transitionEnd: { filter: 'none' }
+              }}
+              transition={{ duration: playedIntro ? 0.85 : 0.35, ease: [0.2, 0.8, 0.2, 1] }}
+            >
+              <Header
+                name={settings.userName.trim()}
+                media={mediaPrefs}
+                query={query}
+                onQuery={changeQuery}
+                onSubmit={() => (selected ? launch(selected) : webSelected && runWebSearch())}
+                onMove={(d) =>
+                  setSelIndex(() => (resultCount ? (selIdx + d + resultCount) % resultCount : 0))
+                }
+                topMatch={selected?.name ?? (webSelected ? web?.short : undefined)}
+                inputRef={searchRef}
+              />
+
+              <div className="flex min-h-0 flex-1 gap-7 pb-6 pl-10 pr-8">
+                <main className="scroll-area min-w-0 flex-1 pr-3">
+                  <AnimatePresence initial={false}>
+                    {config && !editing && !searching && recent.length > 0 && (
+                      <RecentRow
+                        key="recent"
+                        items={recent}
+                        launchingId={launchingId}
+                        onLaunch={launch}
+                        onContext={(item, x, y) => setMenu({ item, x, y })}
+                      />
+                    )}
+                  </AnimatePresence>
+                  {config && (
+                    <TileIconSize.Provider value={TILE_ICON_SIZE[settings.tileSize]}>
+                      <Board
+                        sections={visible}
+                        editing={editing}
+                        searching={searching}
+                        selectedId={selected?.id}
+                        launchingId={launchingId}
+                        onLaunch={launch}
+                        onContext={(item, x, y) => setMenu({ item, x, y })}
+                        onAdd={(s) => setAddTo(s)}
+                        onSectionsChange={actions.setSections}
+                        onRemoveItem={removeWithUndo}
+                        onEditItem={setEditItem}
+                        onNewSection={() => actions.addSection('New section', 'tiles')}
+                        onRename={(id, title) => actions.updateSection(id, { title })}
+                        onLayout={(id, layout) => actions.updateSection(id, { layout })}
+                        onMove={actions.moveSection}
+                        onDelete={(s) =>
+                          s.items.length ? setDeleteSection(s) : actions.removeSection(s.id)
+                        }
+                        gamesBanner={
+                          settings.showSpotlight && library.length > 0 ? (
+                            <GameSpotlight
+                              library={library}
+                              sections={sections}
+                              launchingId={launchingId}
+                              onLaunch={launch}
+                            />
+                          ) : undefined
+                        }
+                      />
+                    </TileIconSize.Provider>
+                  )}
+                  {web && (
+                    <WebSearchRow
+                      target={web}
+                      selected={webSelected}
+                      nothingElse={results.length === 0}
+                      onRun={runWebSearch}
+                    />
+                  )}
+                  {config && !editing && !searching && totalItems <= 3 && (
+                    <p className="-mt-2 mb-8 text-[12.5px] text-ink-faint">
+                      Tip: press <span className="kbd">+ Add</span> on a section to pin apps, games,
+                      websites, and folders. Right-click any tile to edit it, or use the grid button
+                      at the top to rearrange.
+                    </p>
+                  )}
+                </main>
+
+                {(settings.showStats || settings.showTimer || settings.showNotes) && (
+                  <aside className="scroll-area flex w-[300px] shrink-0 flex-col gap-4">
+                    {settings.showStats && <StatsWidget />}
+                    {settings.showTimer && (
+                      <FocusWidget
+                        preset={settings.timerPreset}
+                        sound={settings.timerSound}
+                        onSettings={actions.updateSettings}
+                      />
+                    )}
+                    {settings.showNotes && <NotesWidget />}
+                  </aside>
                 )}
-              </AnimatePresence>
-              {config && (
-                <TileIconSize.Provider value={TILE_ICON_SIZE[settings.tileSize]}>
-                  <Board
-                    sections={visible}
-                    editing={editing}
-                    searching={searching}
-                    selectedId={selected?.id}
-                    launchingId={launchingId}
-                    onLaunch={launch}
-                    onContext={(item, x, y) => setMenu({ item, x, y })}
-                    onAdd={(s) => setAddTo(s)}
-                    onSectionsChange={actions.setSections}
-                    onRemoveItem={removeWithUndo}
-                    onEditItem={setEditItem}
-                    onNewSection={() => actions.addSection('New section', 'tiles')}
-                    onRename={(id, title) => actions.updateSection(id, { title })}
-                    onLayout={(id, layout) => actions.updateSection(id, { layout })}
-                    onMove={actions.moveSection}
-                    onDelete={(s) =>
-                      s.items.length ? setDeleteSection(s) : actions.removeSection(s.id)
-                    }
-                  />
-                </TileIconSize.Provider>
-              )}
-              {web && (
-                <WebSearchRow
-                  target={web}
-                  selected={webSelected}
-                  nothingElse={results.length === 0}
-                  onRun={runWebSearch}
-                />
-              )}
-              {config && !editing && !searching && totalItems <= 3 && (
-                <p className="-mt-2 mb-8 text-[12.5px] text-ink-faint">
-                  Tip: press <span className="kbd">+ Add</span> on a section to pin apps, games,
-                  websites, and folders. Right-click any tile to edit it, or use the grid button at
-                  the top to rearrange.
-                </p>
-              )}
-            </main>
+              </div>
+            </motion.div>
+          )}
 
-            {(settings.showStats || settings.showNotes) && (
-              <aside className="scroll-area flex w-[300px] shrink-0 flex-col gap-4">
-                {settings.showStats && <StatsWidget />}
-                {settings.showNotes && <NotesWidget />}
-              </aside>
+          {/* Dark boot screen while the layout loads (matches the opening animation's first frame). */}
+          <AnimatePresence>
+            {boot === 'pending' && (
+              <motion.div
+                key="boot"
+                className="intro-backdrop fixed inset-0 z-[80]"
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.3 }}
+              />
             )}
-          </div>
-        </motion.div>
-      )}
+          </AnimatePresence>
 
-      {/* Dark boot screen while the layout loads (matches the opening animation's first frame). */}
-      <AnimatePresence>
-        {boot === 'pending' && (
-          <motion.div
-            key="boot"
-            className="intro-backdrop fixed inset-0 z-[80]"
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.3 }}
+          {(boot === 'intro' || boot === 'revealing') && (
+            <Intro
+              greeting={introGreeting}
+              targetRef={logoRef}
+              onReveal={() => {
+                markIntroPlayed()
+                setBoot('revealing')
+              }}
+              onDone={() => setBoot('ready')}
+            />
+          )}
+          {previewKey > 0 && (
+            <Intro
+              key={previewKey}
+              greeting={introGreeting}
+              targetRef={logoRef}
+              onReveal={() => {}}
+              onDone={() => setPreviewKey(0)}
+            />
+          )}
+
+          {menu && (
+            <ContextMenu
+              x={menu.x}
+              y={menu.y}
+              onClose={() => setMenu(null)}
+              entries={
+                foundKey(menu.item.id)
+                  ? [
+                      { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
+                      ...pinTargets(menu.item).map((s) => ({
+                        label: `Pin to ${s.title}`,
+                        icon: Pin,
+                        onSelect: () => pinFound(menu.item, s)
+                      }))
+                    ]
+                  : [
+                      { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
+                      { label: 'Edit…', icon: Pencil, onSelect: () => setEditItem(menu.item) },
+                      {
+                        label: 'Show in folder',
+                        icon: FolderSearch,
+                        onSelect: () => window.api.reveal(menu.item.id),
+                        hidden: !isPathTarget(menu.item.target)
+                      },
+                      {
+                        label: 'Remove from Nova',
+                        icon: Trash2,
+                        danger: true,
+                        onSelect: () => removeWithUndo(menu.item)
+                      }
+                    ]
+              }
+            />
+          )}
+
+          <AddDialog
+            section={addSection}
+            onAdd={(items) => {
+              if (!addSection || items.length === 0) return
+              actions.addItems(addSection.id, items)
+              // Games picked from the Start menu list get their Steam/Epic cover art right away.
+              if (items.some((i) => i.kind === 'game' && !i.cover)) {
+                window.api
+                  .scanGames()
+                  .then((library) => actions.attachGameArt(library))
+                  .catch(() => {})
+              }
+              show({
+                message: `Added ${items.length === 1 ? items[0].name : `${items.length} items`} to ${addSection.title}`,
+                tone: 'success'
+              })
+            }}
+            onUpdateItem={actions.updateItem}
+            onError={(message) => show({ message, tone: 'error' }, 5000)}
+            onClose={() => setAddTo(null)}
           />
-        )}
-      </AnimatePresence>
 
-      {(boot === 'intro' || boot === 'revealing') && (
-        <Intro
-          greeting={introGreeting}
-          targetRef={logoRef}
-          onReveal={() => {
-            markIntroPlayed()
-            setBoot('revealing')
-          }}
-          onDone={() => setBoot('ready')}
-        />
-      )}
-      {previewKey > 0 && (
-        <Intro
-          key={previewKey}
-          greeting={introGreeting}
-          targetRef={logoRef}
-          onReveal={() => {}}
-          onDone={() => setPreviewKey(0)}
-        />
-      )}
+          <EditDialog
+            item={editItem}
+            showCover={
+              !!editItem &&
+              (editItem.kind === 'game' ||
+                sections.some(
+                  (s) => s.layout === 'covers' && s.items.some((i) => i.id === editItem.id)
+                ))
+            }
+            libraryGame={
+              editItem ? library.find((g) => g.key === gameKey(editItem.target)) : undefined
+            }
+            onSave={actions.updateItem}
+            onRemove={removeWithUndo}
+            onClose={() => setEditItem(null)}
+          />
 
-      {menu && (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
-          onClose={() => setMenu(null)}
-          entries={
-            foundKey(menu.item.id)
-              ? [
-                  { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
-                  ...pinTargets(menu.item).map((s) => ({
-                    label: `Pin to ${s.title}`,
-                    icon: Pin,
-                    onSelect: () => pinFound(menu.item, s)
-                  }))
-                ]
-              : [
-                  { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
-                  { label: 'Edit…', icon: Pencil, onSelect: () => setEditItem(menu.item) },
-                  {
-                    label: 'Show in folder',
-                    icon: FolderSearch,
-                    onSelect: () => window.api.reveal(menu.item.id),
-                    hidden: !isPathTarget(menu.item.target)
-                  },
-                  {
-                    label: 'Remove from Nova',
-                    icon: Trash2,
-                    danger: true,
-                    onSelect: () => removeWithUndo(menu.item)
-                  }
-                ]
-          }
-        />
-      )}
+          <ConfirmDialog
+            open={!!deleteSection}
+            title={`Delete “${deleteSection?.title ?? ''}”?`}
+            message={`This removes the section and its ${deleteSection?.items.length ?? 0} tiles from Nova. Your apps and files aren’t touched.`}
+            confirmLabel="Delete section"
+            onConfirm={() => deleteSection && actions.removeSection(deleteSection.id)}
+            onClose={() => setDeleteSection(null)}
+          />
 
-      <AddDialog
-        section={addSection}
-        onAdd={(items) => {
-          if (!addSection || items.length === 0) return
-          actions.addItems(addSection.id, items)
-          // Games picked from the Start menu list get their Steam/Epic cover art right away.
-          if (items.some((i) => i.kind === 'game' && !i.cover)) {
-            window.api
-              .scanGames()
-              .then((library) => actions.attachGameArt(library))
-              .catch(() => {})
-          }
-          show({
-            message: `Added ${items.length === 1 ? items[0].name : `${items.length} items`} to ${addSection.title}`,
-            tone: 'success'
-          })
-        }}
-        onUpdateItem={actions.updateItem}
-        onError={(message) => show({ message, tone: 'error' }, 5000)}
-        onClose={() => setAddTo(null)}
-      />
-
-      <EditDialog
-        item={editItem}
-        showCover={
-          !!editItem &&
-          (editItem.kind === 'game' ||
-            sections.some(
-              (s) => s.layout === 'covers' && s.items.some((i) => i.id === editItem.id)
-            ))
-        }
-        libraryGame={editItem ? library.find((g) => g.key === gameKey(editItem.target)) : undefined}
-        onSave={actions.updateItem}
-        onRemove={removeWithUndo}
-        onClose={() => setEditItem(null)}
-      />
-
-      <ConfirmDialog
-        open={!!deleteSection}
-        title={`Delete “${deleteSection?.title ?? ''}”?`}
-        message={`This removes the section and its ${deleteSection?.items.length ?? 0} tiles from Nova. Your apps and files aren’t touched.`}
-        confirmLabel="Delete section"
-        onConfirm={() => deleteSection && actions.removeSection(deleteSection.id)}
-        onClose={() => setDeleteSection(null)}
-      />
-
-      <SettingsDialog
-        open={settingsOpen}
-        settings={settings}
-        onChange={actions.updateSettings}
-        onClose={() => setSettingsOpen(false)}
-        onPreviewIntro={() => {
-          setSettingsOpen(false)
-          // Let the dialog fade first, then play the show.
-          setTimeout(() => setPreviewKey(Date.now()), 250)
-        }}
-      />
-
-      <AnimatePresence>
-        {showWelcome && (
-          <Welcome
-            key="welcome"
+          <SettingsDialog
+            open={settingsOpen}
             settings={settings}
-            onSettings={actions.updateSettings}
-            onFinish={finishWelcome}
-            onSkip={() => actions.updateSettings({ welcomed: true })}
+            onChange={actions.updateSettings}
+            onClose={() => setSettingsOpen(false)}
+            onPreviewIntro={() => {
+              setSettingsOpen(false)
+              // Let the dialog fade first, then play the show.
+              setTimeout(() => setPreviewKey(Date.now()), 250)
+            }}
           />
-        )}
-      </AnimatePresence>
 
-      <UpdateNotice
-        version={update?.version ?? ''}
-        open={!!update && !update.later && boot === 'ready' && previewKey === 0 && !showWelcome}
-        onRestart={() => window.api.installUpdate()}
-        onLater={() => setUpdate((u) => u && { ...u, later: true })}
-      />
+          <AnimatePresence>
+            {showWelcome && (
+              <Welcome
+                key="welcome"
+                settings={settings}
+                onSettings={actions.updateSettings}
+                onFinish={finishWelcome}
+                onSkip={() => actions.updateSettings({ welcomed: true })}
+              />
+            )}
+          </AnimatePresence>
 
-      <Toast toast={toast} onHide={hide} />
-    </div>
+          <UpdateNotice
+            version={update?.version ?? ''}
+            open={!!update && !update.later && boot === 'ready' && previewKey === 0 && !showWelcome}
+            onRestart={() => window.api.installUpdate()}
+            onLater={() => setUpdate((u) => u && { ...u, later: true })}
+          />
+
+          <Toast toast={toast} onHide={hide} />
+        </div>
+      </GameStatsContext.Provider>
+    </RunningIds.Provider>
   )
 }
 

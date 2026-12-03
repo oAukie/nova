@@ -7,7 +7,7 @@ import { execFile } from 'child_process'
 import { existsSync, promises as fs } from 'fs'
 import { join, normalize } from 'path'
 import { promisify } from 'util'
-import type { LibraryGame } from '@shared/types'
+import type { GameStats, LibraryGame } from '@shared/types'
 import { paths } from '../store'
 
 const execFileP = promisify(execFile)
@@ -113,11 +113,100 @@ export async function scanSteam(): Promise<LibraryGame[]> {
 
       const art = await findArt(cacheDir, appid)
       const cover = await importArt(art.cover, `steam-${appid}-cover.jpg`)
-      // Only keep hero + logo when there's no portrait cover to show.
+      // Only keep hero + logo when there's no portrait cover to show (the spotlight fetches them on demand).
       const hero = cover ? undefined : await importArt(art.hero, `steam-${appid}-hero.jpg`)
       const logo = cover ? undefined : await importArt(art.logo, `steam-${appid}-logo.png`)
-      games.push({ key: `steam:${appid}`, name, source: 'steam', target: `steam://rungameid/${appid}`, cover, hero, logo })
+      const installdir = vdfValues(text, 'installdir')[0]
+      games.push({
+        key: `steam:${appid}`,
+        name,
+        source: 'steam',
+        target: `steam://rungameid/${appid}`,
+        cover,
+        hero,
+        logo,
+        installDir: installdir ? join(steamapps, 'common', installdir) : undefined
+      })
     }
   }
   return games
+}
+
+/** Wide hero art + logo for one Steam game, copied from Steam's cache when the spotlight shows it. */
+export async function steamWideArt(appid: string): Promise<{ hero?: string; logo?: string }> {
+  if (!/^\d+$/.test(appid)) return {}
+  const root = await steamRoot()
+  if (!root) return {}
+  const art = await findArt(join(root, 'appcache', 'librarycache'), appid)
+  return {
+    hero: await importArt(art.hero, `steam-${appid}-hero.jpg`),
+    logo: await importArt(art.logo, `steam-${appid}-logo.png`)
+  }
+}
+
+type Vdf = { [key: string]: string | Vdf }
+
+/** Valve KeyValues text → nested objects, keys lowercased. Enough for Steam's config files. */
+function parseVdf(text: string): Vdf {
+  const root: Vdf = {}
+  const stack: Vdf[] = [root]
+  let key: string | null = null
+  for (const m of text.matchAll(/"((?:[^"\\]|\\.)*)"|([{}])/g)) {
+    const top = stack[stack.length - 1]
+    if (m[2] === '{') {
+      const obj: Vdf = {}
+      if (key !== null) top[key] = obj
+      stack.push(obj)
+      key = null
+    } else if (m[2] === '}') {
+      if (stack.length > 1) stack.pop()
+      key = null
+    } else if (key === null) {
+      key = m[1].toLowerCase()
+    } else {
+      top[key] = m[1].replace(/\\\\/g, '\\')
+      key = null
+    }
+  }
+  return root
+}
+
+const dig = (v: string | Vdf | undefined, path: string[]): Vdf | undefined => {
+  for (const p of path) v = v && typeof v === 'object' ? v[p] : undefined
+  return v && typeof v === 'object' ? v : undefined
+}
+
+let statsCache: { at: number; data: GameStats } | null = null
+
+/**
+ * Hours played and last played for every Steam game, from each account's local config
+ * (userdata\<id>\config\localconfig.vdf, read-only). Several accounts on one PC: playtime adds up, last played is
+ * the newest. Cached for a minute. Steam writes this file as you play, sometimes only when a game closes.
+ */
+export async function steamPlaytime(): Promise<GameStats> {
+  if (statsCache && Date.now() - statsCache.at < 60_000) return statsCache.data
+  const data: GameStats = {}
+  const root = await steamRoot()
+  if (root) {
+    const userdata = join(root, 'userdata')
+    const users = await fs.readdir(userdata).catch(() => [] as string[])
+    for (const user of users) {
+      if (!/^\d+$/.test(user)) continue
+      const text = await fs.readFile(join(userdata, user, 'config', 'localconfig.vdf'), 'utf8').catch(() => '')
+      const apps = text ? dig(parseVdf(text), ['userlocalconfigstore', 'software', 'valve', 'steam', 'apps']) : undefined
+      for (const [appid, v] of Object.entries(apps ?? {})) {
+        if (typeof v !== 'object' || !/^\d+$/.test(appid)) continue
+        const last = (Number(v.lastplayed) || 0) * 1000
+        const mins = Number(v.playtime) || 0
+        if (!last && !mins) continue
+        const prev = data[`steam:${appid}`]
+        data[`steam:${appid}`] = {
+          playtimeMin: (prev?.playtimeMin ?? 0) + mins,
+          lastPlayed: Math.max(prev?.lastPlayed ?? 0, last)
+        }
+      }
+    }
+  }
+  statsCache = { at: Date.now(), data }
+  return data
 }

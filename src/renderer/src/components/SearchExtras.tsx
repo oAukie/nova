@@ -1,8 +1,10 @@
+import { useContext } from 'react'
 import { motion } from 'motion/react'
 import { CornerDownLeft, Globe, Search } from 'lucide-react'
 import type { LaunchItem } from '@shared/types'
 import type { WebTarget } from '@shared/search'
 import { ItemIcon } from './ItemIcon'
+import { RunningIds } from '../state/board'
 
 /** Last search result: open the query as a site, or search the web for it. */
 export function WebSearchRow({
@@ -19,19 +21,23 @@ export function WebSearchRow({
 }): React.JSX.Element {
   const Icon = target.isSite ? Globe : Search
   return (
-    <motion.div layout="position" className={nothingElse ? 'mt-10 flex flex-col items-center gap-4' : 'mb-8'}>
-      {nothingElse && <span className="text-sm text-ink-faint">Nothing in Nova or on this PC matches.</span>}
-      <button
-        className="web-row spot"
-        data-match={selected}
-        onClick={onRun}
-        title={target.url}
-      >
+    <motion.div
+      layout="position"
+      className={nothingElse ? 'mt-10 flex flex-col items-center gap-4' : 'mb-8'}
+    >
+      {nothingElse && (
+        <span className="text-sm text-ink-faint">Nothing in Nova or on this PC matches.</span>
+      )}
+      <button className="web-row spot" data-match={selected} onClick={onRun} title={target.url}>
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white/[0.06] text-ink-dim">
           <Icon size={17} strokeWidth={1.8} />
         </span>
-        <span className="min-w-0 flex-1 truncate text-left text-[13.5px] text-ink">{target.label}</span>
-        <span className={`kbd flex shrink-0 items-center gap-1 transition-opacity ${selected ? '' : 'opacity-0'}`}>
+        <span className="min-w-0 flex-1 truncate text-left text-[13.5px] text-ink">
+          {target.label}
+        </span>
+        <span
+          className={`kbd flex shrink-0 items-center gap-1 transition-opacity ${selected ? '' : 'opacity-0'}`}
+        >
           <CornerDownLeft size={11} /> Enter
         </span>
       </button>
@@ -51,6 +57,7 @@ export function RecentRow({
   onLaunch: (item: LaunchItem) => void
   onContext: (item: LaunchItem, x: number, y: number) => void
 }): React.JSX.Element {
+  const running = useContext(RunningIds)
   return (
     <motion.section
       layout="position"
@@ -61,7 +68,9 @@ export function RecentRow({
       transition={{ duration: 0.3, ease: [0.2, 0.8, 0.2, 1] }}
     >
       <div className="mb-3 flex items-center gap-3">
-        <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.16em] text-ink-dim">Jump back in</h2>
+        <h2 className="text-[11.5px] font-semibold uppercase tracking-[0.16em] text-ink-dim">
+          Jump back in
+        </h2>
         <div className="h-px flex-1 bg-white/[0.06]" />
       </div>
       {/* One row: chips that don't fit wrap onto a hidden second line instead of being cut in half. */}
@@ -82,7 +91,10 @@ export function RecentRow({
               onContext(item, e.clientX, e.clientY)
             }}
           >
-            <ItemIcon item={item} size={28} />
+            <span className="relative grid shrink-0 place-items-center">
+              <ItemIcon item={item} size={28} />
+              {running.has(item.id) && <span className="run-dot run-dot-sm" title="Running" />}
+            </span>
             <span className="max-w-[150px] truncate">{item.name}</span>
           </motion.button>
         ))}

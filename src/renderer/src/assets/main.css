@@ -51,8 +51,24 @@ body {
 }
 
 /* Settings → Background → Solid: same color whether Nova is focused or not (matches SOLID_BG in shared/settings.ts). */
-:root[data-surface='solid'] body {
+:root[data-surface='solid'] body,
+:root[data-surface='image'] body {
   background: #3f3f3f;
+}
+
+/* Settings → Background → Image: the picture sits behind the whole page, blurred, and the shell's tint (Darkness)
+   dims it. It's oversized by twice the blur so the soft edges stay off-screen. A light fixed dim keeps text readable
+   even at the lowest Darkness. App.tsx sets --wallpaper and --wall-blur. */
+:root[data-surface='image'] body::before {
+  content: '';
+  position: fixed;
+  inset: calc(var(--wall-blur, 0px) * -2);
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(rgb(9 11 19 / 0.28), rgb(9 11 19 / 0.28)),
+    var(--wallpaper) center / cover no-repeat;
+  filter: blur(var(--wall-blur, 0px));
 }
 
 /* ---------- window shell ---------- */
@@ -481,6 +497,101 @@ body {
 .web-row[data-match='true'] {
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+/* ---------- running apps ---------- */
+
+/* Glowing dot under a tile's icon (in the gap above the label) while the app is open. */
+.run-dot {
+  position: absolute;
+  left: 50%;
+  bottom: -8px;
+  width: 5px;
+  height: 5px;
+  translate: -50% 0;
+  border-radius: 99px;
+  background: var(--accent-2);
+  box-shadow:
+    0 0 6px 1px color-mix(in srgb, var(--accent-2) 75%, transparent),
+    0 0 14px 2px color-mix(in srgb, var(--accent) 45%, transparent);
+  pointer-events: none;
+}
+.run-dot-sm {
+  bottom: -7px;
+  width: 4px;
+  height: 4px;
+}
+/* "Running" pill on game covers (top right; the source badge is top left). */
+.run-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px 2px 6px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.6);
+  backdrop-filter: blur(4px);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: white;
+  pointer-events: none;
+}
+.run-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--accent-2);
+  animation: live-pulse 2s ease-out infinite;
+}
+
+/* ---------- game spotlight ---------- */
+
+.spotlight {
+  position: relative;
+  height: 184px;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid var(--hairline);
+  background: #0b0e16;
+  box-shadow: 0 18px 40px -22px rgb(0 0 0 / 0.9);
+  isolation: isolate;
+}
+.spotlight-logo {
+  max-height: 58px;
+  max-width: min(320px, 100%);
+  object-fit: contain;
+  object-position: left center;
+  filter: drop-shadow(0 4px 14px rgb(0 0 0 / 0.6));
+}
+.spotlight-cover {
+  position: relative;
+  flex-shrink: 0;
+  height: 146px;
+  aspect-ratio: 2 / 3;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  background: #10131f;
+  box-shadow: 0 16px 30px -12px rgb(0 0 0 / 0.9);
+}
+/* Secondary buttons on top of art: a darker glass so they read on any picture. */
+.btn.spotlight-btn {
+  background: rgb(10 12 20 / 0.5);
+  border-color: rgb(255 255 255 / 0.16);
+  backdrop-filter: blur(8px);
+}
+.btn.spotlight-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.14);
+}
+
+/* ---------- focus timer ---------- */
+
+.focus-ring svg {
+  transition: filter 400ms;
+}
+.focus-ring.is-running svg {
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--accent) 40%, transparent));
 }
 
 /* ---------- edit mode ---------- */

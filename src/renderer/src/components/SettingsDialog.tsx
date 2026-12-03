@@ -4,6 +4,8 @@ import {
   Check,
   Download,
   FolderOpen,
+  Image as ImageIcon,
+  Monitor,
   RefreshCw,
   RotateCw,
   Sparkles,
@@ -12,7 +14,7 @@ import {
 import type { AppInfo, BackupSummary, Settings, UpdateStatus } from '@shared/types'
 import { HOTKEY_CHOICES, TINT_RANGE, type FullSettings } from '@shared/settings'
 import { Modal } from './Modal'
-import { ACCENTS } from '../lib/visuals'
+import { ACCENTS, iconUrl } from '../lib/visuals'
 
 interface Props {
   open: boolean
@@ -155,7 +157,9 @@ function UpdatesSection({
         ) : (
           <button
             className="btn"
-            disabled={!status || state === 'disabled' || state === 'checking' || state === 'downloading'}
+            disabled={
+              !status || state === 'disabled' || state === 'checking' || state === 'downloading'
+            }
             onClick={() => window.api.checkForUpdates().catch(() => {})}
           >
             <RefreshCw size={14} className={state === 'checking' ? 'animate-spin' : ''} /> Check now
@@ -268,6 +272,93 @@ function DataSection(): React.JSX.Element {
   )
 }
 
+/** Background → Picture: pick a file or copy the desktop wallpaper (both are copied into Nova's own folder). */
+function BackgroundPicture({
+  file,
+  blur,
+  onChange
+}: {
+  file: string
+  blur: number
+  onChange: (patch: Partial<Settings>) => void
+}): React.JSX.Element {
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+
+  const take = async (get: () => Promise<string | null>, failNote: string): Promise<void> => {
+    setBusy(true)
+    setNote('')
+    const name = await get().catch(() => null)
+    setBusy(false)
+    if (name) onChange({ backgroundImage: name })
+    else if (failNote) setNote(failNote)
+  }
+
+  return (
+    <>
+      <div className="flex items-center gap-4">
+        <div className="relative h-[68px] w-[120px] shrink-0 overflow-hidden rounded-lg border border-white/10 bg-white/[0.04]">
+          {file ? (
+            <img
+              src={iconUrl(file)}
+              alt="Background picture"
+              className="h-full w-full object-cover"
+              draggable={false}
+            />
+          ) : (
+            <span className="grid h-full place-items-center text-ink-faint">
+              <ImageIcon size={20} strokeWidth={1.6} />
+            </span>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5">
+          <button
+            className="btn !h-8"
+            disabled={busy}
+            onClick={() => take(() => window.api.pickBackground(), '')}
+          >
+            <ImageIcon size={14} /> Choose picture…
+          </button>
+          <button
+            className="flex items-center gap-1.5 text-[12px] text-accent hover:underline disabled:opacity-50"
+            disabled={busy}
+            onClick={() =>
+              take(
+                () => window.api.wallpaperBackground(),
+                'Couldn’t find your wallpaper picture (a slideshow or solid color can’t be copied).'
+              )
+            }
+          >
+            <Monitor size={12} /> Use my desktop wallpaper
+          </button>
+          {note && <span className="text-[11.5px] text-[#ff8a94]">{note}</span>}
+          {!file && !note && (
+            <span className="text-[11.5px] text-ink-faint">
+              Until you pick one, it looks like Solid.
+            </span>
+          )}
+        </div>
+      </div>
+      <Row label="Blur" hint="Softens the picture behind your tiles.">
+        <div className="flex items-center gap-3 text-[11.5px] text-ink-faint">
+          Sharp
+          <input
+            type="range"
+            className="range w-[150px]"
+            aria-label="Background blur"
+            min={0}
+            max={40}
+            step={1}
+            value={blur}
+            onChange={(e) => onChange({ backgroundBlur: Number(e.target.value) })}
+          />
+          Soft
+        </div>
+      </Row>
+    </>
+  )
+}
+
 export function SettingsDialog({
   open,
   settings,
@@ -362,7 +453,9 @@ export function SettingsDialog({
             hint={
               settings.surface === 'glass'
                 ? 'Frosted glass shows your desktop through Nova. Windows only draws it while Nova is in front.'
-                : 'A solid color that stays the same whether Nova is in front or not.'
+                : settings.surface === 'image'
+                  ? 'A picture of your choice behind everything. It looks the same whether Nova is in front or not.'
+                  : 'A solid color that stays the same whether Nova is in front or not.'
             }
           >
             <Segmented
@@ -370,16 +463,26 @@ export function SettingsDialog({
               onChange={(surface) => change({ surface })}
               options={[
                 { value: 'solid', label: 'Solid' },
-                { value: 'glass', label: 'Glass' }
+                { value: 'glass', label: 'Glass' },
+                { value: 'image', label: 'Picture' }
               ]}
             />
           </Row>
+          {settings.surface === 'image' && (
+            <BackgroundPicture
+              file={settings.backgroundImage}
+              blur={settings.backgroundBlur}
+              onChange={change}
+            />
+          )}
           <Row
             label={settings.surface === 'glass' ? 'Glass tint' : 'Darkness'}
             hint={
               settings.surface === 'glass'
                 ? 'How much of your desktop shows through.'
-                : 'How dark the background is.'
+                : settings.surface === 'image'
+                  ? 'Dims the picture so tiles and text stay easy to read.'
+                  : 'How dark the background is.'
             }
           >
             <div className="flex items-center gap-3 text-[11.5px] text-ink-faint">
@@ -396,6 +499,16 @@ export function SettingsDialog({
               />
               Dark
             </div>
+          </Row>
+          <Row
+            label="Show which apps are open"
+            hint="A small glowing dot under tiles whose app or game is running."
+          >
+            <Switch
+              label="Show which apps are open"
+              on={settings.showRunning}
+              onChange={(showRunning) => change({ showRunning })}
+            />
           </Row>
           <Row label="Tile size">
             <Segmented
@@ -501,11 +614,31 @@ export function SettingsDialog({
               onChange={(showRecent) => change({ showRecent })}
             />
           </Row>
+          <Row
+            label="Game spotlight"
+            hint="A banner on top of your games: the one you played last, or Surprise me for one you haven’t touched in a while."
+          >
+            <Switch
+              label="Show the game spotlight"
+              on={settings.showSpotlight}
+              onChange={(showSpotlight) => change({ showSpotlight })}
+            />
+          </Row>
           <Row label="System stats" hint="CPU, memory, GPU, and disks.">
             <Switch
               label="Show system stats"
               on={settings.showStats}
               onChange={(showStats) => change({ showStats })}
+            />
+          </Row>
+          <Row
+            label="Focus timer"
+            hint="Focus and break rounds. It keeps counting while Nova is hidden and tells you when time’s up."
+          >
+            <Switch
+              label="Show the focus timer"
+              on={settings.showTimer}
+              onChange={(showTimer) => change({ showTimer })}
             />
           </Row>
           <Row label="To-do & notes">
@@ -572,7 +705,10 @@ export function SettingsDialog({
           </Row>
         </Section>
 
-        <UpdatesSection auto={settings.autoUpdate} onAuto={(autoUpdate) => change({ autoUpdate })} />
+        <UpdatesSection
+          auto={settings.autoUpdate}
+          onAuto={(autoUpdate) => change({ autoUpdate })}
+        />
 
         <DataSection />
 

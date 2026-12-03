@@ -39,16 +39,20 @@ async function readJson<T>(file: string): Promise<T | null> {
   }
 }
 
-/** CatalogItemId -> tall cover URL, from the launcher's catalog cache. */
-async function coverUrls(): Promise<Map<string, string>> {
-  const map = new Map<string, string>()
+/** CatalogItemId -> tall cover URL and wide banner URL, from the launcher's catalog cache. */
+async function catalogImages(): Promise<Map<string, { tall?: string; wide?: string }>> {
+  const map = new Map<string, { tall?: string; wide?: string }>()
   try {
     const raw = await fs.readFile(join(epicData, 'Catalog', 'catcache.bin'), 'utf8')
     const items = JSON.parse(Buffer.from(raw.trim(), 'base64').toString('utf8')) as CatalogItem[]
     for (const item of items) {
-      const img =
-        item.keyImages?.find((k) => k.type === 'DieselGameBoxTall') ?? item.keyImages?.find((k) => k.type === 'OfferImageTall')
-      if (item.id && img?.url) map.set(item.id, img.url)
+      const find = (...types: string[]): string | undefined =>
+        types.map((t) => item.keyImages?.find((k) => k.type === t)?.url).find(Boolean)
+      if (item.id)
+        map.set(item.id, {
+          tall: find('DieselGameBoxTall', 'OfferImageTall'),
+          wide: find('DieselGameBox', 'OfferImageWide')
+        })
     }
   } catch {
     /* no catalog cache: tiles fall back to the game's icon */
@@ -56,14 +60,24 @@ async function coverUrls(): Promise<Map<string, string>> {
   return map
 }
 
-async function downloadCover(url: string, name: string): Promise<string | undefined> {
+// AppName -> wide banner URL, filled by scanEpic; downloaded only when the game spotlight shows that game.
+const wideUrls = new Map<string, string>()
+
+/** The wide banner for one Epic game, downloaded once from Epic's CDN (like covers). */
+export async function epicWideArt(appName: string): Promise<{ hero?: string }> {
+  const url = wideUrls.get(appName)
+  if (!url) return {}
+  return { hero: await downloadCover(url, `epic-${safe(appName)}-hero.jpg`, 1280, 720) }
+}
+
+async function downloadCover(url: string, name: string, w = 600, h = 900): Promise<string | undefined> {
   if (existsSync(join(paths.icons, name))) return name
   if (!/^https:\/\//i.test(url)) return undefined
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 10_000)
   try {
     // Epic's image CDN resizes on request; 600x900 is plenty for a tile.
-    const res = await net.fetch(`${url}${url.includes('?') ? '&' : '?'}h=900&w=600&resize=1`, { signal: ctrl.signal })
+    const res = await net.fetch(`${url}${url.includes('?') ? '&' : '?'}h=${h}&w=${w}&resize=1`, { signal: ctrl.signal })
     if (!res.ok || !(res.headers.get('content-type') ?? '').startsWith('image/')) return undefined
     const data = Buffer.from(await res.arrayBuffer())
     if (data.length < 1000 || data.length > 5_000_000) return undefined
@@ -99,15 +113,16 @@ export async function scanEpic(): Promise<LibraryGame[]> {
   )
   if (manifests.length === 0) return []
 
-  const [urls, icons] = await Promise.all([
-    coverUrls(),
+  const [images, icons] = await Promise.all([
+    catalogImages(),
     iconsForPaths(manifests.map((m) => join(m.InstallLocation, m.LaunchExecutable))).catch(() => new Map<string, string | undefined>())
   ])
 
   return Promise.all(
     manifests.map(async (m) => {
-      const url = urls.get(m.CatalogItemId)
-      const cover = url ? await downloadCover(url, `epic-${safe(m.AppName)}-cover.jpg`) : undefined
+      const img = images.get(m.CatalogItemId)
+      if (img?.wide) wideUrls.set(m.AppName, img.wide)
+      const cover = img?.tall ? await downloadCover(img.tall, `epic-${safe(m.AppName)}-cover.jpg`) : undefined
       const id = encodeURIComponent(`${m.CatalogNamespace}:${m.CatalogItemId}:${m.AppName}`)
       return {
         key: `epic:${m.AppName}`,
@@ -115,7 +130,8 @@ export async function scanEpic(): Promise<LibraryGame[]> {
         source: 'epic' as const,
         target: `com.epicgames.launcher://apps/${id}?action=launch&silent=true`,
         cover,
-        icon: icons.get(join(m.InstallLocation, m.LaunchExecutable))
+        icon: icons.get(join(m.InstallLocation, m.LaunchExecutable)),
+        installDir: m.InstallLocation
       }
     })
   )

@@ -24,8 +24,25 @@ export const DEFAULT_SETTINGS: FullSettings = {
   mediaGlow: true,
   searchEngine: 'google',
   showRecent: true,
+  backgroundImage: '',
+  backgroundBlur: 16,
+  showRunning: true,
+  showTimer: true,
+  timerPreset: '25/5',
+  timerSound: true,
+  showSpotlight: true,
   welcomed: false
 }
+
+/** Focus/break/long-break minutes for each timer preset. */
+export const TIMER_PRESETS: Record<FullSettings['timerPreset'], { focus: number; short: number; long: number }> = {
+  '25/5': { focus: 25, short: 5, long: 15 },
+  '50/10': { focus: 50, short: 10, long: 20 },
+  '90/15': { focus: 90, short: 15, long: 30 }
+}
+
+/** Background pictures are copied into the icons folder under this pattern. */
+export const BACKGROUND_FILE = /^bg-[a-f0-9]{8,40}\.(png|jpe?g|webp|gif|bmp)$/i
 
 /** Hotkeys offered in Settings (Electron accelerator strings). '' = off. */
 export const HOTKEY_CHOICES: { label: string; value: string }[] = [
@@ -66,13 +83,22 @@ export function cleanSettings(raw: unknown): Settings {
     'showMedia',
     'mediaGlow',
     'showRecent',
+    'showRunning',
+    'showTimer',
+    'timerSound',
+    'showSpotlight',
     'welcomed'
   ] as const) {
     if (typeof s[key] === 'boolean') out[key] = s[key] as boolean
   }
   if (typeof s.hotkey === 'string' && HOTKEY_CHOICES.some((c) => c.value === s.hotkey)) out.hotkey = s.hotkey
   if (s.intro === 'daily' || s.intro === 'always' || s.intro === 'off') out.intro = s.intro
-  if (s.surface === 'solid' || s.surface === 'glass') out.surface = s.surface
+  if (s.surface === 'solid' || s.surface === 'glass' || s.surface === 'image') out.surface = s.surface
+  if (typeof s.backgroundImage === 'string' && (s.backgroundImage === '' || BACKGROUND_FILE.test(s.backgroundImage)))
+    out.backgroundImage = s.backgroundImage
+  if (typeof s.backgroundBlur === 'number' && Number.isFinite(s.backgroundBlur))
+    out.backgroundBlur = Math.min(40, Math.max(0, Math.round(s.backgroundBlur)))
+  if (s.timerPreset === '25/5' || s.timerPreset === '50/10' || s.timerPreset === '90/15') out.timerPreset = s.timerPreset
   if (s.mediaStyle === 'expanded' || s.mediaStyle === 'compact') out.mediaStyle = s.mediaStyle
   if (s.mediaSource === 'any' || s.mediaSource === 'spotify') out.mediaSource = s.mediaSource
   if (s.mediaHold === 'soon' || s.mediaHold === '2m' || s.mediaHold === 'always') out.mediaHold = s.mediaHold

@@ -18,18 +18,20 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 ## Features
 
 - **Pin anything:** desktop and Store apps (with their real icons), websites, folders, and files.
-- **Your games, with real covers:** finds installed Steam and Epic Games titles and uses their library art.
+- **Your games, with real covers:** finds installed Steam and Epic Games titles and uses their library art, with
+  Steam hours played on each cover and a spotlight for the game you played last (or "Surprise me").
+- **See what's open:** a glowing dot on tiles whose app or game is running.
 - **Type to launch anything:** start typing anywhere. Nova searches your tiles, every app and game on your PC, and
   falls back to a web search (Google, Bing, or DuckDuckGo). Press Enter to open the top match.
 - **Now playing:** see and control what's playing in Spotify, YouTube, and other media apps. Drag the seek bar or
   scroll on the card to skip through a song; shuffle and repeat when the app supports them.
 - **Jump back in:** a row of the tiles you open most.
-- **Widgets:** clock and greeting, live CPU / memory / GPU / disk, to-do and notes.
+- **Widgets:** clock and greeting, live CPU / memory / GPU / disk, a focus timer, to-do and notes.
 - **Quick setup:** the first launch walks you through pinning your apps, games, and sites.
 - **Updates itself** from this repo's releases.
 - **Opens when you sign in**, and **Ctrl+Alt+O** brings it forward from anywhere.
-- **Make it yours:** drag tiles between sections, rename anything, pick an accent color, tile size, and a solid or
-  frosted-glass background.
+- **Make it yours:** drag tiles between sections, rename anything, pick an accent color, tile size, and a solid,
+  frosted-glass, or picture background.
 - **Back up and restore** your layout to a file.
 
 ## Install

@@ -51,9 +51,23 @@ export interface Settings {
   tint?: number
   /**
    * Window background. 'solid' looks the same focused or not; 'glass' is Windows 11 acrylic, which Windows only
-   * draws while Nova is the active window (it falls back to a flat color otherwise).
+   * draws while Nova is the active window (it falls back to a flat color otherwise); 'image' is the user's own
+   * picture (backgroundImage), blurred and dimmed.
    */
-  surface?: 'solid' | 'glass'
+  surface?: 'solid' | 'glass' | 'image'
+  /** Background picture file name in the icons folder ('bg-<hash>.<ext>'), used when surface is 'image'. */
+  backgroundImage?: string
+  /** Blur of the background picture, 0-40 px. */
+  backgroundBlur?: number
+  /** A dot on tiles whose app or game is running. */
+  showRunning?: boolean
+  /** The focus timer widget, and its focus/break lengths in minutes. */
+  showTimer?: boolean
+  timerPreset?: '25/5' | '50/10' | '90/15'
+  /** A soft chime when a focus or break period ends. */
+  timerSound?: boolean
+  /** The "Continue playing / Surprise me" banner at the top of the games section. */
+  showSpotlight?: boolean
   tileSize?: 'compact' | 'normal' | 'large'
   showStats?: boolean
   showNotes?: boolean
@@ -150,6 +164,8 @@ export interface StartApp {
   icon?: string
   isGame: boolean
   source?: 'steam' | 'epic'
+  /** The program it starts, when Windows knows it (used to tell whether it's running). */
+  exe?: string
 }
 
 /** An installed game found in a launcher's library (Steam, Epic). */
@@ -164,7 +180,30 @@ export interface LibraryGame {
   hero?: string
   logo?: string
   icon?: string
+  /** Where the game is installed (a process inside it means the game is running). */
+  installDir?: string
 }
+
+/** Hours played and last played, per gameKey. Steam only (Epic keeps no local playtime). */
+export type GameStats = Record<string, { playtimeMin: number; lastPlayed: number }>
+
+/** The focus timer, owned by the main process so it keeps going while Nova is hidden. */
+export interface TimerState {
+  phase: 'idle' | 'focus' | 'break' | 'long'
+  running: boolean
+  /** When the current phase ends (epoch ms) while running; null while paused or idle. */
+  endsAt: number | null
+  /** Time left while paused (and the full length while idle). */
+  remainingMs: number
+  /** Full length of the current phase. */
+  durationMs: number
+  /** Focus round 1-4; every 4th break is a long one. */
+  round: number
+  /** Set only on the update sent when a phase runs out by itself (the page plays its chime). */
+  finished?: 'focus' | 'break'
+}
+
+export type TimerCommand = 'start' | 'pause' | 'reset' | 'skip'
 
 /** One live sample for the System widget. Sizes are bytes; loads and temps are plain numbers. */
 export interface SystemStats {
@@ -267,4 +306,18 @@ export interface NovaApi {
   /** Pause/resume the media watcher (e.g. while the page is hidden). */
   setMediaActive(active: boolean): void
   mediaControl(command: MediaCommand, value?: number): void
+  /** Ids of tiles whose app or game is running. Runs only while subscribed. Returns an unsubscribe function. */
+  onRunning(callback: (ids: string[]) => void): () => void
+  setRunningActive(active: boolean): void
+  /** Lets the user pick a picture; copies it into Nova's folder and returns its file name. */
+  pickBackground(): Promise<string | null>
+  /** Copies the current Windows desktop wallpaper into Nova's folder and returns its file name. */
+  wallpaperBackground(): Promise<string | null>
+  getTimer(): Promise<TimerState>
+  timerControl(command: TimerCommand): void
+  onTimer(callback: (state: TimerState) => void): () => void
+  /** Steam hours played / last played, fresh (the game list itself stays cached). */
+  gameStats(): Promise<GameStats>
+  /** Wide art (hero + logo) for one library game, copied/downloaded on demand. */
+  gameArt(key: string): Promise<{ hero?: string; logo?: string } | null>
 }

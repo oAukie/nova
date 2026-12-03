@@ -1,10 +1,11 @@
-import { useState } from 'react'
-import { ImagePlus, RefreshCw, Trash2 } from 'lucide-react'
+import { useContext, useState } from 'react'
+import { Clock3, ImagePlus, RefreshCw, Trash2 } from 'lucide-react'
 import type { LaunchItem, LibraryGame } from '@shared/types'
 import { Modal } from './Modal'
 import { ItemIcon } from './ItemIcon'
 import { CoverArt } from './CoverArt'
 import { COLOR_PRESETS, GLYPHS, colorsFor, normalizeUrl } from '../lib/visuals'
+import { GameStatsContext, statsLine } from '../state/board'
 
 interface Props {
   item: LaunchItem | null
@@ -17,27 +18,43 @@ interface Props {
   onClose: () => void
 }
 
-type Draft = Pick<LaunchItem, 'name' | 'target' | 'icon' | 'glyph' | 'colors' | 'cover' | 'hero' | 'logo'>
+type Draft = Pick<
+  LaunchItem,
+  'name' | 'target' | 'icon' | 'glyph' | 'colors' | 'cover' | 'hero' | 'logo'
+>
 
-const isEditableTarget = (item: LaunchItem): boolean => item.kind === 'web' || /^([a-z]:\\|\\\\)/i.test(item.target)
+const isEditableTarget = (item: LaunchItem): boolean =>
+  item.kind === 'web' || /^([a-z]:\\|\\\\)/i.test(item.target)
 
-export function EditDialog({ item: liveItem, showCover, libraryGame, onSave, onRemove, onClose }: Props): React.JSX.Element | null {
+export function EditDialog({
+  item: liveItem,
+  showCover,
+  libraryGame,
+  onSave,
+  onRemove,
+  onClose
+}: Props): React.JSX.Element | null {
   // Each opening starts a fresh draft; the last one stays visible while the dialog animates closed.
   // (React's "adjust state during render" pattern instead of an effect.)
   const [session, setSession] = useState<{ item: LaunchItem; draft: Draft } | null>(null)
   const [prevLive, setPrevLive] = useState<LaunchItem | null>(null)
   const [busy, setBusy] = useState(false)
+  const gameStats = useContext(GameStatsContext)
   if (liveItem !== prevLive) {
     setPrevLive(liveItem)
     if (liveItem && liveItem.id !== prevLive?.id) {
       const { name, target, icon, glyph, colors, cover, hero, logo } = liveItem
-      setSession({ item: liveItem, draft: { name, target, icon, glyph, colors, cover, hero, logo } })
+      setSession({
+        item: liveItem,
+        draft: { name, target, icon, glyph, colors, cover, hero, logo }
+      })
     }
   }
   const item = session?.item ?? null
   const draft = session?.draft ?? null
 
-  const set = (patch: Partial<Draft>): void => setSession((s) => (s ? { ...s, draft: { ...s.draft, ...patch } } : s))
+  const set = (patch: Partial<Draft>): void =>
+    setSession((s) => (s ? { ...s, draft: { ...s.draft, ...patch } } : s))
 
   if (!item || !draft) return null
 
@@ -46,7 +63,8 @@ export function EditDialog({ item: liveItem, showCover, libraryGame, onSave, onR
 
   const save = (): void => {
     if (!canSave) return
-    const target = item.kind === 'web' ? (normalizeUrl(draft.target) ?? draft.target) : draft.target.trim()
+    const target =
+      item.kind === 'web' ? (normalizeUrl(draft.target) ?? draft.target) : draft.target.trim()
     onSave(item.id, { ...draft, name: draft.name.trim(), target })
     onClose()
   }
@@ -67,8 +85,10 @@ export function EditDialog({ item: liveItem, showCover, libraryGame, onSave, onR
 
   const hasCoverArt = !!(draft.cover || draft.hero)
   const libraryHasArt = !!(libraryGame && (libraryGame.cover || libraryGame.hero))
-  const usingLibraryArt = libraryHasArt && draft.cover === libraryGame?.cover && draft.hero === libraryGame?.hero
+  const usingLibraryArt =
+    libraryHasArt && draft.cover === libraryGame?.cover && draft.hero === libraryGame?.hero
   const libraryName = libraryGame?.source === 'epic' ? 'Epic' : 'Steam'
+  const playtime = statsLine(item, gameStats)
 
   const refetchSiteIcon = async (): Promise<void> => {
     const url = normalizeUrl(draft.target)
@@ -108,7 +128,12 @@ export function EditDialog({ item: liveItem, showCover, libraryGame, onSave, onR
       <div className="flex gap-5">
         {showCover ? (
           <div className="flex w-[112px] shrink-0 flex-col items-center gap-1.5 pt-1">
-            <button className="cover-pick !w-[112px]" disabled={busy} onClick={chooseCover} title="Choose cover art">
+            <button
+              className="cover-pick !w-[112px]"
+              disabled={busy}
+              onClick={chooseCover}
+              title="Choose cover art"
+            >
               <CoverArt item={{ ...draft, name: draft.name || item.name }} compact />
               {!hasCoverArt && (
                 <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1.5 bg-black/55 py-2 text-[11.5px] text-white/85">
@@ -118,14 +143,24 @@ export function EditDialog({ item: liveItem, showCover, libraryGame, onSave, onR
             </button>
             <div className="flex flex-col items-center gap-0.5 text-[11.5px]">
               {hasCoverArt && (
-                <button className="text-ink-faint hover:text-ink" onClick={chooseCover} disabled={busy}>
+                <button
+                  className="text-ink-faint hover:text-ink"
+                  onClick={chooseCover}
+                  disabled={busy}
+                >
                   Change cover…
                 </button>
               )}
               {libraryHasArt && !usingLibraryArt && (
                 <button
                   className="text-accent hover:underline"
-                  onClick={() => set({ cover: libraryGame?.cover, hero: libraryGame?.hero, logo: libraryGame?.logo })}
+                  onClick={() =>
+                    set({
+                      cover: libraryGame?.cover,
+                      hero: libraryGame?.hero,
+                      logo: libraryGame?.logo
+                    })
+                  }
                 >
                   Use {libraryName} cover
                 </button>
@@ -143,9 +178,14 @@ export function EditDialog({ item: liveItem, showCover, libraryGame, onSave, onR
         ) : (
           <div className="flex w-[104px] shrink-0 flex-col items-center gap-2 pt-1">
             <div className="grid h-[88px] w-[88px] place-items-center rounded-2xl bg-white/[0.04]">
-              <ItemIcon item={{ ...draft, kind: item.kind, name: draft.name || item.name }} size={64} />
+              <ItemIcon
+                item={{ ...draft, kind: item.kind, name: draft.name || item.name }}
+                size={64}
+              />
             </div>
-            <span className="w-full truncate text-center text-[12px] text-ink-dim">{draft.name || item.name}</span>
+            <span className="w-full truncate text-center text-[12px] text-ink-dim">
+              {draft.name || item.name}
+            </span>
           </div>
         )}
 
@@ -178,12 +218,19 @@ export function EditDialog({ item: liveItem, showCover, libraryGame, onSave, onR
               </div>
             )}
           </label>
+          {playtime && (
+            <div className="flex items-center gap-2 text-[12px] text-ink-dim">
+              <Clock3 size={13} className="text-ink-faint" /> {playtime}
+            </div>
+          )}
         </div>
       </div>
 
       <div className="mt-5">
         <div className="mb-2 flex items-center justify-between">
-          <span className="text-[12px] text-ink-faint">{showCover ? 'Icon (used when shown as a square tile)' : 'Icon'}</span>
+          <span className="text-[12px] text-ink-faint">
+            {showCover ? 'Icon (used when shown as a square tile)' : 'Icon'}
+          </span>
           <div className="flex gap-1.5">
             {item.kind === 'web' && (
               <button className="chip" disabled={busy} onClick={refetchSiteIcon}>
@@ -205,9 +252,13 @@ export function EditDialog({ item: liveItem, showCover, libraryGame, onSave, onR
             <button
               key={key}
               title={key}
-              onClick={() => set({ glyph: key, colors: draft.colors ?? colorsFor({ name: draft.name }) })}
+              onClick={() =>
+                set({ glyph: key, colors: draft.colors ?? colorsFor({ name: draft.name }) })
+              }
               className={`grid aspect-square place-items-center rounded-lg transition-colors ${
-                draft.glyph === key ? 'bg-accent/25 text-ink ring-1 ring-accent/60' : 'text-ink-dim hover:bg-white/[0.07]'
+                draft.glyph === key
+                  ? 'bg-accent/25 text-ink ring-1 ring-accent/60'
+                  : 'text-ink-dim hover:bg-white/[0.07]'
               }`}
             >
               <Glyph size={16} strokeWidth={1.8} />
@@ -229,7 +280,9 @@ export function EditDialog({ item: liveItem, showCover, libraryGame, onSave, onR
             )
           })}
         </div>
-        <p className="mt-2 text-[11.5px] text-ink-faint">Colors show behind glyphs and letters, not behind real app icons.</p>
+        <p className="mt-2 text-[11.5px] text-ink-faint">
+          Colors show behind glyphs and letters, not behind real app icons.
+        </p>
       </div>
     </Modal>
   )

@@ -62,6 +62,11 @@ function ensureTray(on: boolean): void {
   }
 }
 
+/** Extra line in the tray icon's tooltip (e.g. the focus timer's time left); null = just "Nova". */
+export function setTrayStatus(text: string | null): void {
+  tray?.setToolTip(text ? `Nova · ${text}` : 'Nova')
+}
+
 function applyHotkey(accelerator: string): void {
   if (accelerator === registeredHotkey && hotkeyOk) return
   if (registeredHotkey) globalShortcut.unregister(registeredHotkey)

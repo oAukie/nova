@@ -13,6 +13,9 @@ import { loadWindowState, trackWindowState } from './windowState'
 import { initBehavior, showWindow } from './behavior'
 import { initUpdater } from './updater'
 import { initMedia } from './media'
+import { initRunning } from './running'
+import { initTimer } from './timer'
+import { QUIET } from './dev'
 import { log } from './log'
 
 // Data folder: %APPDATA%\Nova for the installed app, %APPDATA%\Nova Dev when running from source.
@@ -105,6 +108,7 @@ function createWindow(): BrowserWindow {
   })
 
   mainWindow.on('ready-to-show', () => {
+    if (QUIET) return mainWindow.showInactive() // dev: don't take focus from what the user is doing
     if (state.maximized) mainWindow.maximize()
     mainWindow.show()
   })
@@ -112,6 +116,8 @@ function createWindow(): BrowserWindow {
   trackWindowState(mainWindow)
   setupStats(mainWindow)
   initMedia(mainWindow)
+  initRunning(mainWindow)
+  initTimer(mainWindow)
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)

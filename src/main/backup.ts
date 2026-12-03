@@ -11,13 +11,16 @@ import { log } from './log'
 
 const SAFE_NAME = /^[\w.-]+$/
 const MAX_FILE = 5_000_000
+const MAX_BACKGROUND = 25_000_000
 
-/** Icon/cover/hero/logo files the layout points at (plain file names only). */
+/** Icon/cover/hero/logo files the layout points at, plus the background picture (plain file names only). */
 function referencedFiles(config: NovaConfig): string[] {
   const names = new Set<string>()
   for (const s of config.sections)
     for (const i of s.items)
       for (const f of [i.icon, i.cover, i.hero, i.logo]) if (f && SAFE_NAME.test(f)) names.add(f)
+  const bg = config.settings?.backgroundImage
+  if (bg && SAFE_NAME.test(bg)) names.add(bg)
   return [...names]
 }
 
@@ -26,7 +29,8 @@ async function readFiles(dir: string, names: string[]): Promise<Record<string, s
   for (const name of names) {
     try {
       const data = await fs.readFile(join(dir, name))
-      if (data.length <= MAX_FILE) files[name] = data.toString('base64')
+      // Background pictures can be big (4K wallpapers); everything else is a small icon or cover.
+      if (data.length <= (name.startsWith('bg-') ? MAX_BACKGROUND : MAX_FILE)) files[name] = data.toString('base64')
     } catch {
       /* missing icon: the app re-creates app icons and game covers on its own */
     }
@@ -113,7 +117,7 @@ export async function applyPendingRestore(): Promise<void> {
   for (const [name, b64] of Object.entries(b.files)) {
     if (!SAFE_NAME.test(name) || typeof b64 !== 'string') continue
     const data = Buffer.from(b64, 'base64')
-    if (data.length > 0 && data.length <= MAX_FILE)
+    if (data.length > 0 && data.length <= (name.startsWith('bg-') ? MAX_BACKGROUND : MAX_FILE))
       await fs.writeFile(join(paths.icons, name), data)
   }
   await saveConfig(b.config)

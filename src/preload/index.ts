@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { MediaState, NovaApi, SystemStats, UpdateStatus } from '@shared/types'
+import type { MediaState, NovaApi, SystemStats, TimerState, UpdateStatus } from '@shared/types'
 
 // The only bridge between the UI and the system. Every call is a narrow, typed IPC request.
 const api: NovaApi = {
@@ -54,7 +54,30 @@ const api: NovaApi = {
     }
   },
   setMediaActive: (active) => ipcRenderer.send('media:active', active),
-  mediaControl: (command, value) => ipcRenderer.send('media:control', command, value)
+  mediaControl: (command, value) => ipcRenderer.send('media:control', command, value),
+  onRunning: (callback) => {
+    const listener = (_e: IpcRendererEvent, ids: string[]): void => callback(ids)
+    ipcRenderer.on('running:update', listener)
+    ipcRenderer.send('running:subscribe', true)
+    return () => {
+      ipcRenderer.removeListener('running:update', listener)
+      ipcRenderer.send('running:subscribe', false)
+    }
+  },
+  setRunningActive: (active) => ipcRenderer.send('running:active', active),
+  pickBackground: () => ipcRenderer.invoke('background:pick'),
+  wallpaperBackground: () => ipcRenderer.invoke('background:wallpaper'),
+  getTimer: () => ipcRenderer.invoke('timer:get'),
+  timerControl: (command) => ipcRenderer.send('timer:control', command),
+  onTimer: (callback) => {
+    const listener = (_e: IpcRendererEvent, state: TimerState): void => callback(state)
+    ipcRenderer.on('timer:update', listener)
+    return () => {
+      ipcRenderer.removeListener('timer:update', listener)
+    }
+  },
+  gameStats: () => ipcRenderer.invoke('games:stats'),
+  gameArt: (key) => ipcRenderer.invoke('games:art', key)
 }
 
 contextBridge.exposeInMainWorld('api', api)

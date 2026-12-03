@@ -1,0 +1,97 @@
+// Live facts about tiles, shared through context so deep tiles don't need extra props:
+// which tiles are running, and Steam hours played / last played.
+import { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import type { GameStats, LaunchItem } from '@shared/types'
+import { gameKey } from '@shared/games'
+
+const NONE = new Set<string>()
+
+/** Ids of tiles whose app or game is running. */
+export const RunningIds = createContext<Set<string>>(NONE)
+
+export interface GameStatsValue {
+  stats: GameStats
+  /** When the stats were read (epoch ms), so "3 days ago" stays a pure calculation. */
+  at: number
+}
+
+export const GameStatsContext = createContext<GameStatsValue>({ stats: {}, at: 0 })
+
+export function useRunning(enabled: boolean): Set<string> {
+  const [ids, setIds] = useState<string[]>([])
+  useEffect(() => {
+    if (!enabled) return
+    const off = window.api.onRunning(setIds)
+    // Pause the watcher while the window is minimized or fully covered (reported right away, see NowPlaying).
+    const onVisibility = (): void => window.api.setRunningActive(!document.hidden)
+    onVisibility()
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      off()
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [enabled])
+  return useMemo(() => (enabled && ids.length ? new Set(ids) : NONE), [enabled, ids])
+}
+
+/** Steam playtime, re-read when Nova comes back into view (at most once a minute). */
+export function useGameStats(enabled: boolean): GameStatsValue {
+  const [value, setValue] = useState<GameStatsValue>({ stats: {}, at: 0 })
+  useEffect(() => {
+    if (!enabled) return
+    let last = 0
+    const load = (): void => {
+      if (Date.now() - last < 60_000) return
+      last = Date.now()
+      window.api
+        .gameStats()
+        .then((stats) => setValue({ stats, at: Date.now() }))
+        .catch(() => {})
+    }
+    load()
+    const onVisibility = (): void => {
+      if (!document.hidden) load()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [enabled])
+  return value
+}
+
+const DAY = 86_400_000
+
+export function formatPlaytime(min: number): string {
+  if (min < 60) return `${min} min`
+  const h = min / 60
+  return `${h < 10 ? Math.round(h * 10) / 10 : Math.round(h)} h`
+}
+
+export function formatAgo(ms: number, now: number): string {
+  const days = Math.floor((now - ms) / DAY)
+  if (days <= 0) return 'today'
+  if (days === 1) return 'yesterday'
+  if (days < 30) return `${days} days ago`
+  if (days < 365) return `${Math.round(days / 30)} mo ago`
+  return `${Math.round(days / 365)} yr ago`
+}
+
+/**
+ * "42 h · 3 days ago" for a Steam/Epic game tile, or '' when there's nothing to say. Hours come from Steam; "last
+ * played" is the newer of Steam's and Nova's own last launch (so Epic games launched from Nova get one too).
+ */
+export function statsLine(
+  item: Pick<LaunchItem, 'target' | 'lastLaunchedAt'>,
+  value: GameStatsValue
+): string {
+  const key = gameKey(item.target)
+  if (!key) return ''
+  const s = value.stats[key]
+  const last = Math.max(s?.lastPlayed ?? 0, item.lastLaunchedAt ?? 0)
+  const parts: string[] = []
+  if (s && s.playtimeMin > 0) parts.push(formatPlaytime(s.playtimeMin))
+  if (last > 0 && value.at) parts.push(formatAgo(last, value.at))
+  return parts.join(' · ')
+}
+
+export const useStatsLine = (item: LaunchItem): string =>
+  statsLine(item, useContext(GameStatsContext))
