@@ -37,6 +37,10 @@ interface Props {
   /** A downloaded update the user put off with "Later": a small button that brings the notice back. */
   updateReady?: string
   onShowUpdate?: () => void
+  /** The profile chip (see ProfileMenu.tsx), next to the name. */
+  profile?: React.ReactNode
+  /** Extra buttons before Edit layout (e.g. the mini dock toggle). */
+  extra?: React.ReactNode
 }
 
 /**
@@ -50,7 +54,9 @@ export function TitleBar({
   logoRef,
   logoHidden,
   updateReady,
-  onShowUpdate
+  onShowUpdate,
+  profile,
+  extra
 }: Props): React.JSX.Element {
   return (
     <div className="drag flex h-11 shrink-0 items-center pl-5 pr-[150px]">
@@ -58,6 +64,7 @@ export function TitleBar({
         <NovaLogo glow />
       </span>
       <span className="ml-2.5 text-[13px] font-semibold tracking-[0.08em] text-ink/85">Nova</span>
+      {profile && <span className="ml-3">{profile}</span>}
       <div className="no-drag ml-auto flex items-center gap-1">
         {updateReady && (
           <button
@@ -68,6 +75,7 @@ export function TitleBar({
             <RotateCw size={12} strokeWidth={2.2} /> Update ready
           </button>
         )}
+        {extra}
         {editing ? (
           <button className="btn btn-primary h-8" onClick={onToggleEdit}>
             <Check size={14} /> Done

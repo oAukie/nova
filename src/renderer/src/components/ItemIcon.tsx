@@ -2,13 +2,25 @@ import type { CSSProperties } from 'react'
 import type { LaunchItem } from '@shared/types'
 import { GLYPHS, colorsFor, iconUrl } from '../lib/visuals'
 
-type IconSource = Pick<LaunchItem, 'name' | 'icon' | 'glyph' | 'colors'> & Partial<Pick<LaunchItem, 'kind' | 'cover'>>
+type IconSource = Pick<LaunchItem, 'name' | 'glyph' | 'colors'> &
+  Partial<Pick<LaunchItem, 'icon' | 'kind' | 'cover' | 'steps'>>
 
 /**
  * A tile's icon: the real app icon if there is one (and no glyph override),
  * otherwise a gradient squircle with a glyph or the first letter.
  */
 export function ItemIcon({ item, size = 54 }: { item: IconSource; size?: number }): React.JSX.Element {
+  if (item.kind === 'group' && !item.glyph && item.steps?.length) {
+    // A launch group: its first four steps' icons in a 2×2 grid on a glass plate.
+    const cell = Math.round(size * 0.38)
+    return (
+      <div className="group-plate" style={{ width: size, height: size, borderRadius: size * 0.28, gap: size * 0.06 }}>
+        {item.steps.slice(0, 4).map((s) => (
+          <ItemIcon key={s.id} item={s} size={cell} />
+        ))}
+      </div>
+    )
+  }
   if (item.kind === 'game' && item.cover && !item.glyph) {
     // A game in a square-tile section: crop its cover art into the squircle (Steam's shortcut icons are tiny).
     return (

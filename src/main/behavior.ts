@@ -3,10 +3,11 @@
 // Safety: start at login writes a Windows startup entry (HKCU Run). It is only ever applied by the
 // installed app (app.isPackaged). Running from source never touches it, since a dev entry would point
 // at the wrong program anyway.
-import { app, BrowserWindow, globalShortcut, Menu, nativeImage, Tray } from 'electron'
+import { app, BrowserWindow, globalShortcut, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron'
 import type { AppInfo, Settings } from '@shared/types'
 import { SOLID_BG, withDefaults, type FullSettings } from '@shared/settings'
-import { paths } from './store'
+import { getConfig, paths } from './store'
+import { switchProfile } from './profiles'
 import { setAutoUpdate } from './updater'
 import { setMediaSource } from './media'
 import trayIcon from '../../resources/tray.png?asset'
@@ -42,17 +43,58 @@ function quitForReal(): void {
   app.quit()
 }
 
+/** Extra tray entries other modules add (the mini dock's toggle). */
+let trayExtras: () => MenuItemConstructorOptions[] = () => []
+let traySignature = ''
+
+export function setTrayExtras(fn: () => MenuItemConstructorOptions[]): void {
+  trayExtras = fn
+  refreshTrayMenu()
+}
+
+/** Rebuilds the tray menu when what it shows changed (profiles, the active one, extras). */
+export function refreshTrayMenu(): void {
+  if (!tray) return
+  const config = getConfig()
+  const extras = trayExtras()
+  const signature = JSON.stringify([
+    config.activeProfile,
+    config.profiles.map((p) => [p.id, p.name]),
+    extras.map((e) => [e.label, e.checked])
+  ])
+  if (signature === traySignature) return
+  traySignature = signature
+  const profiles: MenuItemConstructorOptions[] =
+    config.profiles.length > 1
+      ? [
+          {
+            label: 'Profile',
+            submenu: config.profiles.map((p) => ({
+              label: p.name,
+              type: 'radio',
+              checked: p.id === config.activeProfile,
+              click: () => switchProfile(p.id, 'tray')
+            }))
+          }
+        ]
+      : []
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: 'Open Nova', click: showWindow },
+      ...profiles,
+      ...extras,
+      { type: 'separator' },
+      { label: 'Quit Nova', click: quitForReal }
+    ])
+  )
+}
+
 function ensureTray(on: boolean): void {
   if (on && !tray) {
     tray = new Tray(nativeImage.createFromPath(trayIcon))
     tray.setToolTip('Nova')
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: 'Open Nova', click: showWindow },
-        { type: 'separator' },
-        { label: 'Quit Nova', click: quitForReal }
-      ])
-    )
+    traySignature = ''
+    refreshTrayMenu()
     tray.on('click', showWindow)
   } else if (!on && tray) {
     tray.destroy()
@@ -103,6 +145,7 @@ export function applySettings(settings: Settings): void {
   current = withDefaults(settings)
   applyHotkey(current.hotkey)
   ensureTray(current.closeToTray)
+  refreshTrayMenu()
   applyLoginItem(current.startAtLogin)
   setAutoUpdate(current.autoUpdate)
   applySurface(current.surface)

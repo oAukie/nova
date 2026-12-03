@@ -3,8 +3,9 @@ import { app } from 'electron'
 import { promises as fs } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
-import type { LaunchItem, NovaConfig, Section } from '@shared/types'
-import { cleanSettings } from '@shared/settings'
+import type { GroupStep, LaunchItem, NovaConfig, ProfileMeta, Section } from '@shared/types'
+import { cleanSettings, GROUP_DELAYS, GROUP_MAX_STEPS } from '@shared/settings'
+import { allSections, MAIN_PROFILE, tidyProfiles } from '@shared/profiles'
 import { log } from './log'
 
 export const paths = {
@@ -32,8 +33,10 @@ function defaultConfig(): NovaConfig {
     colors
   })
   return {
-    version: 1,
+    version: 2,
     settings: {},
+    profiles: [{ id: MAIN_PROFILE, name: 'Main' }],
+    activeProfile: MAIN_PROFILE,
     sections: [
       { id: randomUUID(), title: 'Daily', layout: 'tiles', items: [] },
       { id: randomUUID(), title: 'Games', layout: 'covers', items: [] },
@@ -52,32 +55,117 @@ function defaultConfig(): NovaConfig {
   }
 }
 
-/** Accepts anything shaped roughly right; drops broken entries instead of failing. */
-export function normalizeConfig(raw: unknown): NovaConfig {
-  const obj = (raw ?? {}) as Partial<NovaConfig>
-  const sections: Section[] = Array.isArray(obj.sections)
-    ? obj.sections
+const STEP_KINDS: GroupStep['kind'][] = ['app', 'game', 'web', 'path']
+
+/** Launch group steps: well-formed, at most GROUP_MAX_STEPS, delays from the allowed list. */
+function normalizeSteps(raw: unknown): GroupStep[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter(
+      (s): s is GroupStep =>
+        !!s &&
+        typeof s.id === 'string' &&
+        typeof s.name === 'string' &&
+        typeof s.target === 'string' &&
+        STEP_KINDS.includes(s.kind)
+    )
+    .slice(0, GROUP_MAX_STEPS)
+    .map((s) => ({
+      id: s.id,
+      name: s.name.slice(0, 80),
+      kind: s.kind,
+      target: s.target,
+      ...(typeof s.icon === 'string' ? { icon: s.icon } : {}),
+      ...(typeof s.glyph === 'string' ? { glyph: s.glyph } : {}),
+      ...(Array.isArray(s.colors) && s.colors.length === 2 ? { colors: s.colors } : {}),
+      ...(typeof s.cover === 'string' ? { cover: s.cover } : {}),
+      ...(typeof s.startMenuName === 'string' ? { startMenuName: s.startMenuName } : {}),
+      delayMs: GROUP_DELAYS.includes(s.delayMs ?? 0) ? (s.delayMs ?? 0) : 0
+    }))
+}
+
+function normalizeItem(i: LaunchItem): LaunchItem {
+  if (i.kind === 'group') return { ...i, steps: normalizeSteps(i.steps) }
+  if (!('steps' in i)) return i
+  const copy = { ...i }
+  delete copy.steps
+  return copy
+}
+
+function normalizeSections(raw: unknown): Section[] {
+  return Array.isArray(raw)
+    ? raw
         .filter((s): s is Section => !!s && typeof s.id === 'string' && typeof s.title === 'string')
         .map((s) => ({
           id: s.id,
           title: s.title,
           layout: s.layout === 'covers' ? 'covers' : 'tiles',
           items: Array.isArray(s.items)
-            ? s.items.filter(
-                (i): i is LaunchItem =>
-                  !!i && typeof i.id === 'string' && typeof i.name === 'string' && typeof i.target === 'string'
-              )
+            ? s.items
+                .filter(
+                  (i): i is LaunchItem =>
+                    !!i && typeof i.id === 'string' && typeof i.name === 'string' && typeof i.target === 'string'
+                )
+                .map(normalizeItem)
             : []
         }))
     : []
-  return { version: 1, sections, settings: cleanSettings(obj.settings) }
+}
+
+function normalizeProfiles(raw: unknown): ProfileMeta[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: ProfileMeta[] = []
+  for (const p of raw as Partial<ProfileMeta>[]) {
+    if (!p || typeof p.id !== 'string' || !/^[\w-]{1,40}$/.test(p.id) || seen.has(p.id)) continue
+    seen.add(p.id)
+    out.push({
+      id: p.id,
+      name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : 'Profile',
+      ...(typeof p.glyph === 'string' ? { glyph: p.glyph } : {}),
+      ...(typeof p.accent === 'string' ? { accent: p.accent } : {}),
+      sections: normalizeSections(p.sections)
+    })
+  }
+  return out.slice(0, 12)
+}
+
+/** Accepts anything shaped roughly right (including the version 1 format); drops broken entries instead of failing. */
+export function normalizeConfig(raw: unknown): NovaConfig {
+  const obj = (raw ?? {}) as Partial<NovaConfig>
+  let profiles = normalizeProfiles(obj.profiles)
+  if (!profiles.length) profiles = [{ id: MAIN_PROFILE, name: 'Main' }]
+  const active =
+    typeof obj.activeProfile === 'string' && profiles.some((p) => p.id === obj.activeProfile)
+      ? obj.activeProfile
+      : profiles[0].id
+  return {
+    version: 2,
+    sections: normalizeSections(obj.sections),
+    settings: cleanSettings(obj.settings),
+    profiles: tidyProfiles(profiles, active),
+    activeProfile: active
+  }
 }
 
 export async function loadConfig(): Promise<NovaConfig> {
   await fs.mkdir(paths.icons, { recursive: true })
   try {
-    current = normalizeConfig(JSON.parse(await fs.readFile(paths.config, 'utf8')))
-    log('config loaded', paths.config, current.sections.map((s) => `${s.title}:${s.items.length}`).join(' '))
+    const text = await fs.readFile(paths.config, 'utf8')
+    const raw = JSON.parse(text) as { version?: number }
+    if (raw?.version !== 2) {
+      // First start of Nova 2: keep the old file once, in case anyone goes back to Nova 1.x.
+      const backup = join(paths.root, 'config.v1-backup.json')
+      await fs.writeFile(backup, text, { encoding: 'utf8', flag: 'wx' }).catch(() => {})
+      log('config: upgrading from version', raw?.version, '(kept a copy as config.v1-backup.json)')
+    }
+    current = normalizeConfig(raw)
+    log(
+      'config loaded',
+      paths.config,
+      current.sections.map((s) => `${s.title}:${s.items.length}`).join(' '),
+      `profiles: ${current.profiles.map((p) => p.name).join(', ')} (active ${current.activeProfile})`
+    )
   } catch (err) {
     log('config load failed', paths.config, (err as NodeJS.ErrnoException).code ?? '', err)
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
@@ -95,17 +183,34 @@ export function getConfig(): NovaConfig {
   return current
 }
 
+/** A tile by id, in any profile (the active one first), so the dock and launch references work everywhere. */
 export function findItem(id: string): LaunchItem | undefined {
-  for (const s of getConfig().sections) {
+  for (const s of allSections(getConfig())) {
     const item = s.items.find((i) => i.id === id)
     if (item) return item
   }
   return undefined
 }
 
+type SaveHook = (prev: NovaConfig | null, next: NovaConfig) => void
+const saveHooks: SaveHook[] = []
+
+/** Runs after every config change, whoever made it (the UI, a profile switch, a restore). */
+export function onConfigSaved(hook: SaveHook): void {
+  saveHooks.push(hook)
+}
+
 /** Updates the in-memory copy immediately, then writes to disk atomically (writes are serialized). */
 export function saveConfig(next: unknown): Promise<void> {
+  const prev = current
   current = normalizeConfig(next)
+  for (const hook of saveHooks) {
+    try {
+      hook(prev, current)
+    } catch (err) {
+      log('config save hook failed', String(err))
+    }
+  }
   const json = JSON.stringify(current, null, 2)
   writeChain = writeChain.then(async () => {
     const tmp = `${paths.config}.tmp`

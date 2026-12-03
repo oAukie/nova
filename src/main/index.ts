@@ -3,18 +3,21 @@ import { join } from 'path'
 import { copyFileSync, cpSync, existsSync, mkdirSync } from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
-import { getConfig, loadConfig } from './store'
+import { getConfig, loadConfig, onConfigSaved } from './store'
 import { SOLID_BG, withDefaults } from '@shared/settings'
-import { handleIconProtocol, registerIconScheme } from './icons'
+import { handleIconProtocol, pruneBackgrounds, registerIconScheme } from './icons'
 import { registerIpc } from './ipc'
 import { scanStartApps } from './scanners/apps'
 import { setupStats } from './stats'
 import { loadWindowState, trackWindowState } from './windowState'
-import { initBehavior, showWindow } from './behavior'
+import { applySettings, initBehavior, showWindow } from './behavior'
 import { initUpdater } from './updater'
 import { initMedia } from './media'
-import { initRunning } from './running'
-import { initTimer } from './timer'
+import { applyDockSettings, initDock } from './dock'
+import { initCaptures, refreshCaptures } from './captures'
+import { initActivity, refreshActivity } from './activity'
+import { registerWindow } from './windows'
+import { initTimer, refreshTimer } from './timer'
 import { QUIET } from './dev'
 import { log } from './log'
 
@@ -114,10 +117,8 @@ function createWindow(): BrowserWindow {
   })
 
   trackWindowState(mainWindow)
+  registerWindow('main', mainWindow)
   setupStats(mainWindow)
-  initMedia(mainWindow)
-  initRunning(mainWindow)
-  initTimer(mainWindow)
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
@@ -144,9 +145,28 @@ if (isPrimary) {
     await loadConfig()
     handleIconProtocol()
     registerIpc()
+    initMedia()
+    initTimer()
     const win = createWindow()
     initBehavior(win, getConfig().settings)
     initUpdater(win)
+    initActivity()
+    initDock(win)
+    initCaptures()
+
+    // Every config change (the UI, a profile switch, a restore) re-applies what depends on it.
+    onConfigSaved((prev, next) => {
+      applySettings(next.settings) // hotkeys / tray / start-at-login follow the settings
+      applyDockSettings(withDefaults(next.settings)) // the dock's shortcut
+      refreshActivity() // re-match tiles (a new one may already be running), tracking on/off
+      refreshTimer() // an idle timer shows a new preset's length
+      const before = prev?.settings?.backgroundImage ?? ''
+      const after = next.settings?.backgroundImage ?? ''
+      if (prev && after !== before) pruneBackgrounds(after) // drop the picture that was replaced
+      const sources = (c: typeof next | null): string =>
+        JSON.stringify([c?.settings?.captureOff ?? [], c?.settings?.captureFolders ?? [], c?.settings?.showCaptures])
+      if (prev && sources(prev) !== sources(next)) refreshCaptures() // capture folders switched on/off or added
+    })
 
     // Warm the Start menu scan so the "Add apps" picker opens instantly.
     scanStartApps().catch((err) => console.error('App scan failed:', err))

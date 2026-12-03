@@ -8,11 +8,15 @@
 //   node scripts/cdp.mjs type "<text>"               insert text into the focused element
 //   node scripts/cdp.mjs key <Enter|Escape|ArrowDown|...>
 //   node scripts/cdp.mjs shot <file.png>             screenshot of the page content
+// NOVA_CDP_TARGET=dock drives the mini dock's page instead of the hub.
 const port = process.env.NOVA_CDP_PORT || '9333'
 const [cmd, ...args] = process.argv.slice(2)
 
 const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-const page = targets.find((t) => t.type === 'page' && !t.url.startsWith('devtools://'))
+const wantDock = process.env.NOVA_CDP_TARGET === 'dock'
+const page = targets.find(
+  (t) => t.type === 'page' && !t.url.startsWith('devtools://') && t.url.includes('view=dock') === wantDock
+)
 if (!page) throw new Error('No Nova page found on the debug port')
 
 const ws = new WebSocket(page.webSocketDebuggerUrl)

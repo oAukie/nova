@@ -35,7 +35,7 @@ export function GameSpotlight({
   launchingId,
   onLaunch
 }: Props): React.JSX.Element | null {
-  const { stats, at } = useContext(GameStatsContext)
+  const { stats, achievements, at } = useContext(GameStatsContext)
   const running = useContext(RunningIds)
 
   // Pinned tiles by game key: Play goes through the tile so its launch count and "Jump back in" stay right.
@@ -117,11 +117,13 @@ export function GameSpotlight({
   const lp = lastPlayed(game.key)
   const hours = s && s.playtimeMin > 0 ? `${formatPlaytime(s.playtimeMin)} played` : ''
   const ago = lp && at ? formatAgo(lp, at) : ''
+  const ach = achievements[game.key]
+  const trophies = ach ? `${ach.done}/${ach.total} achievements` : ''
   let line: string
   if (mode === 'spin') line = '…'
   else if (mode === 'recent')
-    line = [hours, ago && `last played ${ago}`].filter(Boolean).join(' · ')
-  else if (ago) line = [`Last played ${ago}`, hours].filter(Boolean).join(' · ')
+    line = [hours, ago && `last played ${ago}`, trophies].filter(Boolean).join(' · ')
+  else if (ago) line = [`Last played ${ago}`, hours, trophies].filter(Boolean).join(' · ')
   else
     line = game.source === 'steam' ? 'Never played. Fresh start?' : 'Waiting in your Epic library'
 

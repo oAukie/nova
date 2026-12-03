@@ -3,7 +3,8 @@
 // Focus → break (starts by itself) → next focus (waits for Start). Every 4th break is a long one. When a period runs
 // out, Nova shows a Windows notification (click = bring Nova forward) and the page plays its chime. The tray tooltip
 // shows the time left while the tray icon is on.
-import { BrowserWindow, ipcMain, Notification } from 'electron'
+import { app, ipcMain, Notification } from 'electron'
+import { broadcast, isNovaSender } from './windows'
 import type { TimerCommand, TimerState } from '@shared/types'
 import { TIMER_PRESETS, withDefaults } from '@shared/settings'
 import { getConfig } from './store'
@@ -43,7 +44,7 @@ export function refreshTimer(): void {
   onConfigChange?.()
 }
 
-export function initTimer(win: BrowserWindow): void {
+export function initTimer(): void {
   let state: TimerState = idle()
   let tick: ReturnType<typeof setInterval> | null = null
 
@@ -59,8 +60,7 @@ export function initTimer(win: BrowserWindow): void {
     state.running && state.endsAt ? state.endsAt - Date.now() : state.remainingMs
 
   const push = (finished?: TimerState['finished']): void => {
-    if (!win.isDestroyed())
-      win.webContents.send('timer:update', finished ? { ...state, finished } : state)
+    broadcast('timer:update', finished ? { ...state, finished } : state)
     const label = state.phase === 'focus' ? 'Focus' : state.phase === 'idle' ? '' : 'Break'
     setTrayStatus(label ? `${label} ${fmt(left())}${state.running ? '' : ' (paused)'}` : null)
   }
@@ -147,15 +147,15 @@ export function initTimer(win: BrowserWindow): void {
   }
 
   ipcMain.handle('timer:get', (e) => {
-    if (e.sender !== win.webContents) return null
+    if (!isNovaSender(e.sender)) return null
     if (state.phase === 'idle') state = idle() // pick up a preset change
     return state
   })
   ipcMain.on('timer:control', (e, cmd: unknown) => {
-    if (e.sender !== win.webContents) return
+    if (!isNovaSender(e.sender)) return
     if (cmd === 'start' || cmd === 'pause' || cmd === 'reset' || cmd === 'skip') control(cmd)
   })
-  win.on('closed', () => {
+  app.on('will-quit', () => {
     if (tick) clearInterval(tick)
   })
 }

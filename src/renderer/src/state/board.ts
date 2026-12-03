@@ -1,7 +1,7 @@
 // Live facts about tiles, shared through context so deep tiles don't need extra props:
-// which tiles are running, and Steam hours played / last played.
+// which tiles are running, and Steam hours played / last played / achievements.
 import { createContext, useContext, useEffect, useMemo, useState } from 'react'
-import type { GameStats, LaunchItem } from '@shared/types'
+import type { AchievementInfo, Achievements, GameStats, LaunchItem } from '@shared/types'
 import { gameKey } from '@shared/games'
 
 const NONE = new Set<string>()
@@ -11,11 +11,20 @@ export const RunningIds = createContext<Set<string>>(NONE)
 
 export interface GameStatsValue {
   stats: GameStats
+  /** Steam achievements per gameKey (empty when Settings → Achievements is off). */
+  achievements: Achievements
   /** When the stats were read (epoch ms), so "3 days ago" stays a pure calculation. */
   at: number
 }
 
-export const GameStatsContext = createContext<GameStatsValue>({ stats: {}, at: 0 })
+export const GameStatsContext = createContext<GameStatsValue>({ stats: {}, achievements: {}, at: 0 })
+
+/** The tile's Steam achievements, if it's a game that has any. */
+export function useAchievements(item: Pick<LaunchItem, 'target'>): AchievementInfo | undefined {
+  const { achievements } = useContext(GameStatsContext)
+  const key = gameKey(item.target)
+  return key ? achievements[key] : undefined
+}
 
 export function useRunning(enabled: boolean): Set<string> {
   const [ids, setIds] = useState<string[]>([])
@@ -34,18 +43,20 @@ export function useRunning(enabled: boolean): Set<string> {
   return useMemo(() => (enabled && ids.length ? new Set(ids) : NONE), [enabled, ids])
 }
 
-/** Steam playtime, re-read when Nova comes back into view (at most once a minute). */
-export function useGameStats(enabled: boolean): GameStatsValue {
-  const [value, setValue] = useState<GameStatsValue>({ stats: {}, at: 0 })
+/** Steam playtime and achievements, re-read when Nova comes back into view (at most once a minute). */
+export function useGameStats(enabled: boolean, achievements: boolean): GameStatsValue {
+  const [value, setValue] = useState<GameStatsValue>({ stats: {}, achievements: {}, at: 0 })
   useEffect(() => {
     if (!enabled) return
     let last = 0
     const load = (): void => {
       if (Date.now() - last < 60_000) return
       last = Date.now()
-      window.api
-        .gameStats()
-        .then((stats) => setValue({ stats, at: Date.now() }))
+      Promise.all([
+        window.api.gameStats().catch(() => ({})),
+        achievements ? window.api.achievements().catch(() => ({})) : Promise.resolve({})
+      ])
+        .then(([stats, ach]) => setValue({ stats, achievements: ach, at: Date.now() }))
         .catch(() => {})
     }
     load()
@@ -54,8 +65,8 @@ export function useGameStats(enabled: boolean): GameStatsValue {
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
-  }, [enabled])
-  return value
+  }, [enabled, achievements])
+  return useMemo(() => (achievements ? value : { ...value, achievements: {} }), [value, achievements])
 }
 
 const DAY = 86_400_000

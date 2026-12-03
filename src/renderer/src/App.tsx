@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { FolderSearch, Pencil, Pin, Play, Trash2 } from 'lucide-react'
+import { FolderSearch, PanelBottom, PanelBottomClose, Pencil, Pin, Play, Trash2 } from 'lucide-react'
+import { useDockOpen } from './state/dock'
 import { Intro } from './components/Intro'
 import { useSpotlight } from './state/useSpotlight'
 import { greetingLine, markIntroPlayed, shouldPlayIntro } from './lib/time'
@@ -8,12 +9,17 @@ import type { LaunchItem, LibraryGame, Section, StartApp, UpdateStatus } from '@
 import { UpdateNotice } from './components/UpdateNotice'
 import { webTarget } from '@shared/search'
 import { filterSections, findOnPc, foundKey, recentItems } from './lib/search'
-import { RecentRow, WebSearchRow } from './components/SearchExtras'
+import { RecentRow, SmartRow, WebSearchRow } from './components/SearchExtras'
+import { smartQuery } from './lib/smart'
 import { gameKey } from '@shared/games'
 import { TitleBar } from './components/TitleBar'
 import { Header } from './components/Header'
 import { Board } from './components/Tiles'
 import { FocusWidget, NotesWidget, StatsWidget } from './components/Widgets'
+import { ScreenTimeWidget } from './components/ScreenTime'
+import { CapturesWidget } from './components/Captures'
+import { RecapCard } from './components/SessionRecap'
+import { AlmostDone } from './components/AlmostDone'
 import { GameSpotlight } from './components/GameSpotlight'
 import { GameStatsContext, RunningIds, useGameStats, useRunning } from './state/board'
 import { AddDialog } from './components/AddDialog'
@@ -22,6 +28,9 @@ import { ConfirmDialog } from './components/Modal'
 import { ContextMenu } from './components/ContextMenu'
 import { Toast } from './components/Toast'
 import { SettingsDialog } from './components/SettingsDialog'
+import { NewProfileDialog, ProfileChip } from './components/ProfileMenu'
+import { activeProfileOf, allItems } from '@shared/profiles'
+import { GroupDialog } from './components/GroupEditor'
 import { Welcome, type WelcomePicks } from './components/Welcome'
 import { useToast } from './state/useToast'
 import { newId, useNova } from './state/useNova'
@@ -43,6 +52,8 @@ function App(): React.JSX.Element {
   const [deleteSection, setDeleteSection] = useState<Section | null>(null)
   const [launchingId, setLaunchingId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsFocus, setSettingsFocus] = useState<string | null>(null)
+  const [newProfileOpen, setNewProfileOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const logoRef = useRef<HTMLSpanElement>(null)
 
@@ -71,11 +82,14 @@ function App(): React.JSX.Element {
     [settings.showMedia, settings.mediaStyle, settings.mediaHold, settings.mediaGlow]
   )
   const introGreeting = greetingLine(settings.userName.trim())
+  const profile = config ? activeProfileOf(config) : null
+  const profileAccent = profile?.accent
 
   useSpotlight()
   useEffect(() => {
     const root = document.documentElement
-    const [a, b] = (ACCENTS[settings.accent] ?? ACCENTS.nova).colors
+    // A profile can have its own accent (Settings → Profiles); otherwise the usual one.
+    const [a, b] = (ACCENTS[profileAccent ?? settings.accent] ?? ACCENTS.nova).colors
     root.style.setProperty('--accent', a)
     root.style.setProperty('--accent-2', b)
     root.style.setProperty('--tint', String(settings.tint))
@@ -92,6 +106,7 @@ function App(): React.JSX.Element {
     root.style.setProperty('--wall-blur', `${settings.backgroundBlur}px`)
   }, [
     settings.accent,
+    profileAccent,
     settings.tint,
     settings.tileSize,
     settings.surface,
@@ -123,7 +138,7 @@ function App(): React.JSX.Element {
   const [library, setLibrary] = useState<LibraryGame[]>([])
   const loaded = !!config
   const running = useRunning(loaded && settings.showRunning)
-  const gameStats = useGameStats(loaded)
+  const gameStats = useGameStats(loaded, settings.showAchievements)
   useEffect(() => {
     if (!loaded) return
     window.api
@@ -162,10 +177,29 @@ function App(): React.JSX.Element {
     [visible, searching]
   )
   const web = searching ? webTarget(query, settings.searchEngine) : null
-  const resultCount = results.length + (web ? 1 : 0)
+
+  // Smart search (math, conversions, commands): first in the results, or right after the tiles for bare commands.
+  const smart = useMemo(
+    () =>
+      searching && config
+        ? smartQuery(query, {
+            profiles: config.profiles,
+            activeProfile: config.activeProfile,
+            groups: allItems(config).filter((i) => i.kind === 'group'),
+            hasDock: true,
+            hasScreenTime: settings.showScreenTime,
+            hasTimer: true
+          })
+        : null,
+    [searching, query, config, settings.showScreenTime]
+  )
+  const smartAt = smart ? (smart.top ? 0 : results.length) : -1
+  const resultCount = results.length + (smart ? 1 : 0) + (web ? 1 : 0)
   const selIdx = resultCount ? Math.min(selIndex, resultCount - 1) : 0
-  const selected = selIdx < results.length ? results[selIdx] : undefined
-  const webSelected = !!web && selIdx === results.length
+  const smartSelected = !!smart && selIdx === smartAt
+  const itemIdx = smart?.top ? selIdx - 1 : selIdx
+  const selected = !smartSelected && itemIdx >= 0 && itemIdx < results.length ? results[itemIdx] : undefined
+  const webSelected = !!web && selIdx === resultCount - 1
 
   const recent = useMemo(
     () => (settings.showRecent ? recentItems(sections) : []),
@@ -192,6 +226,73 @@ function App(): React.JSX.Element {
       .catch(() => {})
   }
 
+  const runSmart = (): void => {
+    if (!smart) return
+    if (smart.kind !== 'action') {
+      if (!smart.copy) return
+      navigator.clipboard
+        .writeText(smart.copy)
+        .then(() => show({ message: `Copied ${smart.copy}`, tone: 'success' }, 1600))
+        .catch(() => show({ message: 'Couldn’t copy that.', tone: 'error' }, 3000))
+      return
+    }
+    const a = smart.action
+    const done = (message: string): void => {
+      show({ message, tone: 'success' }, 1800)
+      setQuery('')
+    }
+    switch (a.type) {
+      case 'settings':
+        setQuery('')
+        openSettings()
+        break
+      case 'edit':
+        setQuery('')
+        setEditing(true)
+        break
+      case 'dock':
+        setQuery('')
+        window.api.toggleDock()
+        break
+      case 'screen-time':
+        setQuery('')
+        setTimeout(() => document.getElementById('widget-screen-time')?.scrollIntoView({ behavior: 'smooth' }), 60)
+        break
+      case 'profile':
+        setQuery('')
+        switchProfile(a.id)
+        break
+      case 'timer':
+        window.api.timerControl(a.command)
+        done({ start: 'Focus timer started', pause: 'Focus timer paused', reset: 'Focus timer reset', skip: 'Skipped ahead' }[a.command])
+        break
+      case 'focus':
+        // Reset first so the new lengths apply, then start (IPC keeps this order).
+        window.api.timerControl('reset')
+        actions.updateSettings({ timerPreset: a.preset, showTimer: true })
+        window.api.timerControl('start')
+        done(`Focusing for ${a.preset.split('/')[0]} minutes`)
+        break
+      case 'todo':
+        window.api
+          .addTodo(a.text)
+          .then(() => done(`Added to your to-do list: ${a.text}`))
+          .catch(() => show({ message: 'Couldn’t save that.', tone: 'error' }, 3000))
+        break
+      case 'note':
+        window.api
+          .appendNote(a.text)
+          .then(() => done('Added to your notes'))
+          .catch(() => show({ message: 'Couldn’t save that.', tone: 'error' }, 3000))
+        break
+      case 'group': {
+        const group = config && allItems(config).find((i) => i.id === a.id)
+        if (group) void launch(group)
+        break
+      }
+    }
+  }
+
   const changeQuery = (q: string): void => {
     setQuery(q)
     setSelIndex(0)
@@ -215,7 +316,9 @@ function App(): React.JSX.Element {
             lastLaunchedAt: Date.now(),
             ...(r.newTarget ? { target: r.newTarget } : {})
           })
-        show({ message: `Opening ${item.name}…`, tone: 'success' }, 1600)
+        if (item.kind === 'group') groupNames.current.set(item.id, item.name)
+        const count = item.kind === 'group' ? ` (${item.steps?.length ?? 0})` : ''
+        show({ message: `Opening ${item.name}${count}…`, tone: 'success' }, 1600)
         setQuery('')
       } else {
         show({ message: `Couldn’t open ${item.name}. ${r.error}`, tone: 'error' }, 5000)
@@ -223,6 +326,36 @@ function App(): React.JSX.Element {
     },
     [actions, show]
   )
+
+  // A launch group reports when it's done: say what opened (and what couldn't be).
+  const groupNames = useRef(new Map<string, string>())
+  useEffect(
+    () =>
+      window.api.onGroupProgress((p) => {
+        if (!p.finished) return
+        const name = groupNames.current.get(p.id) ?? 'Group'
+        const failed = p.failed ?? []
+        if (failed.length)
+          show(
+            {
+              message: `${name}: opened ${p.total - failed.length} of ${p.total}. Couldn’t open ${failed.join(', ')}.`,
+              tone: 'error'
+            },
+            6000
+          )
+        else show({ message: `${name}: opened all ${p.total}`, tone: 'success' }, 2200)
+      }),
+    [show]
+  )
+
+  const tiles = useMemo(() => (config ? allItems(config) : []), [config])
+  const dockOpen = useDockOpen()
+  const inDock = (id: string): boolean => settings.dockItems.includes(id)
+  const toggleInDock = (item: LaunchItem): void => {
+    const ids = inDock(item.id) ? settings.dockItems.filter((x) => x !== item.id) : [...settings.dockItems, item.id].slice(0, 12)
+    actions.updateSettings({ dockItems: ids })
+    show({ message: inDock(item.id) ? `Removed ${item.name} from the dock` : `${item.name} is in the dock now`, tone: 'success' }, 1800)
+  }
 
   const removeWithUndo = useCallback(
     (item: LaunchItem) => {
@@ -239,6 +372,20 @@ function App(): React.JSX.Element {
     [actions, show]
   )
 
+  const openSettings = (focus: string | null = null): void => {
+    setSettingsFocus(focus)
+    setSettingsOpen(true)
+  }
+
+  const switchProfile = (id: string): void => {
+    const target = config?.profiles.find((p) => p.id === id)
+    if (!target || id === config?.activeProfile) return
+    setEditing(false)
+    setQuery('')
+    actions.switchProfile(id)
+    show({ message: `Switched to ${target.name}`, tone: 'success' }, 1600)
+  }
+
   // First run: a board with nothing but the default folder tiles gets the welcome setup.
   const needsWelcome =
     !!config && !settings.welcomed && sections.every((s) => s.items.every((i) => i.kind === 'path'))
@@ -249,6 +396,7 @@ function App(): React.JSX.Element {
     !!editItem ||
     !!deleteSection ||
     settingsOpen ||
+    newProfileOpen ||
     showWelcome ||
     boot !== 'ready' ||
     previewKey > 0
@@ -326,13 +474,33 @@ function App(): React.JSX.Element {
               setEditing((e) => !e)
               setQuery('')
             }}
-            onSettings={() => setSettingsOpen(true)}
+            onSettings={() => openSettings()}
             logoRef={logoRef}
             logoHidden={
               boot === 'pending' || boot === 'intro' || boot === 'revealing' || previewKey > 0
             }
             updateReady={update?.later ? update.version : undefined}
             onShowUpdate={() => setUpdate((u) => u && { ...u, later: false })}
+            extra={
+              <button
+                className={`icon-btn ${dockOpen ? 'icon-btn-on' : ''}`}
+                title={dockOpen ? 'Hide the mini dock' : 'Show the mini dock (a small bar that floats over other windows)'}
+                onClick={() => window.api.toggleDock()}
+              >
+                {dockOpen ? <PanelBottomClose size={16} strokeWidth={1.8} /> : <PanelBottom size={16} strokeWidth={1.8} />}
+              </button>
+            }
+            profile={
+              config && (
+                <ProfileChip
+                  profiles={config.profiles}
+                  active={config.activeProfile}
+                  onSwitch={switchProfile}
+                  onNew={() => setNewProfileOpen(true)}
+                  onManage={() => openSettings('profiles')}
+                />
+              )
+            }
           />
 
           {contentVisible && (
@@ -354,11 +522,15 @@ function App(): React.JSX.Element {
                 media={mediaPrefs}
                 query={query}
                 onQuery={changeQuery}
-                onSubmit={() => (selected ? launch(selected) : webSelected && runWebSearch())}
+                onSubmit={() =>
+                  smartSelected ? runSmart() : selected ? launch(selected) : webSelected && runWebSearch()
+                }
                 onMove={(d) =>
                   setSelIndex(() => (resultCount ? (selIdx + d + resultCount) % resultCount : 0))
                 }
-                topMatch={selected?.name ?? (webSelected ? web?.short : undefined)}
+                topMatch={
+                  smartSelected ? smart?.title : (selected?.name ?? (webSelected ? web?.short : undefined))
+                }
                 inputRef={searchRef}
               />
 
@@ -375,6 +547,7 @@ function App(): React.JSX.Element {
                       />
                     )}
                   </AnimatePresence>
+                  {smart?.top && <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />}
                   {config && (
                     <TileIconSize.Provider value={TILE_ICON_SIZE[settings.tileSize]}>
                       <Board
@@ -397,23 +570,32 @@ function App(): React.JSX.Element {
                           s.items.length ? setDeleteSection(s) : actions.removeSection(s.id)
                         }
                         gamesBanner={
-                          settings.showSpotlight && library.length > 0 ? (
-                            <GameSpotlight
-                              library={library}
-                              sections={sections}
-                              launchingId={launchingId}
-                              onLaunch={launch}
-                            />
-                          ) : undefined
+                          (settings.showRecap || library.length > 0) && (
+                            <>
+                              {settings.showRecap && <RecapCard />}
+                              {settings.showSpotlight && library.length > 0 && (
+                                <GameSpotlight
+                                  library={library}
+                                  sections={sections}
+                                  launchingId={launchingId}
+                                  onLaunch={launch}
+                                />
+                              )}
+                              {settings.showAchievements && library.length > 0 && (
+                                <AlmostDone library={library} sections={sections} onLaunch={launch} />
+                              )}
+                            </>
+                          )
                         }
                       />
                     </TileIconSize.Provider>
                   )}
+                  {smart && !smart.top && <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />}
                   {web && (
                     <WebSearchRow
                       target={web}
                       selected={webSelected}
-                      nothingElse={results.length === 0}
+                      nothingElse={results.length === 0 && !smart}
                       onRun={runWebSearch}
                     />
                   )}
@@ -426,7 +608,11 @@ function App(): React.JSX.Element {
                   )}
                 </main>
 
-                {(settings.showStats || settings.showTimer || settings.showNotes) && (
+                {(settings.showStats ||
+                  settings.showTimer ||
+                  settings.showNotes ||
+                  settings.showScreenTime ||
+                  settings.showCaptures) && (
                   <aside className="scroll-area flex w-[300px] shrink-0 flex-col gap-4">
                     {settings.showStats && <StatsWidget />}
                     {settings.showTimer && (
@@ -436,6 +622,8 @@ function App(): React.JSX.Element {
                         onSettings={actions.updateSettings}
                       />
                     )}
+                    {settings.showScreenTime && <ScreenTimeWidget />}
+                    {settings.showCaptures && <CapturesWidget />}
                     {settings.showNotes && <NotesWidget />}
                   </aside>
                 )}
@@ -495,6 +683,11 @@ function App(): React.JSX.Element {
                       { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
                       { label: 'Edit…', icon: Pencil, onSelect: () => setEditItem(menu.item) },
                       {
+                        label: inDock(menu.item.id) ? 'Remove from the dock' : 'Keep in the dock',
+                        icon: inDock(menu.item.id) ? PanelBottomClose : PanelBottom,
+                        onSelect: () => toggleInDock(menu.item)
+                      },
+                      {
                         label: 'Show in folder',
                         icon: FolderSearch,
                         onSelect: () => window.api.reveal(menu.item.id),
@@ -513,6 +706,7 @@ function App(): React.JSX.Element {
 
           <AddDialog
             section={addSection}
+            tiles={tiles}
             onAdd={(items) => {
               if (!addSection || items.length === 0) return
               actions.addItems(addSection.id, items)
@@ -533,8 +727,15 @@ function App(): React.JSX.Element {
             onClose={() => setAddTo(null)}
           />
 
+          <GroupDialog
+            item={editItem?.kind === 'group' ? editItem : null}
+            tiles={tiles}
+            onSave={(id, d) => actions.updateItem(id, { name: d.name, glyph: d.glyph, colors: d.colors, steps: d.steps })}
+            onClose={() => setEditItem(null)}
+          />
+
           <EditDialog
-            item={editItem}
+            item={editItem?.kind === 'group' ? null : editItem}
             showCover={
               !!editItem &&
               (editItem.kind === 'game' ||
@@ -561,6 +762,7 @@ function App(): React.JSX.Element {
 
           <SettingsDialog
             open={settingsOpen}
+            focus={settingsFocus}
             settings={settings}
             onChange={actions.updateSettings}
             onClose={() => setSettingsOpen(false)}
@@ -569,6 +771,28 @@ function App(): React.JSX.Element {
               // Let the dialog fade first, then play the show.
               setTimeout(() => setPreviewKey(Date.now()), 250)
             }}
+            profiles={{
+              profiles: config?.profiles ?? [],
+              active: config?.activeProfile ?? '',
+              onSwitch: switchProfile,
+              onNew: () => setNewProfileOpen(true),
+              onUpdate: actions.updateProfile,
+              onRemove: actions.removeProfile
+            }}
+          />
+
+          <NewProfileDialog
+            open={newProfileOpen}
+            currentName={profile?.name ?? 'Main'}
+            onCreate={(name, copy) => {
+              // The save reaches main before the switch (IPC keeps order), so main knows the new profile.
+              const id = actions.addProfile(name, copy)
+              setEditing(false)
+              setQuery('')
+              actions.switchProfile(id)
+              show({ message: `Switched to ${name}`, tone: 'success' }, 1600)
+            }}
+            onClose={() => setNewProfileOpen(false)}
           />
 
           <AnimatePresence>

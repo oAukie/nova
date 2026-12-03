@@ -11,3 +11,6 @@ export const QUIET = dev && process.env.NOVA_QUIET === '1'
 
 /** NOVA_FAST_TIMER=1: the focus timer counts minutes as seconds. */
 export const FAST_TIMER = dev && process.env.NOVA_FAST_TIMER === '1'
+
+/** NOVA_DRY_LAUNCH=1: tiles, groups and the dock log what they would open instead of opening it. */
+export const DRY_LAUNCH = dev && process.env.NOVA_DRY_LAUNCH === '1'

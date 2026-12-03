@@ -16,7 +16,7 @@ const NOT_GAME_IDS = new Set(['228980']) // Steamworks Common Redistributables
 const NOT_GAME_NAMES = /^(steamworks common redistributables|steam linux runtime|proton\b|steamvr\b)/i
 
 /** Steam's install folder, read from the registry (read-only) with common fallbacks. */
-async function steamRoot(): Promise<string | null> {
+export async function steamRoot(): Promise<string | null> {
   try {
     const { stdout } = await execFileP('reg', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'], {
       windowsHide: true

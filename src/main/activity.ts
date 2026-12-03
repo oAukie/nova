@@ -1,0 +1,565 @@
+// Which apps and games are running, and what Nova does with that:
+//   - the dots on tiles (looked at every 3 s, only while Nova or the dock is on screen)
+//   - screen time: how long each app was open per day (every 15 s in the background, while it's switched on)
+//   - game sessions for the session recap, and the profile auto-switch while a game runs (background too)
+//   - whether something full-screen is in front (the dock hides itself)
+//
+// resources/running-helper.ps1 lists running program paths (a read-only process snapshot). Matching:
+//   - app with a known program (Start menu shortcut or a pinned .exe): same file name in that program's folder or below
+//   - Store app (AppID "Name_publisher!App"): a process inside its WindowsApps package folder
+//   - game: any process inside the game's install folder (Steam / Epic library)
+// Websites and folders never get a dot. Everything is stored in <userData>\activity.json, on this PC only.
+import { app, ipcMain, powerMonitor } from 'electron'
+import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import { promises as fs, readFileSync, renameSync, writeFileSync } from 'fs'
+import { join, win32 as path } from 'path'
+import { randomUUID } from 'crypto'
+import type {
+  ActivitySummary,
+  GameSession,
+  LaunchItem,
+  LibraryGame,
+  ScreenTimeApp,
+  SessionRecap,
+  StartApp
+} from '@shared/types'
+import { gameKey } from '@shared/games'
+import { withDefaults } from '@shared/settings'
+import { allItems } from '@shared/profiles'
+import { getConfig, paths } from './store'
+import { scanStartApps } from './scanners/apps'
+import { scanGames } from './scanners/games'
+import { switchProfile } from './profiles'
+import { broadcast, isNovaSender, liveFeed } from './windows'
+import { log } from './log'
+import { capturesBetween } from './captures'
+import helperScript from '../../resources/running-helper.ps1?asset&asarUnpack'
+
+const FAST_MS = 3000
+const SLOW_MS = 15000
+/** Longer than this between two looks (sleep, a stall, Nova closed): not counted. */
+const MAX_GAP_MS = 90_000
+/** A game not seen for this long has closed. */
+const SESSION_END_MS = 30_000
+/** Shorter runs aren't sessions (a launcher blip, a crash on start). */
+const SESSION_MIN_MS = 120_000
+/** Open sessions older than this when Nova starts are closed (Nova wasn't running to see the end). */
+const STALE_OPEN_MS = 5 * 60_000
+const KEEP_DAYS = 60
+const KEEP_SESSIONS = 200
+/** Recap cards are offered for sessions that ended this recently. */
+const RECAP_DAYS = 3
+const SAVE_EVERY_MS = 60_000
+const PUSH_EVERY_MS = 60_000
+
+type Matcher = (paths: string[]) => boolean
+
+const lower = (s: string): string => s.toLowerCase()
+
+function exeMatcher(exe: string): Matcher | null {
+  const full = lower(path.normalize(exe))
+  if (!/^[a-z]:\\.+\.exe$/.test(full)) return null
+  const dir = path.dirname(full) + '\\'
+  const name = path.basename(full)
+  return (paths) => paths.some((p) => p === full || (p.startsWith(dir) && path.basename(p) === name))
+}
+
+function folderMatcher(folder: string): Matcher | null {
+  const dir = lower(path.normalize(folder)).replace(/\\?$/, '\\')
+  if (!/^[a-z]:\\.+\\$/.test(dir)) return null
+  return (paths) => paths.some((p) => p.startsWith(dir))
+}
+
+/** Store apps: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App" runs from WindowsApps\Microsoft.WindowsCalculator_<ver>_..._8wekyb3d8bbwe\. */
+function packageMatcher(appId: string): Matcher | null {
+  const m = /^(.+)_([a-z0-9]{13})!/i.exec(appId)
+  if (!m) return null
+  const pkg = `\\windowsapps\\${lower(m[1])}_`
+  const pub = `_${lower(m[2])}\\`
+  return (paths) => paths.some((p) => p.includes(pkg) && p.includes(pub))
+}
+
+/** The dot on one tile. */
+function matcherFor(item: LaunchItem, apps: Map<string, StartApp>, games: Map<string, LibraryGame>): Matcher | null {
+  if (item.kind === 'web' || item.kind === 'group') return null
+  const key = gameKey(item.target)
+  if (key) {
+    const dir = games.get(key)?.installDir
+    return dir ? folderMatcher(dir) : null
+  }
+  // A plain "C:\...\x.exe" target matches directly. Start menu IDs like "{7C5A40EF-…}\Steam\Steam.exe" also end in
+  // .exe but start with a known-folder GUID, so they fall through to the Start app's resolved program below.
+  const direct = /\.exe$/i.test(item.target) ? exeMatcher(item.target) : null
+  if (direct) return direct
+  if (item.kind === 'path') return null // folders and documents
+  const a = apps.get(lower(item.target))
+  if (a?.exe) return exeMatcher(a.exe)
+  return packageMatcher(item.target)
+}
+
+/** Something screen time can count: a Start menu app, a library game, or a pinned program. */
+interface Trackable {
+  key: string
+  name: string
+  icon?: string
+  cover?: string
+  isGame: boolean
+  gameKey?: string
+  match: Matcher
+}
+
+/** Web apps of a browser share its exe; the browser's own shortcut is the better name for it. */
+const webAppScore = (a: StartApp): number => (/_crx_|\.webapp|!pwa/i.test(a.appId) ? 1 : 0)
+
+function buildTrackables(apps: StartApp[], games: LibraryGame[], items: LaunchItem[]): Trackable[] {
+  const out: Trackable[] = []
+  const self = lower(process.execPath)
+  const winDir = lower(process.env['SystemRoot'] ?? 'C:\\Windows').replace(/\\?$/, '\\')
+  const skip = (exe: string): boolean => exe === self || exe.startsWith(winDir) // Nova itself, Windows' own tools
+
+  for (const g of games) {
+    const m = g.installDir ? folderMatcher(g.installDir) : null
+    if (m) out.push({ key: `game:${g.key}`, name: g.name, cover: g.cover, icon: g.icon, isGame: true, gameKey: g.key, match: m })
+  }
+  const byExe = new Map<string, StartApp>()
+  for (const a of apps) {
+    if (a.isGame || !a.exe) continue
+    const exe = lower(path.normalize(a.exe))
+    if (skip(exe)) continue
+    const prev = byExe.get(exe)
+    if (!prev || webAppScore(a) < webAppScore(prev) || (webAppScore(a) === webAppScore(prev) && a.appId.length < prev.appId.length))
+      byExe.set(exe, a)
+  }
+  for (const [exe, a] of byExe) {
+    const m = exeMatcher(exe)
+    if (m) out.push({ key: `app:${lower(a.appId)}`, name: a.name, icon: a.icon, isGame: false, match: m })
+  }
+  const packages = new Set<string>()
+  for (const a of apps) {
+    if (a.exe || a.isGame) continue
+    const pkg = /^(.+)_[a-z0-9]{13}!/i.exec(a.appId)?.[1]
+    const m = pkg ? packageMatcher(a.appId) : null
+    if (!pkg || !m || packages.has(lower(pkg))) continue
+    packages.add(lower(pkg))
+    out.push({ key: `app:${lower(a.appId)}`, name: a.name, icon: a.icon, isGame: false, match: m })
+  }
+  for (const i of items) {
+    if (!/\.exe$/i.test(i.target)) continue
+    const exe = lower(path.normalize(i.target))
+    if (byExe.has(exe) || skip(exe)) continue
+    const m = exeMatcher(exe)
+    if (!m) continue
+    byExe.set(exe, { name: i.name, appId: exe, isGame: false })
+    out.push({ key: `exe:${exe}`, name: i.name, icon: i.icon, isGame: i.kind === 'game', match: m })
+  }
+  return out
+}
+
+interface DayData {
+  /** Seconds with at least one tracked app open. */
+  tracked: number
+  apps: Record<string, number>
+}
+
+interface ActivityFile {
+  version: 1
+  days: Record<string, DayData>
+  names: Record<string, { name: string; icon?: string; cover?: string; isGame?: boolean }>
+  sessions: GameSession[]
+  /** Game sessions in progress, by gameKey. */
+  open: Record<string, { name: string; start: number; lastSeen: number }>
+}
+
+const pad = (n: number): string => String(n).padStart(2, '0')
+const localDate = (ms: number): string => {
+  const d = new Date(ms)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+const daysBack = (now: number, n: number): string => {
+  const d = new Date(now)
+  d.setDate(d.getDate() - n)
+  return localDate(d.getTime())
+}
+
+const empty = (): ActivityFile => ({ version: 1, days: {}, names: {}, sessions: [], open: {} })
+
+let data: ActivityFile = empty()
+let dirty = false
+let refresh: (() => void) | null = null
+let dockWatching = false
+/** Monitors with a full-screen window on top (a game, a video), as each monitor's centre in real pixels. */
+export interface Fullscreen {
+  on: boolean
+  monitors: { x: number; y: number }[]
+}
+let fullscreen: Fullscreen = { on: false, monitors: [] }
+const sameFullscreen = (a: Fullscreen, b: Fullscreen): boolean =>
+  a.monitors.length === b.monitors.length && a.monitors.every((m, i) => m.x === b.monitors[i].x && m.y === b.monitors[i].y)
+const fullscreenHooks = new Set<(fs: Fullscreen) => void>()
+
+/** After a config save: re-match tiles and maybe change how often the helper looks. */
+export function refreshActivity(): void {
+  refresh?.()
+}
+
+/** The dock is open: look every 3 s so it can hide quickly when a game goes full screen. */
+export function setDockWatching(on: boolean): void {
+  if (dockWatching === on) return
+  dockWatching = on
+  refresh?.()
+}
+
+export const getFullscreen = (): Fullscreen => fullscreen
+export function onFullscreenChange(cb: (fs: Fullscreen) => void): () => void {
+  fullscreenHooks.add(cb)
+  return () => fullscreenHooks.delete(cb)
+}
+
+const file = (): string => join(paths.root, 'activity.json')
+
+function load(): void {
+  try {
+    const raw = JSON.parse(readFileSync(file(), 'utf8')) as Partial<ActivityFile>
+    data = {
+      version: 1,
+      days: raw.days && typeof raw.days === 'object' ? raw.days : {},
+      names: raw.names && typeof raw.names === 'object' ? raw.names : {},
+      sessions: Array.isArray(raw.sessions) ? raw.sessions.filter((s) => s && typeof s.key === 'string') : [],
+      open: raw.open && typeof raw.open === 'object' ? raw.open : {}
+    }
+  } catch {
+    data = empty()
+  }
+  const now = Date.now()
+  const oldest = daysBack(now, KEEP_DAYS)
+  for (const d of Object.keys(data.days)) if (d < oldest) delete data.days[d]
+  // Sessions Nova didn't see end (it was closed, or the PC slept): close them where they were last seen.
+  for (const [key, o] of Object.entries(data.open)) if (now - o.lastSeen > STALE_OPEN_MS) closeSession(key, o)
+}
+
+function closeSession(key: string, o: ActivityFile['open'][string]): boolean {
+  delete data.open[key]
+  dirty = true
+  if (o.lastSeen - o.start < SESSION_MIN_MS) return false
+  data.sessions.unshift({ id: randomUUID(), key, name: o.name, start: o.start, end: o.lastSeen })
+  data.sessions = data.sessions.slice(0, KEEP_SESSIONS)
+  log('activity: session', o.name, Math.round((o.lastSeen - o.start) / 60_000), 'min')
+  return true
+}
+
+async function save(): Promise<void> {
+  if (!dirty) return
+  dirty = false
+  const tmp = `${file()}.tmp`
+  await fs.writeFile(tmp, JSON.stringify(data), 'utf8')
+  await fs.rename(tmp, file())
+}
+
+function saveSync(): void {
+  if (!dirty) return
+  try {
+    const tmp = `${file()}.tmp`
+    writeFileSync(tmp, JSON.stringify(data), 'utf8')
+    renameSync(tmp, file())
+    dirty = false
+  } catch {
+    /* best effort on quit */
+  }
+}
+
+function toApps(apps: Record<string, number>): ScreenTimeApp[] {
+  return Object.entries(apps)
+    .filter(([, s]) => s >= 60)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12)
+    .map(([key, seconds]) => {
+      const n = data.names[key]
+      return { key, seconds: Math.round(seconds), name: n?.name ?? key, icon: n?.icon, cover: n?.cover, isGame: n?.isGame }
+    })
+}
+
+function summary(): ActivitySummary {
+  const now = Date.now()
+  const today = data.days[localDate(now)]
+  const days: { date: string; tracked: number }[] = []
+  const weekApps: Record<string, number> = {}
+  for (let i = 6; i >= 0; i--) {
+    const date = daysBack(now, i)
+    const d = data.days[date]
+    days.push({ date, tracked: Math.round(d?.tracked ?? 0) })
+    if (d) for (const [k, s] of Object.entries(d.apps)) weekApps[k] = (weekApps[k] ?? 0) + s
+  }
+  return {
+    tracking: trackingOn(),
+    today: { tracked: Math.round(today?.tracked ?? 0), apps: toApps(today?.apps ?? {}) },
+    week: { days, apps: toApps(weekApps) },
+    sessions: data.sessions.slice(0, 20),
+    playing: Object.entries(data.open).map(([key, o]) => ({ key, name: o.name, start: o.start }))
+  }
+}
+
+function trackingOn(): boolean {
+  const s = withDefaults(getConfig().settings)
+  return s.showScreenTime || s.showRecap || autoSwitchOn()
+}
+
+function autoSwitchOn(): boolean {
+  const c = getConfig()
+  const target = withDefaults(c.settings).gamingProfile
+  return !!target && c.profiles.some((p) => p.id === target)
+}
+
+export function initActivity(): void {
+  load()
+  let proc: ChildProcessWithoutNullStreams | null = null
+  let interval = 0
+  let paths: string[] = []
+  /** Programs with a real window (W lines): screen time counts these, not tray-only background apps. */
+  let windowed: string[] = []
+  let apps = new Map<string, StartApp>()
+  let games = new Map<string, LibraryGame>()
+  let trackables: Trackable[] = []
+  let running: Trackable[] = []
+  let sentIds = ''
+  let lastTick = 0
+  let switchedFrom: string | null = null
+  let listsLoaded = false
+  /** The app lists are read and a process list has been matched against them: only then can a game "close". */
+  let matched = false
+
+  const rebuild = (): void => {
+    trackables = buildTrackables([...apps.values()], [...games.values()], allItems(getConfig()))
+    running = paths.length ? trackables.filter((t) => t.match(paths)) : []
+  }
+
+  const sendDots = (): void => {
+    const config = getConfig()
+    const ids: string[] = []
+    if (paths.length)
+      for (const item of allItems(config)) if (matcherFor(item, apps, games)?.(paths)) ids.push(item.id)
+    const key = ids.join(',')
+    if (key === sentIds) return
+    sentIds = key
+    broadcast('running:update', ids)
+  }
+
+  const loadLists = (): void => {
+    if (listsLoaded) return
+    listsLoaded = true
+    // Both are cached after startup; this never forces a rescan.
+    Promise.allSettled([scanStartApps(), scanGames()]).then(([a, g]) => {
+      if (a.status === 'fulfilled') apps = new Map(a.value.map((x) => [lower(x.appId), x]))
+      if (g.status === 'fulfilled') games = new Map(g.value.map((x) => [x.key, x]))
+      rebuild()
+      matched = paths.length > 0
+      sendDots()
+    })
+  }
+
+  /** The profile auto-switch: to the gaming profile when a game starts, back when the last one closes. */
+  const autoProfile = (): void => {
+    const c = getConfig()
+    const target = withDefaults(c.settings).gamingProfile
+    const playing = Object.keys(data.open).length > 0
+    if (playing && autoSwitchOn() && !switchedFrom && c.activeProfile !== target) {
+      switchedFrom = c.activeProfile
+      switchProfile(target, 'a game started')
+    } else if (!playing && switchedFrom) {
+      if (c.activeProfile === target) switchProfile(switchedFrom, 'the game closed')
+      switchedFrom = null
+    }
+  }
+
+  const onTick = (fs: Fullscreen): void => {
+    const now = Date.now()
+    if (!sameFullscreen(fs, fullscreen)) {
+      fullscreen = fs
+      for (const h of fullscreenHooks) h(fs)
+    }
+    const elapsed = lastTick ? now - lastTick : 0
+    lastTick = now
+    const s = withDefaults(getConfig().settings)
+    if (s.showScreenTime && elapsed > 0 && elapsed <= MAX_GAP_MS) {
+      const date = localDate(now)
+      const day = (data.days[date] ??= { tracked: 0, apps: {} })
+      const sec = elapsed / 1000
+      // "Open" = it has a window (minimized counts); games count while they run.
+      const open = running.filter((t) => t.isGame || t.match(windowed))
+      if (open.length) day.tracked += sec
+      for (const t of open) {
+        day.apps[t.key] = (day.apps[t.key] ?? 0) + sec
+        data.names[t.key] = { name: t.name, icon: t.icon, cover: t.cover, ...(t.isGame ? { isGame: true } : {}) }
+      }
+      dirty = true
+    }
+    if (s.showRecap || autoSwitchOn()) {
+      let ended = false
+      for (const g of running) {
+        if (!g.isGame || !g.gameKey) continue
+        const o = data.open[g.gameKey]
+        if (o) o.lastSeen = now
+        else data.open[g.gameKey] = { name: g.name, start: now, lastSeen: now }
+        dirty = true
+      }
+      // Right after Nova starts, nothing has been matched yet: don't end a session that may still be going.
+      if (matched)
+        for (const [key, o] of Object.entries(data.open))
+          if (now - o.lastSeen > SESSION_END_MS && closeSession(key, o)) ended = true
+      autoProfile()
+      if (ended) broadcast('activity:update', summary())
+    }
+  }
+
+  const onLine = (line: string): void => {
+    if (line.startsWith('P ')) {
+      paths = line.slice(2).split('|').filter(Boolean)
+      running = trackables.filter((t) => t.match(paths))
+      if (trackables.length) matched = true
+      sendDots()
+    } else if (line.startsWith('W ')) {
+      windowed = line.slice(2).split('|').filter(Boolean)
+    } else if (line.startsWith('T ')) {
+      // "T 0", or "T 1 x,y|x,y" (the centres of monitors with a full-screen window on top)
+      const monitors = [...line.slice(4).matchAll(/(-?\d+),(-?\d+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) }))
+      onTick({ on: line.startsWith('T 1') && monitors.length > 0, monitors })
+    }
+  }
+
+  const dotsWanted = liveFeed(
+    'running',
+    () => update(),
+    (sender) => sender.send('running:update', sentIds ? sentIds.split(',') : [])
+  )
+  const summaryWanted = liveFeed(
+    'activity',
+    () => update(),
+    (sender) => sender.send('activity:update', summary())
+  )
+
+  const desired = (): number => {
+    if (dotsWanted() || dockWatching) return FAST_MS
+    if (trackingOn()) return SLOW_MS
+    return 0
+  }
+
+  const start = (ms: number): void => {
+    loadLists()
+    const p = spawn(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        helperScript,
+        '-NovaPid',
+        String(process.pid),
+        '-IntervalMs',
+        String(ms)
+      ],
+      { windowsHide: true }
+    )
+    proc = p
+    interval = ms
+    lastTick = 0
+    let buf = ''
+    p.stdout.setEncoding('utf8')
+    p.stdout.on('data', (chunk: string) => {
+      buf += chunk
+      let i: number
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim()
+        buf = buf.slice(i + 1)
+        if (line) onLine(line)
+      }
+    })
+    p.stderr.on('data', (d) => log('running helper stderr:', String(d).trim().slice(0, 300)))
+    p.on('error', (err) => log('running helper failed to start:', err.message))
+    p.on('exit', () => {
+      if (proc === p) proc = null
+    })
+  }
+
+  const stop = (): void => {
+    const p = proc
+    if (!p) return
+    proc = null
+    interval = 0
+    p.stdin.end() // the helper exits when its input closes
+    setTimeout(() => {
+      if (p.exitCode === null) p.kill()
+    }, 2000)
+  }
+
+  function update(): void {
+    const ms = desired()
+    if (!ms) return stop()
+    if (!proc) return start(ms)
+    if (ms !== interval) {
+      interval = ms
+      if (proc.stdin.writable) proc.stdin.write(`interval ${ms}\n`)
+    }
+  }
+
+  refresh = () => {
+    rebuild()
+    sendDots()
+    autoProfile()
+    update()
+  }
+
+  ipcMain.handle('activity:get', (e) => (isNovaSender(e.sender) ? summary() : null))
+  ipcMain.handle('activity:clear', (e) => {
+    if (!isNovaSender(e.sender)) return
+    // Games still running keep going, but count from now: nothing from before the clear comes back.
+    const now = Date.now()
+    const open = Object.fromEntries(Object.entries(data.open).map(([k, s]) => [k, { ...s, start: now, lastSeen: now }]))
+    data = { ...empty(), open }
+    dirty = true
+    log('activity: history cleared')
+    broadcast('activity:update', summary())
+    return save()
+  })
+  ipcMain.handle('activity:recap', async (e): Promise<SessionRecap | null> => {
+    if (!isNovaSender(e.sender) || !withDefaults(getConfig().settings).showRecap) return null
+    const s = data.sessions.find((x) => !x.seen && Date.now() - x.end < RECAP_DAYS * 86_400_000)
+    if (!s) return null
+    // Shots from the game, or from no known game, taken while it ran (and a few minutes after).
+    const caps = (await capturesBetween(s.start - 60_000, s.end + 5 * 60_000)).filter(
+      (c) => !c.gameKey || c.gameKey === s.key || (c.game && c.game.toLowerCase() === s.name.toLowerCase())
+    )
+    // Right after startup the library may not be read yet.
+    const game = games.get(s.key) ?? (await scanGames().catch(() => [] as LibraryGame[])).find((g) => g.key === s.key)
+    return {
+      session: s,
+      captures: caps.slice(0, 4),
+      captureCount: caps.length,
+      ...(game?.cover ? { cover: game.cover } : {}),
+      ...(game?.hero ? { hero: game.hero } : {})
+    }
+  })
+  ipcMain.on('activity:seen', (e, ids: unknown) => {
+    if (!isNovaSender(e.sender) || !Array.isArray(ids)) return
+    // Dismissing a recap also puts away older ones (so an older session doesn't pop up next).
+    const upTo = Math.max(0, ...data.sessions.filter((s) => ids.includes(s.id)).map((s) => s.end))
+    for (const s of data.sessions) if (ids.includes(s.id) || s.end <= upTo) s.seen = true
+    dirty = true
+    broadcast('activity:update', summary())
+  })
+
+  powerMonitor.on('suspend', () => {
+    lastTick = 0 // the time asleep is never counted
+  })
+  setInterval(() => {
+    save().catch((err) => log('activity save failed', String(err)))
+  }, SAVE_EVERY_MS)
+  setInterval(() => {
+    if (summaryWanted()) broadcast('activity:update', summary())
+  }, PUSH_EVERY_MS)
+  app.on('will-quit', () => {
+    stop()
+    saveSync()
+  })
+  update()
+}

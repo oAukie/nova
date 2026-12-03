@@ -5,6 +5,7 @@
 import { promises as fs } from 'fs'
 import { dirname, join } from 'path'
 import type { BackupSummary, NotesData, NovaBackup, NovaConfig } from '@shared/types'
+import { allItems, allSections } from '@shared/profiles'
 import { getConfig, normalizeConfig, paths, saveConfig } from './store'
 import { loadNotes, saveNotes } from './notes'
 import { log } from './log'
@@ -13,12 +14,15 @@ const SAFE_NAME = /^[\w.-]+$/
 const MAX_FILE = 5_000_000
 const MAX_BACKGROUND = 25_000_000
 
-/** Icon/cover/hero/logo files the layout points at, plus the background picture (plain file names only). */
+/**
+ * Icon/cover/hero/logo files every profile's tiles (and launch-group steps) point at, plus the background picture
+ * (plain file names only).
+ */
 function referencedFiles(config: NovaConfig): string[] {
   const names = new Set<string>()
-  for (const s of config.sections)
-    for (const i of s.items)
-      for (const f of [i.icon, i.cover, i.hero, i.logo]) if (f && SAFE_NAME.test(f)) names.add(f)
+  for (const i of allItems(config))
+    for (const f of [i.icon, i.cover, i.hero, i.logo, ...(i.steps ?? []).flatMap((s) => [s.icon, s.cover])])
+      if (f && SAFE_NAME.test(f)) names.add(f)
   const bg = config.settings?.backgroundImage
   if (bg && SAFE_NAME.test(bg)) names.add(bg)
   return [...names]
@@ -39,9 +43,10 @@ async function readFiles(dir: string, names: string[]): Promise<Record<string, s
 }
 
 function summarize(b: NovaBackup): BackupSummary {
+  const sections = allSections(b.config)
   return {
-    sections: b.config.sections.length,
-    tiles: b.config.sections.reduce((n, s) => n + s.items.length, 0),
+    sections: sections.length,
+    tiles: sections.reduce((n, s) => n + s.items.length, 0),
     todos: b.notes?.todos.length ?? 0,
     hasNotes: !!b.notes?.notes.trim(),
     files: Object.keys(b.files).length,
@@ -103,7 +108,7 @@ export async function readRestoreSource(file: string): Promise<BackupSummary> {
   } else {
     throw new Error('That file isn’t a Nova backup or a Nova config.json.')
   }
-  if (backup.config.sections.length === 0) throw new Error('That backup has no sections in it.')
+  if (allSections(backup.config).length === 0) throw new Error('That backup has no sections in it.')
   pending = backup
   log('restore source read', file, summarize(backup))
   return summarize(backup)

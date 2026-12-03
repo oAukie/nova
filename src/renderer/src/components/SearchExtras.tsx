@@ -1,10 +1,27 @@
 import { useContext } from 'react'
 import { motion } from 'motion/react'
-import { CornerDownLeft, Globe, Search } from 'lucide-react'
+import {
+  ArrowRightLeft,
+  Calculator,
+  Copy,
+  CornerDownLeft,
+  Globe,
+  Hourglass,
+  Layers,
+  LayoutGrid,
+  ListTodo,
+  PanelBottom,
+  Search,
+  Settings,
+  StickyNote,
+  Timer,
+  type LucideIcon
+} from 'lucide-react'
 import type { LaunchItem } from '@shared/types'
 import type { WebTarget } from '@shared/search'
 import { ItemIcon } from './ItemIcon'
 import { RunningIds } from '../state/board'
+import type { SmartAction, SmartResult } from '../lib/smart'
 
 /** Last search result: open the query as a site, or search the web for it. */
 export function WebSearchRow({
@@ -100,5 +117,51 @@ export function RecentRow({
         ))}
       </div>
     </motion.section>
+  )
+}
+
+const SMART_ICONS: Record<SmartAction['type'], LucideIcon> = {
+  settings: Settings,
+  edit: LayoutGrid,
+  dock: PanelBottom,
+  'screen-time': Hourglass,
+  profile: Layers,
+  timer: Timer,
+  focus: Timer,
+  todo: ListTodo,
+  note: StickyNote,
+  group: Layers
+}
+
+/** Smart search's answer (math, a conversion) or command, shown first or after the tiles (see SmartResult.top). */
+export function SmartRow({
+  result,
+  selected,
+  onRun
+}: {
+  result: SmartResult
+  selected: boolean
+  onRun: () => void
+}): React.JSX.Element {
+  const Icon =
+    result.kind === 'calc' ? Calculator : result.kind === 'convert' ? ArrowRightLeft : SMART_ICONS[result.action.type]
+  const answer = result.kind !== 'action'
+  return (
+    <motion.div layout="position" className="mb-6">
+      <button className={`web-row smart-row spot ${answer ? 'smart-answer' : ''}`} data-match={selected} onClick={onRun}>
+        <span className="smart-icon grid h-9 w-9 shrink-0 place-items-center rounded-xl">
+          <Icon size={17} strokeWidth={1.8} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col text-left">
+          <span className={`truncate text-ink ${answer ? 'font-display text-[19px] font-semibold tabular-nums' : 'text-[13.5px]'}`}>
+            {result.title}
+          </span>
+          <span className="truncate text-[11.5px] text-ink-faint">{result.detail}</span>
+        </span>
+        <span className={`kbd flex shrink-0 items-center gap-1 transition-opacity ${selected ? '' : 'opacity-0'}`}>
+          {answer ? <Copy size={11} /> : <CornerDownLeft size={11} />} {answer ? 'Copy' : 'Enter'}
+        </span>
+      </button>
+    </motion.div>
   )
 }

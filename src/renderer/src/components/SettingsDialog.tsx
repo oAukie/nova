@@ -6,15 +6,27 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Monitor,
+  Plus,
   RefreshCw,
   RotateCw,
   Sparkles,
+  Trash2,
   Upload
 } from 'lucide-react'
-import type { AppInfo, BackupSummary, Settings, UpdateStatus } from '@shared/types'
-import { HOTKEY_CHOICES, TINT_RANGE, type FullSettings } from '@shared/settings'
+import type { AppInfo, BackupSummary, CaptureSource, ProfileMeta, Settings, UpdateStatus } from '@shared/types'
+import { DOCK_HOTKEY_CHOICES, HOTKEY_CHOICES, TINT_RANGE, type FullSettings } from '@shared/settings'
+import { useDockOpen } from '../state/dock'
 import { Modal } from './Modal'
 import { ACCENTS, iconUrl } from '../lib/visuals'
+
+export interface ProfileControls {
+  profiles: ProfileMeta[]
+  active: string
+  onSwitch: (id: string) => void
+  onNew: () => void
+  onUpdate: (id: string, patch: Partial<Pick<ProfileMeta, 'name' | 'accent'>>) => void
+  onRemove: (id: string) => void
+}
 
 interface Props {
   open: boolean
@@ -22,22 +34,256 @@ interface Props {
   onChange: (patch: Partial<Settings>) => void
   onClose: () => void
   onPreviewIntro: () => void
+  profiles: ProfileControls
+  /** Scroll to this section when the dialog opens (e.g. 'profiles' from the title-bar menu). */
+  focus?: string | null
+}
+
+/** Settings → Profiles: rename, accent, switch, delete, and the game auto-switch. */
+function ProfilesSection({
+  controls,
+  gamingProfile,
+  onChange
+}: {
+  controls: ProfileControls
+  gamingProfile: string
+  onChange: (patch: Partial<Settings>) => void
+}): React.JSX.Element {
+  const { profiles, active } = controls
+  const [confirmId, setConfirmId] = useState<string | null>(null)
+  return (
+    <Section title="Profiles" id="settings-profiles">
+      <p className="-mt-1 text-[12px] leading-snug text-ink-faint">
+        Each profile has its own sections and tiles. Switch from the chip next to “Nova” in the title bar, the tray
+        icon, or by typing “profile” and its name in search.
+      </p>
+      <div className="flex flex-col gap-2">
+        {profiles.map((p) => (
+          <div key={p.id} className="flex items-center gap-2">
+            <input
+              className="input h-8 min-w-0 flex-1"
+              aria-label="Profile name"
+              maxLength={40}
+              value={p.name}
+              onChange={(e) => controls.onUpdate(p.id, { name: e.target.value })}
+            />
+            <select
+              className="input h-8 w-[130px] py-0"
+              aria-label={`Accent color for ${p.name}`}
+              title="Accent color while this profile is in use"
+              value={p.accent ?? ''}
+              onChange={(e) => controls.onUpdate(p.id, { accent: e.target.value || undefined })}
+            >
+              <option value="">Usual accent</option>
+              {Object.entries(ACCENTS).map(([key, { name }]) => (
+                <option key={key} value={key}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            {p.id === active ? (
+              <span className="w-[70px] text-center text-[11.5px] font-semibold text-accent-2">In use</span>
+            ) : (
+              <button className="btn !h-8 w-[70px] !px-0" onClick={() => controls.onSwitch(p.id)}>
+                Switch
+              </button>
+            )}
+            <button
+              className={`btn !h-8 !px-2.5 ${confirmId === p.id ? 'btn-danger' : ''}`}
+              disabled={profiles.length < 2}
+              title={profiles.length < 2 ? 'Nova needs at least one profile' : `Delete ${p.name} and its tiles`}
+              onClick={() => {
+                if (confirmId !== p.id) return setConfirmId(p.id)
+                setConfirmId(null)
+                controls.onRemove(p.id)
+              }}
+              onBlur={() => setConfirmId((c) => (c === p.id ? null : c))}
+            >
+              {confirmId === p.id ? 'Delete?' : <Trash2 size={14} />}
+            </button>
+          </div>
+        ))}
+      </div>
+      <button className="flex items-center gap-1.5 self-start text-[12.5px] text-accent hover:underline" onClick={controls.onNew}>
+        <Plus size={13} /> New profile
+      </button>
+      <Row
+        label="While a game is running"
+        hint="Switch to this profile when a Steam or Epic game starts, and back when it closes. Works while Nova is hidden."
+      >
+        <select
+          className="input w-[170px]"
+          aria-label="Profile to use while a game is running"
+          value={profiles.some((p) => p.id === gamingProfile) ? gamingProfile : ''}
+          onChange={(e) => onChange({ gamingProfile: e.target.value })}
+        >
+          <option value="">Don’t switch</option>
+          {profiles.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </Row>
+    </Section>
+  )
 }
 
 function Section({
   title,
+  id,
   children
 }: {
   title: string
+  id?: string
   children: React.ReactNode
 }): React.JSX.Element {
   return (
-    <section className="border-b border-white/[0.06] py-4 first:pt-1 last:border-0">
+    <section id={id} className="border-b border-white/[0.06] py-4 first:pt-1 last:border-0">
       <h3 className="mb-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-faint">
         {title}
       </h3>
       <div className="flex flex-col gap-3.5">{children}</div>
     </section>
+  )
+}
+
+function CaptureFolders({
+  settings,
+  change
+}: {
+  settings: FullSettings
+  change: (patch: Partial<Settings>) => void
+}): React.JSX.Element {
+  const [sources, setSources] = useState<CaptureSource[] | null>(null)
+  const key = JSON.stringify([settings.captureOff, settings.captureFolders])
+  useEffect(() => {
+    window.api
+      .getCaptureSources()
+      .then(setSources)
+      .catch(() => setSources([]))
+  }, [key])
+  const toggle = (id: string, on: boolean): void =>
+    change({ captureOff: on ? settings.captureOff.filter((x) => x !== id) : [...settings.captureOff, id] })
+  const add = (): void => {
+    window.api
+      .pickCaptureFolder()
+      .then((p) => {
+        if (p && !settings.captureFolders.includes(p)) change({ captureFolders: [...settings.captureFolders, p] })
+      })
+      .catch(() => {})
+  }
+  const remove = (path: string): void => {
+    // Custom ids are positional (custom:<n>), so drop any off-switches for custom folders with it.
+    change({
+      captureFolders: settings.captureFolders.filter((p) => p !== path),
+      captureOff: settings.captureOff.filter((x) => !x.startsWith('custom:'))
+    })
+  }
+  return (
+    <div className="mb-3 ml-1 flex flex-col gap-1.5 rounded-xl bg-white/[0.03] p-3">
+      {sources === null ? (
+        <span className="text-[12px] text-ink-faint">Looking…</span>
+      ) : sources.length === 0 ? (
+        <span className="text-[12px] text-ink-faint">No capture folders found on this PC yet.</span>
+      ) : (
+        sources.map((s) => (
+          <div key={s.id} className="flex items-center gap-3" title={s.path}>
+            <div className="min-w-0 flex-1">
+              <div className="text-[12.5px] text-ink">{s.label}</div>
+              <div className="truncate text-[11px] text-ink-faint">{s.path}</div>
+            </div>
+            {s.custom && (
+              <button className="chip" onClick={() => remove(s.path)}>
+                <Trash2 size={12} /> Remove
+              </button>
+            )}
+            <Switch label={`Use ${s.label}`} on={s.on} onChange={(on) => toggle(s.id, on)} />
+          </div>
+        ))
+      )}
+      <button className="mt-1 self-start text-[12px] text-ink-faint hover:text-ink" onClick={add}>
+        + Add a folder…
+      </button>
+    </div>
+  )
+}
+
+function ClearHistory(): React.JSX.Element {
+  const [step, setStep] = useState<'idle' | 'confirm' | 'done'>('idle')
+  if (step === 'done') return <span className="text-[12.5px] text-ink-faint">Cleared</span>
+  return step === 'confirm' ? (
+    <div className="flex gap-1.5">
+      <button className="btn" onClick={() => setStep('idle')}>
+        Keep
+      </button>
+      <button
+        className="btn btn-danger"
+        onClick={() =>
+          window.api
+            .clearActivity()
+            .then(() => setStep('done'))
+            .catch(() => setStep('idle'))
+        }
+      >
+        Clear history
+      </button>
+    </div>
+  ) : (
+    <button className="btn" onClick={() => setStep('confirm')}>
+      Clear…
+    </button>
+  )
+}
+
+function DockSection({
+  settings,
+  change
+}: {
+  settings: FullSettings
+  change: (patch: Partial<Settings>) => void
+}): React.JSX.Element {
+  const open = useDockOpen()
+  return (
+    <Section title="Mini dock" id="settings-dock">
+      <Row
+        label="Mini dock"
+        hint="A small bar that floats over other windows: your favorite tiles, now playing, and the focus timer. Drag it anywhere. It hides while a game or video is full screen on its monitor."
+      >
+        <button className="btn" onClick={() => window.api.toggleDock()}>
+          {open ? 'Hide the dock' : 'Show the dock'}
+        </button>
+      </Row>
+      <Row
+        label="What it shows"
+        hint="Right-click a tile in Nova → Keep in the dock. Until you pick some, it shows the tiles you open most."
+      >
+        <span className="text-[12.5px] tabular-nums text-ink-faint">
+          {settings.dockItems.length ? `${settings.dockItems.length} picked` : 'Your most used'}
+        </span>
+      </Row>
+      <Row label="Dock shortcut" hint="Shows or hides the dock from anywhere.">
+        <select
+          className="input w-[200px]"
+          aria-label="Shortcut to show or hide the mini dock"
+          value={settings.dockHotkey}
+          onChange={(e) => change({ dockHotkey: e.target.value })}
+        >
+          {DOCK_HOTKEY_CHOICES.map((c) => (
+            <option key={c.value} value={c.value}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row label="Show it when Nova is minimized" hint="It goes away again when you bring Nova back.">
+        <Switch
+          label="Show the dock when Nova is minimized"
+          on={settings.dockWhenMinimized}
+          onChange={(dockWhenMinimized) => change({ dockWhenMinimized })}
+        />
+      </Row>
+    </Section>
   )
 }
 
@@ -364,7 +610,9 @@ export function SettingsDialog({
   settings,
   onChange,
   onClose,
-  onPreviewIntro
+  onPreviewIntro,
+  profiles,
+  focus
 }: Props): React.JSX.Element {
   const [info, setInfo] = useState<AppInfo | null>(null)
 
@@ -385,6 +633,16 @@ export function SettingsDialog({
       .then(setInfo)
       .catch(() => {})
   }, [open])
+
+  // Opened from a shortcut like "Manage profiles…": jump to that section once the dialog is in.
+  useEffect(() => {
+    if (!open || !focus) return
+    const t = setTimeout(
+      () => document.getElementById(`settings-${focus}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+      120
+    )
+    return () => clearTimeout(t)
+  }, [open, focus])
 
   const change = (patch: Partial<Settings>): void => {
     onChange(patch)
@@ -428,6 +686,8 @@ export function SettingsDialog({
             />
           </Row>
         </Section>
+
+        <ProfilesSection controls={profiles} gamingProfile={settings.gamingProfile} onChange={change} />
 
         <Section title="Look">
           <Row label="Accent color">
@@ -648,6 +908,50 @@ export function SettingsDialog({
               onChange={(showNotes) => change({ showNotes })}
             />
           </Row>
+          <Row
+            label="Screen time"
+            hint="How long your apps and games are open each day. Nova notes which apps are running while it runs (even in the tray), and keeps 60 days on this PC. Off = nothing is tracked."
+          >
+            <Switch
+              label="Show screen time"
+              on={settings.showScreenTime}
+              onChange={(showScreenTime) => change({ showScreenTime })}
+            />
+          </Row>
+          <Row
+            label="Session recap"
+            hint="After you play a game from your Steam or Epic library, a card shows how long you played and the screenshots you took."
+          >
+            <Switch
+              label="Show session recaps"
+              on={settings.showRecap}
+              onChange={(showRecap) => change({ showRecap })}
+            />
+          </Row>
+          <Row
+            label="Achievements"
+            hint="Steam achievement counts on your game covers, and an “Almost 100%” row. Read from Steam’s files on this PC."
+          >
+            <Switch
+              label="Show achievements"
+              on={settings.showAchievements}
+              onChange={(showAchievements) => change({ showAchievements })}
+            />
+          </Row>
+          <Row label="Screen time history" hint="Removes the saved screen time and game sessions.">
+            <ClearHistory />
+          </Row>
+          <Row
+            label="Screenshots & clips"
+            hint="Your newest captures from the folders below. Nova only reads them and keeps small previews."
+          >
+            <Switch
+              label="Show screenshots and clips"
+              on={settings.showCaptures}
+              onChange={(showCaptures) => change({ showCaptures })}
+            />
+          </Row>
+          {settings.showCaptures && <CaptureFolders settings={settings} change={change} />}
         </Section>
 
         <Section title="Behavior">
@@ -704,6 +1008,8 @@ export function SettingsDialog({
             />
           </Row>
         </Section>
+
+        <DockSection settings={settings} change={change} />
 
         <UpdatesSection
           auto={settings.autoUpdate}

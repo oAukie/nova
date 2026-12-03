@@ -7,6 +7,7 @@ import {
   FolderOpen,
   Gamepad2,
   Globe,
+  Layers,
   Loader2,
   RefreshCw,
   Search,
@@ -14,16 +15,19 @@ import {
 } from 'lucide-react'
 import type { LaunchItem, PickedPath, Section, StartApp } from '@shared/types'
 import { LibraryTab } from './LibraryTab'
+import { GroupEditor } from './GroupEditor'
 import { Modal } from './Modal'
 import { ItemIcon } from './ItemIcon'
 import { FOLDER_COLORS, nameFromUrl, normalizeUrl, WEB_SUGGESTIONS } from '../lib/visuals'
 import { newId } from '../state/useNova'
 
-type Tab = 'apps' | 'library' | 'web' | 'files'
+type Tab = 'apps' | 'library' | 'web' | 'files' | 'group'
 type Filter = 'all' | 'apps' | 'games'
 
 interface Props {
   section: Section | null
+  /** Every tile (all profiles), offered as launch group steps. */
+  tiles: LaunchItem[]
   onAdd: (items: LaunchItem[]) => void
   onUpdateItem: (id: string, patch: Partial<LaunchItem>) => void
   onError: (message: string) => void
@@ -37,7 +41,7 @@ function defaultTab(section: Section): Tab {
   return 'apps'
 }
 
-export function AddDialog({ section: liveSection, onAdd, onUpdateItem, onError, onClose }: Props): React.JSX.Element {
+export function AddDialog({ section: liveSection, tiles, onAdd, onUpdateItem, onError, onClose }: Props): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('apps')
   const open = !!liveSection
   // Keep showing the last section while the dialog animates closed, and pick the
@@ -59,7 +63,8 @@ export function AddDialog({ section: liveSection, onAdd, onUpdateItem, onError, 
     { id: 'apps', label: 'Apps', icon: AppWindow },
     { id: 'library', label: 'Steam & Epic', icon: Gamepad2 },
     { id: 'web', label: 'Website', icon: Globe },
-    { id: 'files', label: 'Folder or file', icon: FolderOpen }
+    { id: 'files', label: 'Folder or file', icon: FolderOpen },
+    { id: 'group', label: 'Launch group', icon: Layers }
   ]
 
   return (
@@ -69,7 +74,7 @@ export function AddDialog({ section: liveSection, onAdd, onUpdateItem, onError, 
           <button
             key={id}
             onClick={() => setTab(id)}
-            className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-[13px] transition-colors ${
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-[12.5px] transition-colors ${
               tab === id ? 'bg-white/[0.12] text-ink' : 'text-ink-faint hover:text-ink-dim'
             }`}
           >
@@ -87,6 +92,17 @@ export function AddDialog({ section: liveSection, onAdd, onUpdateItem, onError, 
         <WebTab existing={existing} onAdd={onAdd} onUpdateItem={onUpdateItem} onClose={onClose} />
       )}
       {section && tab === 'files' && <FilesTab onAdd={onAdd} onError={onError} onClose={onClose} />}
+      {section && tab === 'group' && (
+        <GroupEditor
+          tiles={tiles}
+          saveLabel="Add group"
+          onCancel={onClose}
+          onSave={(d) => {
+            onAdd([{ id: newId(), kind: 'group', name: d.name, target: '', glyph: d.glyph, colors: d.colors, steps: d.steps }])
+            onClose()
+          }}
+        />
+      )}
     </Modal>
   )
 }

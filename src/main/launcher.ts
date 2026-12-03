@@ -3,8 +3,12 @@ import { shell } from 'electron'
 import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 import { isAbsolute } from 'path'
-import type { LaunchItem, LaunchResult } from '@shared/types'
+import type { GroupProgress, GroupStep, LaunchItem, LaunchResult } from '@shared/types'
+import { GROUP_MAX_STEPS } from '@shared/settings'
 import { scanStartApps } from './scanners/apps'
+import { DRY_LAUNCH } from './dev'
+import { broadcast } from './windows'
+import { log } from './log'
 
 const isUri = (t: string): boolean => /^[a-z][a-z0-9+.-]*:\/\//i.test(t)
 const isPath = (t: string): boolean => isAbsolute(t) && /^([a-z]:\\|\\\\)/i.test(t)
@@ -23,8 +27,14 @@ async function relink(item: LaunchItem): Promise<string | undefined> {
 }
 
 async function openTarget(target: string, kind: LaunchItem['kind']): Promise<LaunchResult> {
+  if (kind === 'group') return { ok: false, error: 'A group can’t be opened as one target.' }
+  if (BLOCKED_SCHEMES.test(target)) return { ok: false, error: 'That link type isn’t allowed.' }
+  if (DRY_LAUNCH) {
+    // Dev test mode: say what would open, open nothing.
+    log('launch (dry):', kind, target)
+    return { ok: true }
+  }
   if (kind === 'web' || isUri(target)) {
-    if (BLOCKED_SCHEMES.test(target)) return { ok: false, error: 'That link type isn’t allowed.' }
     await shell.openExternal(target)
     return { ok: true }
   }
@@ -38,6 +48,7 @@ async function openTarget(target: string, kind: LaunchItem['kind']): Promise<Lau
 }
 
 export async function launchItem(item: LaunchItem): Promise<LaunchResult> {
+  if (item.kind === 'group') return launchGroup(item)
   const target = item.target.trim()
   if (!target) return { ok: false, error: 'This tile doesn’t point at anything yet.' }
 
@@ -52,4 +63,51 @@ export async function launchItem(item: LaunchItem): Promise<LaunchResult> {
 
 export function revealItem(item: LaunchItem): void {
   if (isPath(item.target)) shell.showItemInFolder(item.target)
+}
+
+// ---- Launch groups -------------------------------------------------------------------------------------------
+
+const runningGroups = new Set<string>()
+const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * Opens a group's steps in order, waiting each step's delay first, and reports progress to every Nova
+ * window ('group:progress'). Returns as soon as it has started; the end result arrives as the last progress
+ * message (finished: true, with the names that failed). A group that is still running isn't started twice.
+ */
+export function launchGroup(item: LaunchItem): LaunchResult {
+  const steps = (item.steps ?? []).slice(0, GROUP_MAX_STEPS)
+  if (!steps.length) return { ok: false, error: 'This group has no steps yet. Right-click → Edit to add some.' }
+  if (runningGroups.has(item.id)) return { ok: true }
+  runningGroups.add(item.id)
+  void runGroup(item.id, steps).finally(() => runningGroups.delete(item.id))
+  return { ok: true }
+}
+
+async function runGroup(id: string, steps: GroupStep[]): Promise<void> {
+  const failed: string[] = []
+  const progress = (done: number, finished = false): void =>
+    broadcast('group:progress', {
+      id,
+      done,
+      total: steps.length,
+      finished,
+      failed: finished ? failed : undefined
+    } satisfies GroupProgress)
+  progress(0)
+  for (const [i, step] of steps.entries()) {
+    const delay = i === 0 ? 0 : Math.min(Math.max(step.delayMs ?? 0, 0), 10_000)
+    if (delay) await wait(delay)
+    try {
+      const result = await launchItem({ ...step })
+      if (!result.ok) {
+        failed.push(step.name)
+        log('group step failed:', step.name, result.error ?? '')
+      }
+    } catch (err) {
+      failed.push(step.name)
+      log('group step failed:', step.name, String(err))
+    }
+    progress(i + 1, i === steps.length - 1)
+  }
 }

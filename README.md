@@ -18,15 +18,26 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 ## Features
 
 - **Pin anything:** desktop and Store apps (with their real icons), websites, folders, and files.
+- **Profiles:** separate layouts (say Work and Gaming), switched from the title bar or the tray, or automatically
+  while a game is running.
+- **Launch groups:** one tile that opens several apps and sites in order, with an optional wait between them.
 - **Your games, with real covers:** finds installed Steam and Epic Games titles and uses their library art, with
   Steam hours played on each cover and a spotlight for the game you played last (or "Surprise me").
+- **Achievements:** Steam achievement progress on your covers, a gold trophy at 100%, and an "Almost 100%" shelf.
+- **Session recap:** after you play, see how long you played and the screenshots you took.
 - **See what's open:** a glowing dot on tiles whose app or game is running.
 - **Type to launch anything:** start typing anywhere. Nova searches your tiles, every app and game on your PC, and
   falls back to a web search (Google, Bing, or DuckDuckGo). Press Enter to open the top match.
+- **Smart search:** math (`15% of 80`), conversions (`5 km in mi`), and quick actions (`todo buy milk`, `focus 50`,
+  `profile gaming`) right in the search box.
+- **Mini dock:** a small floating bar with your favorite tiles, now playing, and the focus timer. It steps aside while
+  a game or video is full screen.
 - **Now playing:** see and control what's playing in Spotify, YouTube, and other media apps. Drag the seek bar or
   scroll on the card to skip through a song; shuffle and repeat when the app supports them.
 - **Jump back in:** a row of the tiles you open most.
-- **Widgets:** clock and greeting, live CPU / memory / GPU / disk, a focus timer, to-do and notes.
+- **Widgets:** clock and greeting, live CPU / memory / GPU / disk, a focus timer, to-do and notes, screen time
+  (how long your apps and games are open), and your latest screenshots and clips from Steam, Xbox Game Bar, NVIDIA,
+  Medal, Overwolf, and AMD Radeon.
 - **Quick setup:** the first launch walks you through pinning your apps, games, and sites.
 - **Updates itself** from this repo's releases.
 - **Opens when you sign in**, and **Ctrl+Alt+O** brings it forward from anywhere.
@@ -50,7 +61,7 @@ you reinstall; delete that folder to remove it too.
 
 Nova runs on your PC and has no accounts or analytics. It only goes online to fetch a website's icon when you pin
 it, to download Epic Games cover art, and to check GitHub for Nova updates. A web search is only sent when you press
-Enter on it.
+Enter on it. Screen time, game sessions, achievements, and captures are read from your PC and stay on it.
 
 ## Build from source
 

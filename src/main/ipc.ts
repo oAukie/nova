@@ -5,18 +5,19 @@ import { basename, extname, join } from 'path'
 import { applyPendingRestore, exportBackup, readRestoreSource } from './backup'
 import type { LaunchResult, PickedPath } from '@shared/types'
 import { findItem, getConfig, paths, saveConfig } from './store'
-import { appInfo, applySettings } from './behavior'
+import { appInfo } from './behavior'
 import { launchItem, revealItem } from './launcher'
 import { iconsForPaths, scanStartApps } from './scanners/apps'
 import { scanGames } from './scanners/games'
-import { fetchFavicon, importBackground, importImage, pruneBackgrounds } from './icons'
+import { fetchFavicon, importBackground, importImage } from './icons'
 import { steamPlaytime, steamWideArt } from './scanners/steam'
+import { achievementDetail, scanAchievements } from './scanners/achievements'
 import { epicWideArt } from './scanners/epic'
-import { refreshRunning } from './running'
-import { refreshTimer } from './timer'
+import { switchProfile } from './profiles'
+import { broadcastOthers, isNovaSender } from './windows'
 import { execFile } from 'child_process'
 import { existsSync } from 'fs'
-import { loadNotes, saveNotes, saveNotesSync } from './notes'
+import { addToNotes, loadNotes, saveNotes, saveNotesSync } from './notes'
 import { checkForUpdates, getUpdateStatus, installUpdate } from './updater'
 import { log } from './log'
 import { withDefaults } from '@shared/settings'
@@ -57,15 +58,15 @@ export function registerIpc(): void {
     log('config sent to UI', c.sections.map((s) => `${s.title}:${s.items.length}`).join(' '))
     return c
   })
-  ipcMain.handle('config:save', (_e, next: unknown) => {
-    const before = getConfig().settings?.backgroundImage ?? ''
-    const saved = saveConfig(next)
-    const after = getConfig().settings?.backgroundImage ?? ''
-    if (after !== before) pruneBackgrounds(after) // drop the picture that was replaced
-    applySettings(getConfig().settings) // hotkey / tray / start-at-login follow the settings
-    refreshRunning() // a newly pinned tile may already be running
-    refreshTimer() // an idle timer shows a new preset's length
-    return saved
+  // Follow-ups (settings, running apps, timer, old pictures) run as config save hooks (see index.ts).
+  ipcMain.handle('config:save', async (e, next: unknown) => {
+    if (!isNovaSender(e.sender)) return
+    const saving = saveConfig(next) // updates main's copy right away
+    broadcastOthers(e.sender, 'config:changed', getConfig()) // e.g. the dock follows the hub's changes
+    await saving
+  })
+  ipcMain.handle('profile:switch', (e, id: unknown) => {
+    if (isNovaSender(e.sender) && typeof id === 'string') switchProfile(id, 'picked in Nova')
   })
   ipcMain.handle('app:info', () => appInfo())
   ipcMain.handle('app:open-data-folder', async () => {
@@ -100,8 +101,7 @@ export function registerIpc(): void {
     return readRestoreSource(res.filePaths[0])
   })
   ipcMain.handle('backup:apply-restore', async () => {
-    await applyPendingRestore()
-    applySettings(getConfig().settings)
+    await applyPendingRestore() // saveConfig runs the save hooks (settings, tracking, …)
   })
 
   ipcMain.handle('update:get', () => getUpdateStatus())
@@ -242,8 +242,16 @@ export function registerIpc(): void {
     return null
   })
 
+  // Steam achievement progress (read from Steam's local stats files).
+  ipcMain.handle('games:achievements', (e) => (isNovaSender(e.sender) ? scanAchievements().catch(() => ({})) : {}))
+  ipcMain.handle('games:achievement-detail', (e, key: unknown) =>
+    isNovaSender(e.sender) && typeof key === 'string' ? achievementDetail(key).catch(() => null) : null
+  )
+
   ipcMain.handle('notes:get', () => loadNotes())
   ipcMain.handle('notes:save', (_e, data: unknown) => saveNotes(data))
+  ipcMain.handle('notes:add-todo', (e, text: unknown) => (isNovaSender(e.sender) ? addToNotes('todo', text) : undefined))
+  ipcMain.handle('notes:append', (e, text: unknown) => (isNovaSender(e.sender) ? addToNotes('note', text) : undefined))
   ipcMain.on('notes:save-sync', (e, data: unknown) => {
     try {
       saveNotesSync(data)

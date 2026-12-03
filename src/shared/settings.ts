@@ -31,8 +31,33 @@ export const DEFAULT_SETTINGS: FullSettings = {
   timerPreset: '25/5',
   timerSound: true,
   showSpotlight: true,
-  welcomed: false
+  welcomed: false,
+  showScreenTime: true,
+  showCaptures: true,
+  captureOff: [],
+  captureFolders: [],
+  showRecap: true,
+  showAchievements: true,
+  dockHotkey: '',
+  dockWhenMinimized: false,
+  dockItems: [],
+  gamingProfile: ''
 }
+
+/** Shortcuts offered for the mini dock (Electron accelerators). '' = off. */
+export const DOCK_HOTKEY_CHOICES: { label: string; value: string }[] = [
+  { label: 'Off', value: '' },
+  { label: 'Ctrl + Alt + D', value: 'Control+Alt+D' },
+  { label: 'Ctrl + Alt + N', value: 'Control+Alt+N' },
+  { label: 'Alt + Shift + D', value: 'Alt+Shift+D' }
+]
+
+/** Launch groups: allowed per-step delays (ms) and the most steps a group can have. */
+export const GROUP_DELAYS = [0, 1000, 3000, 5000, 10000]
+export const GROUP_MAX_STEPS = 12
+
+const ID = /^[\w:.-]{1,80}$/
+const ABS_PATH = /^([a-z]:\\|\\\\)[^<>"|?*\0]{1,400}$/i
 
 /** Focus/break/long-break minutes for each timer preset. */
 export const TIMER_PRESETS: Record<FullSettings['timerPreset'], { focus: number; short: number; long: number }> = {
@@ -87,7 +112,12 @@ export function cleanSettings(raw: unknown): Settings {
     'showTimer',
     'timerSound',
     'showSpotlight',
-    'welcomed'
+    'welcomed',
+    'showScreenTime',
+    'showCaptures',
+    'showRecap',
+    'showAchievements',
+    'dockWhenMinimized'
   ] as const) {
     if (typeof s[key] === 'boolean') out[key] = s[key] as boolean
   }
@@ -104,6 +134,20 @@ export function cleanSettings(raw: unknown): Settings {
   if (s.mediaHold === 'soon' || s.mediaHold === '2m' || s.mediaHold === 'always') out.mediaHold = s.mediaHold
   if (s.searchEngine === 'google' || s.searchEngine === 'bing' || s.searchEngine === 'duckduckgo')
     out.searchEngine = s.searchEngine
+  if (typeof s.dockHotkey === 'string' && DOCK_HOTKEY_CHOICES.some((c) => c.value === s.dockHotkey))
+    out.dockHotkey = s.dockHotkey
+  if (typeof s.gamingProfile === 'string' && (s.gamingProfile === '' || ID.test(s.gamingProfile)))
+    out.gamingProfile = s.gamingProfile
+  const ids = (v: unknown, max: number): string[] | undefined =>
+    Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && ID.test(x)))].slice(0, max) : undefined
+  const dockItems = ids(s.dockItems, 16)
+  if (dockItems) out.dockItems = dockItems
+  const captureOff = ids(s.captureOff, 32)
+  if (captureOff) out.captureOff = captureOff
+  if (Array.isArray(s.captureFolders))
+    out.captureFolders = [
+      ...new Set(s.captureFolders.filter((p): p is string => typeof p === 'string' && ABS_PATH.test(p)))
+    ].slice(0, 8)
   return out
 }
 

@@ -30,15 +30,40 @@ import {
   LayoutGrid,
   Minus,
   Plus,
-  Trash2
+  Trash2,
+  Trophy
 } from 'lucide-react'
 import type { LaunchItem, Section } from '@shared/types'
 import { ItemIcon } from './ItemIcon'
+import { useGroupProgress } from '../state/groups'
 import { CoverArt } from './CoverArt'
 import { TileIconSize } from '../state/tileSize'
-import { RunningIds, useStatsLine } from '../state/board'
+import { RunningIds, useAchievements, useStatsLine } from '../state/board'
 
 /* ---------------- tile faces (pure visuals) ---------------- */
+
+/** A launch group's progress while it opens its steps: a ring around the tile icon. */
+function GroupRing({ id, size }: { id: string; size: number }): React.JSX.Element | null {
+  const p = useGroupProgress(id)
+  if (!p) return null
+  const box = size + 10
+  const r = box / 2 - 2
+  const len = 2 * Math.PI * r
+  const frac = p.total ? p.done / p.total : 0
+  return (
+    <svg className="group-ring" width={box} height={box} viewBox={`0 0 ${box} ${box}`} aria-label={`${p.done} of ${p.total} open`}>
+      <circle cx={box / 2} cy={box / 2} r={r} className="group-ring-track" />
+      <circle
+        cx={box / 2}
+        cy={box / 2}
+        r={r}
+        className={`group-ring-fill ${p.finished && p.failed?.length ? 'failed' : ''}`}
+        strokeDasharray={len}
+        strokeDashoffset={len * (1 - frac)}
+      />
+    </svg>
+  )
+}
 
 function TileFace({ item }: { item: LaunchItem }): React.JSX.Element {
   const size = useContext(TileIconSize)
@@ -47,6 +72,7 @@ function TileFace({ item }: { item: LaunchItem }): React.JSX.Element {
     <>
       <div className="relative grid place-items-center" style={{ width: size, height: size }}>
         <ItemIcon item={item} size={size} />
+        {item.kind === 'group' && <GroupRing id={item.id} size={size} />}
         {running && <span className="run-dot" title="Running" />}
       </div>
       <span className="tile-label">{item.name}</span>
@@ -61,6 +87,8 @@ function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
   const hasArt = !!(item.cover || item.hero)
   const running = useContext(RunningIds).has(item.id)
   const stats = useStatsLine(item)
+  const ach = useAchievements(item)
+  const complete = !!ach && ach.done >= ach.total
   return (
     <>
       <CoverArt item={item} />
@@ -87,10 +115,22 @@ function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
         >
           {item.name}
         </span>
-        {stats && (
-          <span className="mt-0.5 block text-[11px] font-medium text-white/70">{stats}</span>
+        {(stats || ach) && (
+          <span className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-white/70">
+            {stats}
+            {ach && (
+              <span className="flex items-center gap-0.5" title={`${ach.done} of ${ach.total} achievements`}>
+                {stats && '·'} <Trophy size={10} className={complete ? 'text-[#f5c451]' : ''} /> {ach.done}/{ach.total}
+              </span>
+            )}
+          </span>
         )}
       </div>
+      {complete && (
+        <span className="ach-badge" title={`All ${ach.total} achievements`}>
+          <Trophy size={11} strokeWidth={2.2} />
+        </span>
+      )}
     </>
   )
 }

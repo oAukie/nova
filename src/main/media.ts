@@ -3,7 +3,8 @@
 // resources/media-helper.ps1 does the WinRT work in one long-running PowerShell process and prints a JSON line
 // whenever something changes. It only runs while the header bar wants it: a renderer subscribed, the page is
 // visible, and the window is shown and not minimized. Closing its stdin makes it exit by itself.
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, ipcMain } from 'electron'
+import { broadcast, isNovaSender, liveFeed } from './windows'
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import type { MediaCommand, MediaState, StartApp } from '@shared/types'
 import { scanStartApps } from './scanners/apps'
@@ -89,9 +90,7 @@ export function setMediaSource(next: 'any' | 'spotify'): void {
   sendToHelper?.(`only ${source}`)
 }
 
-export function initMedia(win: BrowserWindow): void {
-  let subscribers = 0
-  let pageVisible = true
+export function initMedia(): void {
   let proc: ChildProcessWithoutNullStreams | null = null
   let sim: MediaSim | null = null
   let restarts = 0
@@ -100,9 +99,7 @@ export function initMedia(win: BrowserWindow): void {
   let currentAppId = ''
   let track = ''
 
-  const send = (): void => {
-    if (!win.isDestroyed()) win.webContents.send('media:update', current)
-  }
+  const send = (): void => broadcast('media:update', current)
 
   const handle = (raw: HelperLine): void => {
     if (raw.none || !raw.title) {
@@ -138,8 +135,12 @@ export function initMedia(win: BrowserWindow): void {
     send()
   }
 
-  const wanted = (): boolean =>
-    subscribers > 0 && pageVisible && !win.isDestroyed() && win.isVisible() && !win.isMinimized()
+  // Runs while the hub or the dock is on screen and showing now playing.
+  const wanted = liveFeed(
+    'media',
+    () => update(),
+    (sender) => sender.send('media:update', current)
+  )
 
   const start = (): void => {
     if (proc || sim) return
@@ -217,19 +218,8 @@ export function initMedia(win: BrowserWindow): void {
     else stop()
   }
 
-  ipcMain.on('media:subscribe', (e, on: boolean) => {
-    if (e.sender !== win.webContents) return
-    subscribers = Math.max(0, subscribers + (on ? 1 : -1))
-    if (on) send()
-    update()
-  })
-  ipcMain.on('media:active', (e, visible: boolean) => {
-    if (e.sender !== win.webContents) return
-    pageVisible = !!visible
-    update()
-  })
   ipcMain.on('media:control', (e, cmd: MediaCommand, value?: number) => {
-    if (e.sender !== win.webContents) return
+    if (!isNovaSender(e.sender)) return
     if (cmd === 'open') {
       const app = current ? startAppFor(currentAppId, current.app) : undefined
       if (app)
@@ -244,15 +234,5 @@ export function initMedia(win: BrowserWindow): void {
     }
     if (SIMPLE.includes(cmd)) sendToHelper(cmd)
   })
-  // A reload drops renderer subscriptions without unsubscribing.
-  win.webContents.on('did-start-loading', () => {
-    subscribers = 0
-    pageVisible = true
-    update()
-  })
-  win.on('minimize', update)
-  win.on('restore', update)
-  win.on('show', update)
-  win.on('hide', update)
-  win.on('closed', stop)
+  app.on('will-quit', stop)
 }

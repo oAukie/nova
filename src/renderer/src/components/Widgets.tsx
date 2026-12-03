@@ -17,10 +17,11 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import type { NotesData, Settings, SystemStats, TimerState } from '@shared/types'
+import { appendedNote } from '@shared/notes'
 import { TIMER_PRESETS, type FullSettings } from '@shared/settings'
 import { newId } from '../state/useNova'
 
-function Card({
+export function Card({
   title,
   aside,
   children
@@ -199,7 +200,26 @@ export function NotesWidget(): React.JSX.Element {
       }
     }
     window.addEventListener('beforeunload', flush)
-    return () => window.removeEventListener('beforeunload', flush)
+    // Smart search added a to-do or a note line: apply it on top of what's here (keeps unsaved typing) and save.
+    const off = window.api.onNotesChanged((change) => {
+      const prev = latest.current
+      if (!prev) return
+      const next: NotesData = {
+        ...prev,
+        todos: change.todo && !prev.todos.some((t) => t.id === change.todo!.id) ? [...prev.todos, change.todo] : prev.todos,
+        notes: change.note ? appendedNote(prev.notes, change.note) : prev.notes,
+        tab: change.todo ? 'todo' : change.note ? 'notes' : prev.tab
+      }
+      latest.current = next
+      setData(next)
+      clearTimeout(pending.current)
+      pending.current = undefined
+      window.api.saveNotes(next).catch(() => {})
+    })
+    return () => {
+      window.removeEventListener('beforeunload', flush)
+      off()
+    }
   }, [])
 
   /** Apply a change now; save to disk after `delay` ms (typing is debounced, clicks save right away). */

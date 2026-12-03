@@ -1,7 +1,8 @@
 // The renderer owns the layout state; every change is saved to disk through window.api.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { LaunchItem, LibraryGame, NovaConfig, Section, Settings } from '@shared/types'
+import type { LaunchItem, LibraryGame, NovaConfig, ProfileMeta, Section, Settings } from '@shared/types'
 import { gameKey } from '@shared/games'
+import { withActiveProfile } from '@shared/profiles'
 
 export const newId = (): string => crypto.randomUUID()
 
@@ -21,7 +22,24 @@ export interface NovaActions {
   updateSection(id: string, patch: Partial<Pick<Section, 'title' | 'layout'>>): void
   moveSection(id: string, delta: -1 | 1): void
   removeSection(id: string): void
+  /** Profiles. Switching goes through main (it swaps the layouts and pushes the new config back). */
+  switchProfile(id: string): void
+  /** Adds a profile (empty, or a copy of the current layout) and returns its id. */
+  addProfile(name: string, copyCurrent: boolean): string
+  updateProfile(id: string, patch: Partial<Pick<ProfileMeta, 'name' | 'glyph' | 'accent'>>): void
+  /** Removes a profile; removing the active one switches to the first other profile. Never removes the last one. */
+  removeProfile(id: string): void
 }
+
+/** A copy of a layout with fresh ids (tile ids must stay unique across profiles). */
+function cloneSections(sections: Section[]): Section[] {
+  return sections.map((s) => ({ ...s, id: newId(), items: s.items.map((i) => ({ ...i, id: newId() })) }))
+}
+
+const starterSections = (): Section[] => [
+  { id: newId(), title: 'Apps', layout: 'tiles', items: [] },
+  { id: newId(), title: 'Games', layout: 'covers', items: [] }
+]
 
 function mapItems(config: NovaConfig, fn: (items: LaunchItem[], section: Section) => LaunchItem[]): NovaConfig {
   return { ...config, sections: config.sections.map((s) => ({ ...s, items: fn(s.items, s) })) }
@@ -41,6 +59,11 @@ export function useNova(): { config: NovaConfig | null; error: string | null; ac
         setConfig(c)
       })
       .catch((e: Error) => setError(e.message))
+    // Main changed the config itself (profile switched by the tray, a game starting, the dock).
+    return window.api.onConfigChanged((c) => {
+      configRef.current = c
+      setConfig(c)
+    })
   }, [])
 
   /** Applies a change and persists it. */
@@ -125,7 +148,34 @@ export function useNova(): { config: NovaConfig | null; error: string | null; ac
 
     removeSection: (id) => commit((c) => ({ ...c, sections: c.sections.filter((s) => s.id !== id) })),
 
-    updateSettings: (patch) => commit((c) => ({ ...c, settings: { ...c.settings, ...patch } }))
+    updateSettings: (patch) => commit((c) => ({ ...c, settings: { ...c.settings, ...patch } })),
+
+    switchProfile: (id) => {
+      window.api.switchProfile(id).catch((e: Error) => setError(e.message))
+    },
+
+    addProfile: (name, copyCurrent) => {
+      const id = newId().slice(0, 8)
+      commit((c) => ({
+        ...c,
+        profiles: [
+          ...c.profiles,
+          { id, name: name.trim() || 'Profile', sections: copyCurrent ? cloneSections(c.sections) : starterSections() }
+        ]
+      }))
+      return id
+    },
+
+    updateProfile: (id, patch) =>
+      commit((c) => ({ ...c, profiles: c.profiles.map((p) => (p.id === id ? { ...p, ...patch } : p)) })),
+
+    removeProfile: (id) =>
+      commit((c) => {
+        if (c.profiles.length < 2 || !c.profiles.some((p) => p.id === id)) return c
+        const base = id === c.activeProfile ? withActiveProfile(c, c.profiles.find((p) => p.id !== id)!.id) : c
+        const settings = base.settings.gamingProfile === id ? { ...base.settings, gamingProfile: '' } : base.settings
+        return { ...base, settings, profiles: base.profiles.filter((p) => p.id !== id) }
+      })
   }), [commit])
 
   return { config, error, actions }

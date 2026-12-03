@@ -1,7 +1,25 @@
 // Types shared by the main process, preload, and renderer.
 
 /** What a tile opens. */
-export type ItemKind = 'app' | 'game' | 'web' | 'path'
+export type ItemKind = 'app' | 'game' | 'web' | 'path' | 'group'
+
+/**
+ * One thing a launch group opens. A self-contained copy of a tile (or an app/site picked for the group), so
+ * deleting or editing the original tile never breaks the group.
+ */
+export interface GroupStep {
+  id: string
+  name: string
+  kind: Exclude<ItemKind, 'group'>
+  target: string
+  icon?: string
+  glyph?: string
+  colors?: [string, string]
+  cover?: string
+  startMenuName?: string
+  /** Wait this long before opening this step, in ms (0-10 000). */
+  delayMs?: number
+}
 
 export interface LaunchItem {
   id: string
@@ -31,6 +49,8 @@ export interface LaunchItem {
   startMenuName?: string
   launchCount?: number
   lastLaunchedAt?: number
+  /** Launch groups (kind 'group'): what it opens, in order (1-12 steps, no groups inside groups). */
+  steps?: GroupStep[]
 }
 
 export interface Section {
@@ -97,6 +117,37 @@ export interface Settings {
   showRecent?: boolean
   /** true once the first-run welcome was finished or skipped. */
   welcomed?: boolean
+  /** Screen time widget, and the background tracking of which apps are open (time open per app). */
+  showScreenTime?: boolean
+  /** Screenshots & clips widget. */
+  showCaptures?: boolean
+  /** Capture folders Nova found by itself but the user switched off (source ids, see CaptureSource). */
+  captureOff?: string[]
+  /** Extra capture folders the user added (absolute paths). */
+  captureFolders?: string[]
+  /** A recap card after each game session. */
+  showRecap?: boolean
+  /** Steam achievement progress on covers, and the "Almost 100%" shelf. */
+  showAchievements?: boolean
+  /** Global shortcut that shows/hides the mini dock (Electron accelerator); '' = off. */
+  dockHotkey?: string
+  /** Show the mini dock while Nova's window is minimized. */
+  dockWhenMinimized?: boolean
+  /** Tile ids shown in the dock (from any profile). Empty = the top "Jump back in" tiles. */
+  dockItems?: string[]
+  /** Profile to switch to while a game is running ('' = off). Switches back when the game closes. */
+  gamingProfile?: string
+}
+
+/** A layout profile (e.g. Work, Gaming). */
+export interface ProfileMeta {
+  id: string
+  name: string
+  glyph?: string
+  /** Accent color preset key used while this profile is active (falls back to Settings → accent). */
+  accent?: string
+  /** This profile's sections. Only stored for INACTIVE profiles: the active one's are NovaConfig.sections. */
+  sections?: Section[]
 }
 
 /** Where the updater is at (installed app only). */
@@ -152,9 +203,13 @@ export interface AppInfo {
 }
 
 export interface NovaConfig {
-  version: 1
+  version: 2
+  /** The ACTIVE profile's layout. Kept at the top level so most code (and older Nova versions) just reads it. */
   sections: Section[]
   settings: Settings
+  /** Every profile, in menu order. Inactive ones carry their own `sections`. */
+  profiles: ProfileMeta[]
+  activeProfile: string
 }
 
 /** A Start menu entry found by the scanner. */
@@ -205,6 +260,106 @@ export interface TimerState {
 
 export type TimerCommand = 'start' | 'pause' | 'reset' | 'skip'
 
+/** One app (or game) in screen time, with how long it was open. */
+export interface ScreenTimeApp {
+  key: string
+  name: string
+  seconds: number
+  /** Icon file (icons folder) for apps; cover for games. */
+  icon?: string
+  cover?: string
+  isGame?: boolean
+}
+
+/** One play session of a library game, seen by Nova's activity tracker. */
+export interface GameSession {
+  id: string
+  /** gameKey, e.g. 'steam:620'. */
+  key: string
+  name: string
+  start: number
+  end: number
+  /** The recap card for it was shown and dismissed. */
+  seen?: boolean
+}
+
+/** What the Screen time widget and the session recap show. */
+export interface ActivitySummary {
+  /** false when screen time and session recap are both off (nothing is tracked). */
+  tracking: boolean
+  today: { tracked: number; apps: ScreenTimeApp[] }
+  /** Last 7 days, oldest first; `tracked` = seconds with at least one app open. */
+  week: { days: { date: string; tracked: number }[]; apps: ScreenTimeApp[] }
+  /** Newest first. */
+  sessions: GameSession[]
+  /** Games running right now. */
+  playing: { key: string; name: string; start: number }[]
+}
+
+/** The session recap card: the newest game session not dismissed yet, and what was captured during it. */
+export interface SessionRecap {
+  session: GameSession
+  /** Screenshots and clips taken during the session (newest first, up to 4), and how many in all. */
+  captures: CaptureItem[]
+  captureCount: number
+  /** Art from the Steam/Epic library (icons folder), when known. */
+  cover?: string
+  hero?: string
+}
+
+/** A screenshot or clip from a capture folder. The renderer never gets its path, only an id. */
+export interface CaptureItem {
+  id: string
+  kind: 'image' | 'video'
+  /** File name without folders. */
+  name: string
+  /** Game name, when Nova can tell (Steam appid folder, or a Game Bar file name). */
+  game?: string
+  gameKey?: string
+  /** File time (epoch ms). */
+  takenAt: number
+  /** Thumbnail file in the icons folder (thumbs/...). */
+  thumb?: string
+  /** CaptureSource id it came from. */
+  source: string
+}
+
+/** A folder Nova looks in for screenshots and clips. */
+export interface CaptureSource {
+  /** 'steam', 'gamebar', 'nvidia', … or 'custom:<n>'. */
+  id: string
+  label: string
+  /** Shown in Settings so the user knows where it looks. */
+  path: string
+  on: boolean
+  custom: boolean
+}
+
+/** Steam achievements for one game. */
+export interface AchievementInfo {
+  done: number
+  total: number
+  /** Newest unlock (epoch ms), 0 if none. */
+  lastAt: number
+}
+
+export type Achievements = Record<string, AchievementInfo>
+
+export interface AchievementDetail extends AchievementInfo {
+  /** Newest first, up to 5. */
+  recent: { name: string; at: number }[]
+}
+
+/** Progress of a running launch group (pushed while it opens its steps). */
+export interface GroupProgress {
+  id: string
+  done: number
+  total: number
+  finished: boolean
+  /** Names of steps that couldn't be opened (set when finished). */
+  failed?: string[]
+}
+
 /** One live sample for the System widget. Sizes are bytes; loads and temps are plain numbers. */
 export interface SystemStats {
   cpu: { load: number; model: string; ghz: number; threads: number }
@@ -219,6 +374,12 @@ export interface Todo {
   id: string
   text: string
   done: boolean
+}
+
+/** An addition made by main (smart search): a new to-do, or a line appended to the notes. */
+export interface NotesChange {
+  todo?: Todo
+  note?: string
 }
 
 /** Contents of %APPDATA%\Nova\notes.json. */
@@ -320,4 +481,49 @@ export interface NovaApi {
   gameStats(): Promise<GameStats>
   /** Wide art (hero + logo) for one library game, copied/downloaded on demand. */
   gameArt(key: string): Promise<{ hero?: string; logo?: string } | null>
+
+  /** The main process changed the config itself (profile auto-switch, tray, dock). Returns an unsubscribe. */
+  onConfigChanged(callback: (config: NovaConfig) => void): () => void
+  /** Switch the active profile (main swaps the layouts and pushes onConfigChanged). */
+  switchProfile(id: string): Promise<void>
+  /** Launch groups: progress while a group opens its steps. */
+  onGroupProgress(callback: (progress: GroupProgress) => void): () => void
+
+  getActivity(): Promise<ActivitySummary>
+  /** Fresh summary about once a minute while subscribed and visible. */
+  onActivity(callback: (summary: ActivitySummary) => void): () => void
+  clearActivity(): Promise<void>
+  /** The newest game session from the last 3 days that wasn't dismissed (null if none / recap is off). */
+  getRecap(): Promise<SessionRecap | null>
+  /** The recap cards for these sessions were dismissed. */
+  markSessionsSeen(ids: string[]): void
+
+  getCaptures(): Promise<CaptureItem[]>
+  /** New screenshots/clips as they appear. Returns an unsubscribe. */
+  onCaptures(callback: (items: CaptureItem[]) => void): () => void
+  getCaptureSources(): Promise<CaptureSource[]>
+  /** Asks for a folder to add as a capture source; returns its path (the caller saves it in settings). */
+  pickCaptureFolder(): Promise<string | null>
+  openCapture(id: string): void
+  revealCapture(id: string): void
+  copyCapture(id: string): Promise<boolean>
+
+  achievements(): Promise<Achievements>
+  achievementDetail(key: string): Promise<AchievementDetail | null>
+
+  /** Something was added outside the Notes widget (smart search "todo …" / "note …"); the widget applies it. */
+  onNotesChanged(callback: (change: NotesChange) => void): () => void
+  addTodo(text: string): Promise<void>
+  appendNote(text: string): Promise<void>
+
+  /** Mini dock: show (true), hide (false), or toggle (undefined). */
+  toggleDock(show?: boolean): void
+  getDockOpen(): Promise<boolean>
+  onDockOpen(callback: (open: boolean) => void): () => void
+  /** Dock page only: its content width, so the window fits it. */
+  dockFit(width: number): void
+  /** The dock's right-click menu (native, since the dock window is too small for one), for a tile or the bar. */
+  dockMenu(id?: string): void
+  /** Dock page only: bring the main Nova window forward. */
+  showMain(): void
 }

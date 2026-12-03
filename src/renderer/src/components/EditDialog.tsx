@@ -1,11 +1,12 @@
-import { useContext, useState } from 'react'
-import { Clock3, ImagePlus, RefreshCw, Trash2 } from 'lucide-react'
-import type { LaunchItem, LibraryGame } from '@shared/types'
+import { useContext, useEffect, useState } from 'react'
+import { Clock3, ImagePlus, RefreshCw, Trash2, Trophy } from 'lucide-react'
+import type { AchievementDetail, LaunchItem, LibraryGame } from '@shared/types'
+import { gameKey } from '@shared/games'
 import { Modal } from './Modal'
 import { ItemIcon } from './ItemIcon'
 import { CoverArt } from './CoverArt'
 import { COLOR_PRESETS, GLYPHS, colorsFor, normalizeUrl } from '../lib/visuals'
-import { GameStatsContext, statsLine } from '../state/board'
+import { formatAgo, GameStatsContext, statsLine } from '../state/board'
 
 interface Props {
   item: LaunchItem | null
@@ -25,6 +26,42 @@ type Draft = Pick<
 
 const isEditableTarget = (item: LaunchItem): boolean =>
   item.kind === 'web' || /^([a-z]:\\|\\\\)/i.test(item.target)
+
+/** "34 of 60 achievements", and the newest unlocks (from Steam's files, via main). */
+function AchievementLine({ target }: { target: string }): React.JSX.Element | null {
+  const key = gameKey(target)
+  const [detail, setDetail] = useState<{ key: string; at: number; value: AchievementDetail | null } | null>(null)
+  useEffect(() => {
+    if (!key) return
+    let live = true
+    window.api
+      .achievementDetail(key)
+      .then((value) => live && setDetail({ key, at: Date.now(), value }))
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [key])
+  const d = detail?.key === key ? detail.value : null
+  if (!d || !detail) return null
+  return (
+    <div className="flex flex-col gap-1 text-[12px] text-ink-dim">
+      <span className="flex items-center gap-2">
+        <Trophy size={13} className={d.done >= d.total ? 'text-[#f5c451]' : 'text-ink-faint'} /> {d.done} of {d.total}{' '}
+        achievements{d.done >= d.total ? ' · all done!' : ''}
+      </span>
+      {d.recent.length > 0 && (
+        <span className="pl-[21px] text-[11.5px] leading-relaxed text-ink-faint">
+          Latest:{' '}
+          {d.recent
+            .slice(0, 3)
+            .map((r) => `${r.name} (${formatAgo(r.at, detail.at)})`)
+            .join(', ')}
+        </span>
+      )}
+    </div>
+  )
+}
 
 export function EditDialog({
   item: liveItem,
@@ -223,6 +260,7 @@ export function EditDialog({
               <Clock3 size={13} className="text-ink-faint" /> {playtime}
             </div>
           )}
+          {gameStats.achievements[gameKey(item.target) ?? ''] && <AchievementLine target={item.target} />}
         </div>
       </div>
 

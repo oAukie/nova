@@ -77,7 +77,58 @@ const api: NovaApi = {
     }
   },
   gameStats: () => ipcRenderer.invoke('games:stats'),
-  gameArt: (key) => ipcRenderer.invoke('games:art', key)
+  gameArt: (key) => ipcRenderer.invoke('games:art', key),
+
+  onConfigChanged: (callback) => listen('config:changed', callback),
+  switchProfile: (id) => ipcRenderer.invoke('profile:switch', id),
+  onGroupProgress: (callback) => listen('group:progress', callback),
+
+  getActivity: () => ipcRenderer.invoke('activity:get'),
+  onActivity: (callback) => feed('activity', callback),
+  clearActivity: () => ipcRenderer.invoke('activity:clear'),
+  markSessionsSeen: (ids) => ipcRenderer.send('activity:seen', ids),
+  getRecap: () => ipcRenderer.invoke('activity:recap'),
+
+  getCaptures: () => ipcRenderer.invoke('captures:get'),
+  onCaptures: (callback) => feed('captures', callback),
+  getCaptureSources: () => ipcRenderer.invoke('captures:sources'),
+  pickCaptureFolder: () => ipcRenderer.invoke('captures:pick-folder'),
+  openCapture: (id) => ipcRenderer.send('captures:open', id),
+  revealCapture: (id) => ipcRenderer.send('captures:reveal', id),
+  copyCapture: (id) => ipcRenderer.invoke('captures:copy', id),
+
+  achievements: () => ipcRenderer.invoke('games:achievements'),
+  achievementDetail: (key) => ipcRenderer.invoke('games:achievement-detail', key),
+
+  onNotesChanged: (callback) => listen('notes:changed', callback),
+  addTodo: (text) => ipcRenderer.invoke('notes:add-todo', text),
+  appendNote: (text) => ipcRenderer.invoke('notes:append', text),
+
+  toggleDock: (show) => ipcRenderer.send('dock:toggle', show),
+  getDockOpen: () => ipcRenderer.invoke('dock:get'),
+  onDockOpen: (callback) => listen('dock:open', callback),
+  dockFit: (width) => ipcRenderer.send('dock:fit', width),
+  dockMenu: (id) => ipcRenderer.send('dock:menu', id),
+  showMain: () => ipcRenderer.send('main:show')
+}
+
+/** Listen to a push from main. Returns an unsubscribe function. */
+function listen<T>(channel: string, callback: (value: T) => void): () => void {
+  const listener = (_e: IpcRendererEvent, value: T): void => callback(value)
+  ipcRenderer.on(channel, listener)
+  return () => {
+    ipcRenderer.removeListener(channel, listener)
+  }
+}
+
+/** A live feed main only runs while some page subscribes (see liveFeed in src/main/windows.ts). */
+function feed<T>(channel: string, callback: (value: T) => void): () => void {
+  const off = listen(`${channel}:update`, callback)
+  ipcRenderer.send(`${channel}:subscribe`, true)
+  return () => {
+    off()
+    ipcRenderer.send(`${channel}:subscribe`, false)
+  }
 }
 
 contextBridge.exposeInMainWorld('api', api)
