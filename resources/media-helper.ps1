@@ -1,9 +1,10 @@
 # Nova's now-playing helper. Started by src/main/media.ts while the now-playing bar is visible.
 #
 # Reads Windows' media sessions (the same source as the volume flyout's media controls) once a second and
-# prints one JSON line to stdout whenever what's playing changes. Album art is included (base64) only when the
-# track changes. Reads commands from stdin, one per line: toggle | next | prev. Exits when stdin closes, so
-# it never outlives Nova. Read-only apart from those play/pause/skip commands.
+# prints one JSON line to stdout whenever what's playing changes. Album art is included (base64) only once
+# per track. Reads commands from stdin, one per line:
+#   toggle | next | prev | shuffle | repeat | seek <ms> | only <any|spotify>
+# Exits when stdin closes, so it never outlives Nova. Read-only apart from those playback commands.
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 [Console]::InputEncoding = [Text.Encoding]::UTF8
@@ -21,22 +22,30 @@ function Await($op, [Type]$type) {
 
 $null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
 $null = [Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
+$null = [Windows.Media.MediaPlaybackAutoRepeatMode, Windows.Media, ContentType = WindowsRuntime]
 $ManagerType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]
 $PropsType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]
 $StreamType = [Windows.Storage.Streams.IRandomAccessStreamWithContentType]
+$RepeatType = [Windows.Media.MediaPlaybackAutoRepeatMode]
 $MaxArt = 1MB
 
 $lastLine = ''
 $lastTrack = ''
+$only = 'any'
 
-# The session to show: one that's playing, else the one Windows considers current.
+# The session to show: one that's playing, else the one Windows considers current, else any.
 # A fresh manager each poll (~15 ms): a kept one never sees sessions that start later, because nothing in
 # this process pumps the events that would update it.
 function Get-Session {
   $m = Await ($ManagerType::RequestAsync()) $ManagerType
-  $playing = @($m.GetSessions()) | Where-Object { "$($_.GetPlaybackInfo().PlaybackStatus)" -eq 'Playing' } | Select-Object -First 1
+  $all = @($m.GetSessions())
+  if ($script:only -eq 'spotify') { $all = @($all | Where-Object { "$($_.SourceAppUserModelId)" -match 'spotify' }) }
+  if ($all.Count -eq 0) { return $null }
+  $playing = $all | Where-Object { "$($_.GetPlaybackInfo().PlaybackStatus)" -eq 'Playing' } | Select-Object -First 1
   if ($playing) { return $playing }
-  $m.GetCurrentSession()
+  $current = $m.GetCurrentSession()
+  if ($current -and ($all | Where-Object { $_.SourceAppUserModelId -eq $current.SourceAppUserModelId })) { return $current }
+  $all[0]
 }
 
 # PowerShell sees the thumbnail stream as a bare COM object (no members), so go through reflection with the
@@ -76,15 +85,25 @@ function Send-State {
   }
   $props = Await ($session.TryGetMediaPropertiesAsync()) $PropsType
   $info = $session.GetPlaybackInfo()
+  $ctl = $info.Controls
+  $time = $session.GetTimelineProperties()
+  $duration = [Math]::Max(0, ($time.EndTime - $time.StartTime).TotalMilliseconds)
   $state = [ordered]@{
-    appId     = "$($session.SourceAppUserModelId)"
-    title     = "$($props.Title)"
-    artist    = if ($props.Artist) { "$($props.Artist)" } else { "$($props.AlbumArtist)" }
-    playing   = "$($info.PlaybackStatus)" -eq 'Playing'
-    canToggle = [bool]($info.Controls.IsPlayPauseToggleEnabled -or $info.Controls.IsPlayEnabled -or $info.Controls.IsPauseEnabled)
-    canPrev   = [bool]$info.Controls.IsPreviousEnabled
-    canNext   = [bool]$info.Controls.IsNextEnabled
+    appId      = "$($session.SourceAppUserModelId)"
+    title      = "$($props.Title)"
+    artist     = if ($props.Artist) { "$($props.Artist)" } else { "$($props.AlbumArtist)" }
+    playing    = "$($info.PlaybackStatus)" -eq 'Playing'
+    canToggle  = [bool]($ctl.IsPlayPauseToggleEnabled -or $ctl.IsPlayEnabled -or $ctl.IsPauseEnabled)
+    canPrev    = [bool]$ctl.IsPreviousEnabled
+    canNext    = [bool]$ctl.IsNextEnabled
+    durationMs = [long]$duration
+    positionMs = [long][Math]::Max(0, ($time.Position - $time.StartTime).TotalMilliseconds)
+    positionAt = $time.LastUpdatedTime.ToUnixTimeMilliseconds()
+    canSeek    = [bool]($ctl.IsPlaybackPositionEnabled -and $duration -gt 0)
+    shuffle    = if ($ctl.IsShuffleEnabled) { [bool]$info.IsShuffleActive } else { $null }
+    repeat     = if ($ctl.IsRepeatEnabled) { "$($info.AutoRepeatMode)".ToLower() } else { $null }
   }
+  if ($state.repeat -eq '') { $state.repeat = 'none' }
   $line = $state | ConvertTo-Json -Compress
   $track = "$($state.appId)|$($state.title)|$($state.artist)"
   if ($track -ne $script:lastTrack) {
@@ -110,13 +129,34 @@ function Send-State {
   }
 }
 
-function Send-MediaCommand($cmd) {
+function Send-MediaCommand([string]$line) {
+  $parts = $line.Trim() -split '\s+', 2
+  $cmd = $parts[0]
+  if ($cmd -eq 'only') {
+    $script:only = if ($parts[1] -eq 'spotify') { 'spotify' } else { 'any' }
+    $script:lastLine = ''
+    return
+  }
   $session = Get-Session
   if (-not $session) { return }
+  $info = $session.GetPlaybackInfo()
   $op = switch ($cmd) {
     'toggle' { $session.TryTogglePlayPauseAsync() }
     'next' { $session.TrySkipNextAsync() }
     'prev' { $session.TrySkipPreviousAsync() }
+    'shuffle' { $session.TryChangeShuffleActiveAsync(-not [bool]$info.IsShuffleActive) }
+    'repeat' {
+      # Off → whole list → this track → off (the order Spotify uses).
+      $next = switch ("$($info.AutoRepeatMode)") { 'List' { 'Track' } 'Track' { 'None' } default { 'List' } }
+      $session.TryChangeAutoRepeatModeAsync([Enum]::Parse($RepeatType, $next))
+    }
+    'seek' {
+      $ms = 0L
+      if ([long]::TryParse($parts[1], [ref]$ms) -and $ms -ge 0) {
+        $start = $session.GetTimelineProperties().StartTime.Ticks
+        $session.TryChangePlaybackPositionAsync($start + $ms * 10000)
+      }
+    }
     default { $null }
   }
   if ($op) { $null = Await $op ([bool]) }
@@ -130,7 +170,7 @@ while ($true) {
   if ($pending.IsCompleted) {
     $cmd = if ($pending.IsFaulted) { $null } else { $pending.Result }
     if ($null -eq $cmd) { break } # Nova closed the pipe
-    try { Send-MediaCommand $cmd.Trim() } catch { }
+    try { Send-MediaCommand $cmd } catch { }
     $pending = $stdin.ReadLineAsync()
     $nextPoll = (Get-Date).AddMilliseconds(250) # let the app react, then report the new state
   }

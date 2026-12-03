@@ -7,6 +7,7 @@ export const DEFAULT_SETTINGS: FullSettings = {
   userName: '',
   accent: 'nova',
   tint: 0.4,
+  surface: 'solid',
   tileSize: 'normal',
   showStats: true,
   showNotes: true,
@@ -17,6 +18,12 @@ export const DEFAULT_SETTINGS: FullSettings = {
   intro: 'daily',
   autoUpdate: true,
   showMedia: true,
+  mediaStyle: 'expanded',
+  mediaSource: 'any',
+  mediaHold: '2m',
+  mediaGlow: true,
+  searchEngine: 'google',
+  showRecent: true,
   welcomed: false
 }
 
@@ -31,6 +38,13 @@ export const HOTKEY_CHOICES: { label: string; value: string }[] = [
 ]
 
 export const TINT_RANGE = { min: 0.15, max: 0.75 }
+
+/**
+ * Window color behind the page for the Solid background. It's the exact color Windows shows behind Nova's glass
+ * while Nova isn't the active window (measured: #3f3f3f in dark mode), so Solid looks like an inactive Nova
+ * always did, and no longer changes when you click into the window.
+ */
+export const SOLID_BG = '#3f3f3f'
 
 const ACCENT_KEYS = ['nova', 'ocean', 'mint', 'sunset', 'rose', 'violet', 'mono']
 
@@ -50,12 +64,20 @@ export function cleanSettings(raw: unknown): Settings {
     'startAtLogin',
     'autoUpdate',
     'showMedia',
+    'mediaGlow',
+    'showRecent',
     'welcomed'
   ] as const) {
     if (typeof s[key] === 'boolean') out[key] = s[key] as boolean
   }
   if (typeof s.hotkey === 'string' && HOTKEY_CHOICES.some((c) => c.value === s.hotkey)) out.hotkey = s.hotkey
   if (s.intro === 'daily' || s.intro === 'always' || s.intro === 'off') out.intro = s.intro
+  if (s.surface === 'solid' || s.surface === 'glass') out.surface = s.surface
+  if (s.mediaStyle === 'expanded' || s.mediaStyle === 'compact') out.mediaStyle = s.mediaStyle
+  if (s.mediaSource === 'any' || s.mediaSource === 'spotify') out.mediaSource = s.mediaSource
+  if (s.mediaHold === 'soon' || s.mediaHold === '2m' || s.mediaHold === 'always') out.mediaHold = s.mediaHold
+  if (s.searchEngine === 'google' || s.searchEngine === 'bing' || s.searchEngine === 'duckduckgo')
+    out.searchEngine = s.searchEngine
   return out
 }
 

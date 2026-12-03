@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { FolderSearch, Pencil, Play, SearchX, Trash2 } from 'lucide-react'
+import { FolderSearch, Pencil, Pin, Play, Trash2 } from 'lucide-react'
 import { Intro } from './components/Intro'
 import { useSpotlight } from './state/useSpotlight'
 import { greetingLine, markIntroPlayed, shouldPlayIntro } from './lib/time'
-import type { LaunchItem, LibraryGame, Section } from '@shared/types'
+import type { LaunchItem, LibraryGame, Section, StartApp } from '@shared/types'
+import { webTarget } from '@shared/search'
+import { filterSections, findOnPc, foundKey, recentItems } from './lib/search'
+import { RecentRow, WebSearchRow } from './components/SearchExtras'
 import { gameKey } from '@shared/games'
 import { TitleBar } from './components/TitleBar'
 import { Header } from './components/Header'
@@ -18,27 +21,10 @@ import { Toast } from './components/Toast'
 import { SettingsDialog } from './components/SettingsDialog'
 import { Welcome, type WelcomePicks } from './components/Welcome'
 import { useToast } from './state/useToast'
-import { useNova } from './state/useNova'
+import { newId, useNova } from './state/useNova'
 import { TileIconSize } from './state/tileSize'
 import { withDefaults } from '@shared/settings'
 import { ACCENTS, TILE_ICON_SIZE } from './lib/visuals'
-
-/** Keep sections that have matches; within them, keep matching items (name starts-with ranks first). */
-function filterSections(sections: Section[], query: string): Section[] {
-  const q = query.trim().toLowerCase()
-  if (!q) return sections
-  return sections
-    .map((s) => ({
-      ...s,
-      items: s.items
-        .filter((i) => i.name.toLowerCase().includes(q))
-        .sort(
-          (a, b) =>
-            Number(b.name.toLowerCase().startsWith(q)) - Number(a.name.toLowerCase().startsWith(q))
-        )
-    }))
-    .filter((s) => s.items.length > 0)
-}
 
 const isPathTarget = (t: string): boolean => /^([a-z]:\\|\\\\)/i.test(t)
 
@@ -72,6 +58,15 @@ function App(): React.JSX.Element {
     setPlayedIntro(play)
   }
   const contentVisible = boot === 'revealing' || boot === 'ready'
+  const mediaPrefs = useMemo(
+    () => ({
+      enabled: settings.showMedia,
+      style: settings.mediaStyle,
+      hold: settings.mediaHold,
+      glow: settings.mediaGlow
+    }),
+    [settings.showMedia, settings.mediaStyle, settings.mediaHold, settings.mediaGlow]
+  )
   const introGreeting = greetingLine(settings.userName.trim())
 
   useSpotlight()
@@ -82,7 +77,8 @@ function App(): React.JSX.Element {
     root.style.setProperty('--accent-2', b)
     root.style.setProperty('--tint', String(settings.tint))
     root.dataset.tiles = settings.tileSize
-  }, [settings.accent, settings.tint, settings.tileSize])
+    root.dataset.surface = settings.surface
+  }, [settings.accent, settings.tint, settings.tileSize, settings.surface])
 
   useEffect(() => {
     if (error) show({ message: error, tone: 'error' }, 6000)
@@ -121,15 +117,52 @@ function App(): React.JSX.Element {
 
   const sections = useMemo(() => config?.sections ?? [], [config])
   const searching = !editing && query.trim().length > 0
-  const visible = useMemo(
-    () => (searching ? filterSections(sections, query) : sections),
-    [sections, query, searching]
-  )
+
+  // Search also covers apps and games on the PC that aren't pinned (the Start menu list is read once, on the
+  // first search, from the main process's cache).
+  const [pcApps, setPcApps] = useState<StartApp[] | null>(null)
+  useEffect(() => {
+    if (!searching || pcApps) return
+    window.api
+      .scanApps()
+      .then(setPcApps)
+      .catch(() => setPcApps([]))
+  }, [searching, pcApps])
+
+  const visible = useMemo(() => {
+    if (!searching) return sections
+    const pinned = filterSections(sections, query)
+    const found = findOnPc(query, sections, pcApps ?? [], library)
+    return found.length
+      ? [...pinned, { id: '__found', title: 'On this PC', layout: 'tiles' as const, items: found }]
+      : pinned
+  }, [sections, query, searching, pcApps, library])
   const results = useMemo(
     () => (searching ? visible.flatMap((s) => s.items) : []),
     [visible, searching]
   )
-  const selected = results.length ? results[Math.min(selIndex, results.length - 1)] : undefined
+  const web = searching ? webTarget(query, settings.searchEngine) : null
+  const resultCount = results.length + (web ? 1 : 0)
+  const selIdx = resultCount ? Math.min(selIndex, resultCount - 1) : 0
+  const selected = selIdx < results.length ? results[selIdx] : undefined
+  const webSelected = !!web && selIdx === results.length
+
+  const recent = useMemo(
+    () => (settings.showRecent ? recentItems(sections) : []),
+    [sections, settings.showRecent]
+  )
+
+  const runWebSearch = (): void => {
+    if (!web) return
+    window.api
+      .webSearch(query)
+      .then((ok) => {
+        if (!ok) return
+        show({ message: web.isSite ? `${web.label}…` : `Searching ${web.short.replace(/^Search /, '')}…`, tone: 'success' }, 1600)
+        setQuery('')
+      })
+      .catch(() => {})
+  }
 
   const changeQuery = (q: string): void => {
     setQuery(q)
@@ -143,13 +176,17 @@ function App(): React.JSX.Element {
     async (item: LaunchItem) => {
       setLaunchingId(item.id)
       setTimeout(() => setLaunchingId((id) => (id === item.id ? null : id)), 700)
-      const r = await window.api.launch(item.id)
+      const found = foundKey(item.id)
+      const r = found
+        ? await window.api.launchFound(found.kind, found.key)
+        : await window.api.launch(item.id)
       if (r.ok) {
-        actions.updateItem(item.id, {
-          launchCount: (item.launchCount ?? 0) + 1,
-          lastLaunchedAt: Date.now(),
-          ...(r.newTarget ? { target: r.newTarget } : {})
-        })
+        if (!found)
+          actions.updateItem(item.id, {
+            launchCount: (item.launchCount ?? 0) + 1,
+            lastLaunchedAt: Date.now(),
+            ...(r.newTarget ? { target: r.newTarget } : {})
+          })
         show({ message: `Opening ${item.name}…`, tone: 'success' }, 1600)
         setQuery('')
       } else {
@@ -210,6 +247,18 @@ function App(): React.JSX.Element {
 
   const totalItems = sections.reduce((n, s) => n + s.items.length, 0)
 
+  /** Pin an "On this PC" search result: games go to a covers section first, apps to a tiles section. */
+  const pinTargets = (item: LaunchItem): Section[] => {
+    const wantCovers = item.kind === 'game'
+    return [...sections]
+      .sort((a, b) => Number((b.layout === 'covers') === wantCovers) - Number((a.layout === 'covers') === wantCovers))
+      .slice(0, 4)
+  }
+  const pinFound = (item: LaunchItem, section: Section): void => {
+    actions.addItems(section.id, [{ ...item, id: newId() }])
+    show({ message: `Pinned ${item.name} to ${section.title}`, tone: 'success' })
+  }
+
   const finishWelcome = ({ apps, games, sites }: WelcomePicks): void => {
     // Put picks into the matching section by name, creating it if the user already deleted it.
     const find = (re: RegExp, title: string, layout: Section['layout']): string =>
@@ -256,19 +305,30 @@ function App(): React.JSX.Element {
         >
           <Header
             name={settings.userName.trim()}
-            showMedia={settings.showMedia}
+            media={mediaPrefs}
             query={query}
             onQuery={changeQuery}
-            onSubmit={() => selected && launch(selected)}
+            onSubmit={() => (selected ? launch(selected) : webSelected && runWebSearch())}
             onMove={(d) =>
-              setSelIndex((i) => (results.length ? (i + d + results.length) % results.length : 0))
+              setSelIndex(() => (resultCount ? (selIdx + d + resultCount) % resultCount : 0))
             }
-            topMatch={selected?.name}
+            topMatch={selected?.name ?? (webSelected ? web?.short : undefined)}
             inputRef={searchRef}
           />
 
           <div className="flex min-h-0 flex-1 gap-7 pb-6 pl-10 pr-8">
             <main className="scroll-area min-w-0 flex-1 pr-3">
+              <AnimatePresence initial={false}>
+                {config && !editing && !searching && recent.length > 0 && (
+                  <RecentRow
+                    key="recent"
+                    items={recent}
+                    launchingId={launchingId}
+                    onLaunch={launch}
+                    onContext={(item, x, y) => setMenu({ item, x, y })}
+                  />
+                )}
+              </AnimatePresence>
               {config && (
                 <TileIconSize.Provider value={TILE_ICON_SIZE[settings.tileSize]}>
                   <Board
@@ -293,11 +353,13 @@ function App(): React.JSX.Element {
                   />
                 </TileIconSize.Provider>
               )}
-              {searching && visible.length === 0 && (
-                <div className="mt-16 flex flex-col items-center gap-3 text-ink-faint">
-                  <SearchX size={28} strokeWidth={1.5} />
-                  <span className="text-sm">Nothing matches “{query}”</span>
-                </div>
+              {web && (
+                <WebSearchRow
+                  target={web}
+                  selected={webSelected}
+                  nothingElse={results.length === 0}
+                  onRun={runWebSearch}
+                />
               )}
               {config && !editing && !searching && totalItems <= 3 && (
                 <p className="-mt-2 mb-8 text-[12.5px] text-ink-faint">
@@ -356,22 +418,33 @@ function App(): React.JSX.Element {
           x={menu.x}
           y={menu.y}
           onClose={() => setMenu(null)}
-          entries={[
-            { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
-            { label: 'Edit…', icon: Pencil, onSelect: () => setEditItem(menu.item) },
-            {
-              label: 'Show in folder',
-              icon: FolderSearch,
-              onSelect: () => window.api.reveal(menu.item.id),
-              hidden: !isPathTarget(menu.item.target)
-            },
-            {
-              label: 'Remove from Nova',
-              icon: Trash2,
-              danger: true,
-              onSelect: () => removeWithUndo(menu.item)
-            }
-          ]}
+          entries={
+            foundKey(menu.item.id)
+              ? [
+                  { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
+                  ...pinTargets(menu.item).map((s) => ({
+                    label: `Pin to ${s.title}`,
+                    icon: Pin,
+                    onSelect: () => pinFound(menu.item, s)
+                  }))
+                ]
+              : [
+                  { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
+                  { label: 'Edit…', icon: Pencil, onSelect: () => setEditItem(menu.item) },
+                  {
+                    label: 'Show in folder',
+                    icon: FolderSearch,
+                    onSelect: () => window.api.reveal(menu.item.id),
+                    hidden: !isPathTarget(menu.item.target)
+                  },
+                  {
+                    label: 'Remove from Nova',
+                    icon: Trash2,
+                    danger: true,
+                    onSelect: () => removeWithUndo(menu.item)
+                  }
+                ]
+          }
         />
       )}
 

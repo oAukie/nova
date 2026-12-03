@@ -3,16 +3,23 @@
 // resources/media-helper.ps1 does the WinRT work in one long-running PowerShell process and prints a JSON line
 // whenever something changes. It only runs while the header bar wants it: a renderer subscribed, the page is
 // visible, and the window is shown and not minimized. Closing its stdin makes it exit by itself.
-import { BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
-import type { MediaCommand, MediaState } from '@shared/types'
+import type { MediaCommand, MediaState, StartApp } from '@shared/types'
 import { scanStartApps } from './scanners/apps'
+import { launchItem } from './launcher'
+import { createMediaSim, type MediaSim } from './mediaSim'
 import { log } from './log'
 import helperScript from '../../resources/media-helper.ps1?asset&asarUnpack'
 
-const COMMANDS: MediaCommand[] = ['toggle', 'next', 'prev']
+// Dev-only: a pretend player instead of the real helper (see mediaSim.ts). Never in the installed app.
+const FAKE_MEDIA = !app.isPackaged && process.env.NOVA_FAKE_MEDIA === '1'
+
+const SIMPLE: MediaCommand[] = ['toggle', 'next', 'prev', 'shuffle', 'repeat']
 const RESTART_MS = 5000
 const MAX_RESTARTS = 3
+// Opening one of these through the Start menu would start a new browser window, not show the playing tab.
+const BROWSERS = /chrome|msedge|edge|firefox|brave|opera|vivaldi|arc\b/i
 
 interface HelperLine {
   none?: boolean
@@ -23,6 +30,12 @@ interface HelperLine {
   canToggle?: boolean
   canPrev?: boolean
   canNext?: boolean
+  durationMs?: number
+  positionMs?: number
+  positionAt?: number
+  canSeek?: boolean
+  shuffle?: boolean | null
+  repeat?: string | null
   art?: string | null
 }
 
@@ -40,22 +53,51 @@ const KNOWN_APPS: [RegExp, string][] = [
   [/discord/i, 'Discord']
 ]
 
-const startNames = new Map<string, string>()
+let startApps: StartApp[] = []
+function refreshStartApps(): void {
+  // Cached after startup; never forces a rescan.
+  scanStartApps()
+    .then((apps) => (startApps = apps))
+    .catch(() => {})
+}
+
 function appName(appId: string): string {
-  const fromStart = startNames.get(appId.toLowerCase())
-  if (fromStart) return fromStart
+  const fromStart = startApps.find((a) => a.appId.toLowerCase() === appId.toLowerCase())
+  if (fromStart) return fromStart.name
   for (const [re, name] of KNOWN_APPS) if (re.test(appId)) return name
   const base = (appId.split('!').pop() ?? '').split(/[\\/]/).pop()?.replace(/\.exe$/i, '') ?? ''
   return base ? base[0].toUpperCase() + base.slice(1) : 'Media'
+}
+
+/** The Start menu entry for the playing app, if Nova can safely open it (only real Start menu apps). */
+function startAppFor(appId: string, name: string): StartApp | undefined {
+  if (!appId || BROWSERS.test(appId)) return undefined
+  const id = appId.toLowerCase()
+  return (
+    startApps.find((a) => a.appId.toLowerCase() === id) ??
+    startApps.find((a) => !a.isGame && a.name.toLowerCase() === name.toLowerCase())
+  )
+}
+
+let source: 'any' | 'spotify' = 'any'
+let sendToHelper: ((line: string) => void) | null = null
+
+/** Settings → Now playing → "Show music from". Safe to call before initMedia. */
+export function setMediaSource(next: 'any' | 'spotify'): void {
+  if (next === source) return
+  source = next
+  sendToHelper?.(`only ${source}`)
 }
 
 export function initMedia(win: BrowserWindow): void {
   let subscribers = 0
   let pageVisible = true
   let proc: ChildProcessWithoutNullStreams | null = null
+  let sim: MediaSim | null = null
   let restarts = 0
   let restartTimer: ReturnType<typeof setTimeout> | null = null
   let current: MediaState | null = null
+  let currentAppId = ''
   let track = ''
 
   const send = (): void => {
@@ -65,20 +107,32 @@ export function initMedia(win: BrowserWindow): void {
   const handle = (raw: HelperLine): void => {
     if (raw.none || !raw.title) {
       current = null
+      currentAppId = ''
       track = ''
       return send()
     }
-    const key = `${raw.appId}|${raw.title}|${raw.artist}`
+    const appId = raw.appId ?? ''
+    const key = `${appId}|${raw.title}|${raw.artist}`
     const art = raw.art ?? (key === track ? current?.art : undefined)
     track = key
+    currentAppId = appId
+    const name = appName(appId)
+    const repeat = raw.repeat === 'none' || raw.repeat === 'track' || raw.repeat === 'list' ? raw.repeat : null
     current = {
       title: raw.title,
       artist: raw.artist ?? '',
-      app: appName(raw.appId ?? ''),
+      app: name,
       playing: !!raw.playing,
       canToggle: !!raw.canToggle,
       canPrev: !!raw.canPrev,
       canNext: !!raw.canNext,
+      durationMs: Math.max(0, Number(raw.durationMs) || 0),
+      positionMs: Math.max(0, Number(raw.positionMs) || 0),
+      positionAt: Number(raw.positionAt) || Date.now(),
+      canSeek: !!raw.canSeek,
+      shuffle: typeof raw.shuffle === 'boolean' ? raw.shuffle : null,
+      repeat,
+      canOpen: !!startAppFor(appId, name),
       art: art || undefined
     }
     send()
@@ -88,17 +142,25 @@ export function initMedia(win: BrowserWindow): void {
     subscribers > 0 && pageVisible && !win.isDestroyed() && win.isVisible() && !win.isMinimized()
 
   const start = (): void => {
-    if (proc) return
-    // Friendly app names from the Start menu (cached after startup; never forces a rescan).
-    scanStartApps()
-      .then((apps) => apps.forEach((a) => startNames.set(a.appId.toLowerCase(), a.name)))
-      .catch(() => {})
+    if (proc || sim) return
+    refreshStartApps()
+    if (FAKE_MEDIA) {
+      const s = createMediaSim((line) => handle(line as HelperLine))
+      sim = s
+      sendToHelper = (line) => s.send(line)
+      if (source !== 'any') s.send(`only ${source}`)
+      return
+    }
     const p = spawn(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helperScript],
       { windowsHide: true }
     )
     proc = p
+    sendToHelper = (line) => {
+      if (proc === p && p.stdin.writable) p.stdin.write(`${line}\n`)
+    }
+    if (source !== 'any') sendToHelper(`only ${source}`)
     let buf = ''
     p.stdout.setEncoding('utf8')
     p.stdout.on('data', (chunk: string) => {
@@ -119,7 +181,10 @@ export function initMedia(win: BrowserWindow): void {
     p.stderr.on('data', (d) => log('media helper stderr:', String(d).trim().slice(0, 300)))
     p.on('error', (err) => log('media helper failed to start:', err.message))
     p.on('exit', (code) => {
-      if (proc === p) proc = null
+      if (proc === p) {
+        proc = null
+        sendToHelper = null
+      }
       // Exited on its own (not because we closed it): try again a few times.
       if (code !== 0 && wanted() && restarts < MAX_RESTARTS) {
         restarts++
@@ -132,9 +197,15 @@ export function initMedia(win: BrowserWindow): void {
   const stop = (): void => {
     if (restartTimer) clearTimeout(restartTimer)
     restartTimer = null
+    if (sim) {
+      sim.stop()
+      sim = null
+      sendToHelper = null
+    }
     const p = proc
     if (!p) return
     proc = null
+    sendToHelper = null
     p.stdin.end() // the helper exits when its input closes
     setTimeout(() => {
       if (p.exitCode === null) p.kill()
@@ -157,9 +228,21 @@ export function initMedia(win: BrowserWindow): void {
     pageVisible = !!visible
     update()
   })
-  ipcMain.on('media:control', (e, cmd: MediaCommand) => {
-    if (e.sender !== win.webContents || !COMMANDS.includes(cmd) || !proc) return
-    proc.stdin.write(`${cmd}\n`)
+  ipcMain.on('media:control', (e, cmd: MediaCommand, value?: number) => {
+    if (e.sender !== win.webContents) return
+    if (cmd === 'open') {
+      const app = current ? startAppFor(currentAppId, current.app) : undefined
+      if (app)
+        launchItem({ id: 'media', kind: 'app', name: app.name, target: app.appId }).catch(() => {})
+      return
+    }
+    if (!sendToHelper) return
+    if (cmd === 'seek') {
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0)
+        sendToHelper(`seek ${Math.round(value)}`)
+      return
+    }
+    if (SIMPLE.includes(cmd)) sendToHelper(cmd)
   })
   // A reload drops renderer subscriptions without unsubscribing.
   win.webContents.on('did-start-loading', () => {

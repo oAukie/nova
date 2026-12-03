@@ -41,13 +41,18 @@ body,
 
 body {
   margin: 0;
-  /* Transparent so the window's acrylic material shows through. */
+  /* Transparent so the window's acrylic material shows through (Glass); Solid paints its own color. */
   background: transparent;
   color: var(--color-ink);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   user-select: none;
   overflow: hidden;
+}
+
+/* Settings → Background → Solid: same color whether Nova is focused or not (matches SOLID_BG in shared/settings.ts). */
+:root[data-surface='solid'] body {
+  background: #3f3f3f;
 }
 
 /* ---------- window shell ---------- */
@@ -408,6 +413,45 @@ body {
   border-color: color-mix(in srgb, var(--accent) 60%, transparent);
   color: var(--color-ink);
   background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+/* "Jump back in" chips and the web-search result row */
+.recent-chip,
+.web-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--hairline);
+  background: rgb(255 255 255 / 0.035);
+  color: var(--color-ink);
+  outline: none;
+  transition:
+    background 180ms,
+    border-color 180ms;
+}
+.recent-chip {
+  height: 48px;
+  padding: 0 14px 0 9px;
+  border-radius: 14px;
+  font-size: 13px;
+}
+.web-row {
+  width: min(100%, 560px);
+  height: 54px;
+  padding: 0 12px 0 9px;
+  border-radius: 16px;
+}
+.recent-chip:hover,
+.recent-chip:focus-visible,
+.web-row:hover,
+.web-row:focus-visible {
+  background: rgb(255 255 255 / 0.07);
+  border-color: var(--hairline-strong);
+}
+.web-row[data-match='true'] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
 /* ---------- edit mode ---------- */

@@ -4,6 +4,7 @@ import { copyFileSync, cpSync, existsSync, mkdirSync } from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { getConfig, loadConfig } from './store'
+import { SOLID_BG, withDefaults } from '@shared/settings'
 import { handleIconProtocol, registerIconScheme } from './icons'
 import { registerIpc } from './ipc'
 import { scanStartApps } from './scanners/apps'
@@ -72,6 +73,7 @@ function createWindow(): BrowserWindow {
   // Dark theme makes the acrylic material tint dark and the caption buttons light.
   nativeTheme.themeSource = 'dark'
   const state = loadWindowState()
+  const glass = withDefaults(getConfig().settings).surface === 'glass'
 
   const mainWindow = new BrowserWindow({
     title: 'Nova',
@@ -84,9 +86,10 @@ function createWindow(): BrowserWindow {
     show: false,
     icon,
     autoHideMenuBar: true,
-    // Frosted glass: Windows 11 acrylic behind a transparent page.
-    backgroundMaterial: 'acrylic',
-    backgroundColor: '#00000000',
+    // Settings → Background. Glass = Windows 11 acrylic behind a transparent page (Windows only draws it while
+    // Nova is active); Solid = a plain dark window color that looks the same focused or not.
+    backgroundMaterial: glass ? 'acrylic' : 'none',
+    backgroundColor: glass ? '#00000000' : SOLID_BG,
     titleBarStyle: 'hidden',
     titleBarOverlay: {
       color: '#00000000',

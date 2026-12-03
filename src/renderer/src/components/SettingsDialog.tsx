@@ -357,13 +357,37 @@ export function SettingsDialog({
               ))}
             </div>
           </Row>
-          <Row label="Glass" hint="How much of your desktop shows through.">
+          <Row
+            label="Background"
+            hint={
+              settings.surface === 'glass'
+                ? 'Frosted glass shows your desktop through Nova. Windows only draws it while Nova is in front.'
+                : 'A solid color that stays the same whether Nova is in front or not.'
+            }
+          >
+            <Segmented
+              value={settings.surface}
+              onChange={(surface) => change({ surface })}
+              options={[
+                { value: 'solid', label: 'Solid' },
+                { value: 'glass', label: 'Glass' }
+              ]}
+            />
+          </Row>
+          <Row
+            label={settings.surface === 'glass' ? 'Glass tint' : 'Darkness'}
+            hint={
+              settings.surface === 'glass'
+                ? 'How much of your desktop shows through.'
+                : 'How dark the background is.'
+            }
+          >
             <div className="flex items-center gap-3 text-[11.5px] text-ink-faint">
-              Clear
+              {settings.surface === 'glass' ? 'Clear' : 'Light'}
               <input
                 type="range"
                 className="range w-[150px]"
-                aria-label="Glass darkness"
+                aria-label="Background darkness"
                 min={TINT_RANGE.min}
                 max={TINT_RANGE.max}
                 step={0.01}
@@ -407,15 +431,74 @@ export function SettingsDialog({
           </Row>
         </Section>
 
-        <Section title="Widgets">
+        <Section title="Now playing">
           <Row
-            label="Now playing"
-            hint="Shows what’s playing (Spotify, YouTube, and more) above the search box, with play/pause and skip."
+            label="Show now playing"
+            hint="What’s playing in Spotify, YouTube, and more, above the search box. Drag the bar or scroll on the card to skip back or ahead."
           >
             <Switch
               label="Show now playing"
               on={settings.showMedia}
               onChange={(showMedia) => change({ showMedia })}
+            />
+          </Row>
+          {settings.showMedia && (
+            <>
+              <Row
+                label="Style"
+                hint={
+                  settings.mediaStyle === 'expanded'
+                    ? 'Bigger art, times, and shuffle and repeat (when the app supports them).'
+                    : 'One slim row with a thin progress line.'
+                }
+              >
+                <Segmented
+                  value={settings.mediaStyle}
+                  onChange={(mediaStyle) => change({ mediaStyle })}
+                  options={[
+                    { value: 'expanded', label: 'Expanded' },
+                    { value: 'compact', label: 'Compact' }
+                  ]}
+                />
+              </Row>
+              <Row label="Show music from">
+                <Segmented
+                  value={settings.mediaSource}
+                  onChange={(mediaSource) => change({ mediaSource })}
+                  options={[
+                    { value: 'any', label: 'All apps' },
+                    { value: 'spotify', label: 'Spotify only' }
+                  ]}
+                />
+              </Row>
+              <Row label="When paused">
+                <Segmented
+                  value={settings.mediaHold}
+                  onChange={(mediaHold) => change({ mediaHold })}
+                  options={[
+                    { value: 'soon', label: 'Hide soon' },
+                    { value: '2m', label: 'After 2 min' },
+                    { value: 'always', label: 'Keep showing' }
+                  ]}
+                />
+              </Row>
+              <Row label="Album art glow" hint="Tints the card with the colors of the album art.">
+                <Switch
+                  label="Album art glow"
+                  on={settings.mediaGlow}
+                  onChange={(mediaGlow) => change({ mediaGlow })}
+                />
+              </Row>
+            </>
+          )}
+        </Section>
+
+        <Section title="Widgets">
+          <Row label="Jump back in" hint="A row of the tiles you open most, above your sections.">
+            <Switch
+              label="Show jump back in"
+              on={settings.showRecent}
+              onChange={(showRecent) => change({ showRecent })}
             />
           </Row>
           <Row label="System stats" hint="CPU, memory, GPU, and disks.">
@@ -472,6 +555,20 @@ export function SettingsDialog({
                 </option>
               ))}
             </select>
+          </Row>
+          <Row
+            label="Web search"
+            hint="When nothing in Nova or on your PC matches, Enter searches the web with this. Nova only sends the search when you press Enter."
+          >
+            <Segmented
+              value={settings.searchEngine}
+              onChange={(searchEngine) => change({ searchEngine })}
+              options={[
+                { value: 'google', label: 'Google' },
+                { value: 'bing', label: 'Bing' },
+                { value: 'duckduckgo', label: 'DuckDuckGo' }
+              ]}
+            />
           </Row>
         </Section>
 

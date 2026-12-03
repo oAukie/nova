@@ -5,9 +5,10 @@
 // at the wrong program anyway.
 import { app, BrowserWindow, globalShortcut, Menu, nativeImage, Tray } from 'electron'
 import type { AppInfo, Settings } from '@shared/types'
-import { withDefaults, type FullSettings } from '@shared/settings'
+import { SOLID_BG, withDefaults, type FullSettings } from '@shared/settings'
 import { paths } from './store'
 import { setAutoUpdate } from './updater'
+import { setMediaSource } from './media'
 import trayIcon from '../../resources/tray.png?asset'
 
 let win: BrowserWindow | null = null
@@ -75,6 +76,18 @@ function applyHotkey(accelerator: string): void {
   if (hotkeyOk) registeredHotkey = accelerator
 }
 
+let appliedSurface: FullSettings['surface'] | null = null
+
+/** Settings → Background: swap the window's material live (the window starts with the saved one). */
+function applySurface(surface: FullSettings['surface']): void {
+  if (!win || win.isDestroyed() || surface === appliedSurface) return
+  const first = appliedSurface === null
+  appliedSurface = surface
+  if (first) return // createWindow already used it
+  win.setBackgroundMaterial(surface === 'glass' ? 'acrylic' : 'none')
+  win.setBackgroundColor(surface === 'glass' ? '#00000000' : SOLID_BG)
+}
+
 function applyLoginItem(on: boolean): void {
   if (!app.isPackaged) return // never write a startup entry for a dev build
   if (app.getLoginItemSettings().openAtLogin !== on) app.setLoginItemSettings({ openAtLogin: on })
@@ -87,6 +100,8 @@ export function applySettings(settings: Settings): void {
   ensureTray(current.closeToTray)
   applyLoginItem(current.startAtLogin)
   setAutoUpdate(current.autoUpdate)
+  applySurface(current.surface)
+  setMediaSource(current.mediaSource)
 }
 
 export function initBehavior(window: BrowserWindow, settings: Settings): void {

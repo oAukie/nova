@@ -2,7 +2,7 @@ import { useEffect, useState, type RefObject } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { CornerDownLeft, Search } from 'lucide-react'
 import { greetingFor } from '../lib/time'
-import { NowPlaying } from './NowPlaying'
+import { NowPlaying, type NowPlayingPrefs } from './NowPlaying'
 
 /** Text whose characters roll up into place when they change (used for the clock). */
 function RollingText({ text }: { text: string }): React.JSX.Element {
@@ -99,7 +99,7 @@ function SearchBar({ query, onQuery, onSubmit, onMove, topMatch, inputRef }: Sea
             e.currentTarget.blur()
           }
         }}
-        placeholder="Search apps, games, sites, folders…"
+        placeholder="Search Nova, your PC, or the web…"
         spellCheck={false}
         className="min-w-0 flex-1 bg-transparent text-[14.5px] text-ink outline-none placeholder:text-ink-faint"
       />
@@ -116,16 +116,16 @@ function SearchBar({ query, onQuery, onSubmit, onMove, topMatch, inputRef }: Sea
 
 interface HeaderProps extends SearchProps {
   name?: string
-  /** Show the now-playing bar above the search box. */
-  showMedia: boolean
+  /** The now-playing card above the search box. */
+  media: NowPlayingPrefs
 }
 
-export function Header({ name, showMedia, ...search }: HeaderProps): React.JSX.Element {
+export function Header({ name, media, ...search }: HeaderProps): React.JSX.Element {
   return (
     <header className="flex shrink-0 items-end justify-between gap-8 px-10 pb-7 pt-3">
       <Clock name={name} />
       <div className="flex w-[440px] max-w-full flex-col items-end gap-3">
-        <NowPlaying enabled={showMedia} />
+        <NowPlaying prefs={media} />
         <SearchBar {...search} />
       </div>
     </header>

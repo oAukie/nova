@@ -13,6 +13,8 @@ import { fetchFavicon, importImage } from './icons'
 import { loadNotes, saveNotes, saveNotesSync } from './notes'
 import { checkForUpdates, getUpdateStatus, installUpdate } from './updater'
 import { log } from './log'
+import { withDefaults } from '@shared/settings'
+import { webTarget } from '@shared/search'
 
 const PROGRAM_EXTS = ['.exe', '.lnk', '.bat', '.cmd', '.url', '.appref-ms']
 
@@ -76,6 +78,40 @@ export function registerIpc(): void {
     } catch (err) {
       return { ok: false, error: (err as Error).message }
     }
+  })
+
+  // Search results that aren't pinned. The renderer only names them; main checks they really are a Start
+  // menu app or an installed library game before opening anything.
+  ipcMain.handle('found:launch', async (_e, kind: unknown, key: unknown): Promise<LaunchResult> => {
+    if (typeof key !== 'string' || !key) return { ok: false, error: 'Unknown item.' }
+    try {
+      if (kind === 'game') {
+        const game = (await scanGames()).find((g) => g.key === key)
+        if (!game) return { ok: false, error: 'That game isn’t installed anymore.' }
+        return await launchItem({ id: 'found', kind: 'game', name: game.name, target: game.target })
+      }
+      if (kind === 'app') {
+        const found = (await scanStartApps()).find((a) => a.appId === key)
+        if (!found) return { ok: false, error: 'That app isn’t in the Start menu anymore.' }
+        return await launchItem({
+          id: 'found',
+          kind: found.isGame ? 'game' : 'app',
+          name: found.name,
+          target: found.appId
+        })
+      }
+    } catch (err) {
+      return { ok: false, error: (err as Error).message }
+    }
+    return { ok: false, error: 'Unknown item.' }
+  })
+
+  ipcMain.handle('web:search', async (_e, query: unknown) => {
+    if (typeof query !== 'string') return false
+    const target = webTarget(query, withDefaults(getConfig().settings).searchEngine)
+    if (!target || !/^https?:\/\//i.test(target.url)) return false
+    await shell.openExternal(target.url)
+    return true
   })
 
   ipcMain.handle('item:reveal', (_e, id: string) => {

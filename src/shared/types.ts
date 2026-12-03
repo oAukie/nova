@@ -47,8 +47,13 @@ export interface Settings {
   userName?: string
   /** Accent color preset key (see ACCENTS in renderer/src/lib/visuals.ts). */
   accent?: string
-  /** Darkness of the tint over the glass, 0.15 (clear) to 0.75 (dark). */
+  /** Darkness of the tint over the background, 0.15 (light) to 0.75 (dark). */
   tint?: number
+  /**
+   * Window background. 'solid' looks the same focused or not; 'glass' is Windows 11 acrylic, which Windows only
+   * draws while Nova is the active window (it falls back to a flat color otherwise).
+   */
+  surface?: 'solid' | 'glass'
   tileSize?: 'compact' | 'normal' | 'large'
   showStats?: boolean
   showNotes?: boolean
@@ -64,6 +69,18 @@ export interface Settings {
   autoUpdate?: boolean
   /** Show the now-playing bar in the header while music or video plays. */
   showMedia?: boolean
+  /** Now playing: 'expanded' = card with a seek bar, times, shuffle/repeat; 'compact' = slim bar. */
+  mediaStyle?: 'expanded' | 'compact'
+  /** Now playing: follow any media app, or only Spotify. */
+  mediaSource?: 'any' | 'spotify'
+  /** Now playing: after playback pauses, hide soon (a few seconds), after 2 minutes, or keep showing. */
+  mediaHold?: 'soon' | '2m' | 'always'
+  /** Now playing: soft album-art glow behind the bar. */
+  mediaGlow?: boolean
+  /** Where the search box sends a query that nothing in Nova or on the PC matches. */
+  searchEngine?: 'google' | 'bing' | 'duckduckgo'
+  /** "Jump back in": a row of the tiles you open most, above the board. */
+  showRecent?: boolean
   /** true once the first-run welcome was finished or skipped. */
   welcomed?: boolean
 }
@@ -88,11 +105,23 @@ export interface MediaState {
   canToggle: boolean
   canPrev: boolean
   canNext: boolean
+  /** Track length in ms (0 = unknown). */
+  durationMs: number
+  /** Position in ms as of `positionAt` (epoch ms); add the time since then while playing. */
+  positionMs: number
+  positionAt: number
+  canSeek: boolean
+  /** null = the app doesn't support it. */
+  shuffle: boolean | null
+  repeat: 'none' | 'track' | 'list' | null
+  /** Nova can bring the app to the front (false for browsers, which would open a new window). */
+  canOpen: boolean
   /** Album/video art as a data: URL, when the app provides one. */
   art?: string
 }
 
-export type MediaCommand = 'toggle' | 'next' | 'prev'
+/** 'seek' takes a position in ms. */
+export type MediaCommand = 'toggle' | 'next' | 'prev' | 'shuffle' | 'repeat' | 'open' | 'seek'
 
 /** Facts about the running app, shown in Settings. */
 export interface AppInfo {
@@ -197,6 +226,10 @@ export interface NovaApi {
   getConfig(): Promise<NovaConfig>
   saveConfig(config: NovaConfig): Promise<void>
   launch(itemId: string): Promise<LaunchResult>
+  /** Opens an unpinned search result: a Start menu app (by AppID) or a library game (by gameKey). */
+  launchFound(kind: 'app' | 'game', key: string): Promise<LaunchResult>
+  /** Opens the query as a site, or searches the web for it with the chosen engine. */
+  webSearch(query: string): Promise<boolean>
   reveal(itemId: string): Promise<void>
   scanApps(force?: boolean): Promise<StartApp[]>
   /** Installed Steam + Epic games with cover art copied into the icons folder. */
@@ -233,5 +266,5 @@ export interface NovaApi {
   onMedia(callback: (media: MediaState | null) => void): () => void
   /** Pause/resume the media watcher (e.g. while the page is hidden). */
   setMediaActive(active: boolean): void
-  mediaControl(command: MediaCommand): void
+  mediaControl(command: MediaCommand, value?: number): void
 }

@@ -6,6 +6,8 @@ const api: NovaApi = {
   getConfig: () => ipcRenderer.invoke('config:get'),
   saveConfig: (config) => ipcRenderer.invoke('config:save', config),
   launch: (itemId) => ipcRenderer.invoke('item:launch', itemId),
+  launchFound: (kind, key) => ipcRenderer.invoke('found:launch', kind, key),
+  webSearch: (query) => ipcRenderer.invoke('web:search', query),
   reveal: (itemId) => ipcRenderer.invoke('item:reveal', itemId),
   scanApps: (force) => ipcRenderer.invoke('apps:scan', force),
   scanGames: (force) => ipcRenderer.invoke('games:scan', force),
@@ -52,7 +54,7 @@ const api: NovaApi = {
     }
   },
   setMediaActive: (active) => ipcRenderer.send('media:active', active),
-  mediaControl: (command) => ipcRenderer.send('media:control', command)
+  mediaControl: (command, value) => ipcRenderer.send('media:control', command, value)
 }
 
 contextBridge.exposeInMainWorld('api', api)
