@@ -4,7 +4,8 @@ import { FolderSearch, Pencil, Pin, Play, Trash2 } from 'lucide-react'
 import { Intro } from './components/Intro'
 import { useSpotlight } from './state/useSpotlight'
 import { greetingLine, markIntroPlayed, shouldPlayIntro } from './lib/time'
-import type { LaunchItem, LibraryGame, Section, StartApp } from '@shared/types'
+import type { LaunchItem, LibraryGame, Section, StartApp, UpdateStatus } from '@shared/types'
+import { UpdateNotice } from './components/UpdateNotice'
 import { webTarget } from '@shared/search'
 import { filterSections, findOnPc, foundKey, recentItems } from './lib/search'
 import { RecentRow, WebSearchRow } from './components/SearchExtras'
@@ -84,22 +85,21 @@ function App(): React.JSX.Element {
     if (error) show({ message: error, tone: 'error' }, 6000)
   }, [error, show])
 
-  // A downloaded update: offer to restart now (it also installs by itself the next time Nova quits).
+  // A downloaded update: a notice that stays until the user picks Restart now or Later; after Later, a title-bar
+  // button keeps it one click away. (It also installs by itself the next time Nova quits.) Asks for the current
+  // status too, so a reload doesn't lose an update that finished before this page subscribed.
+  const [update, setUpdate] = useState<{ version: string; later: boolean } | null>(null)
   useEffect(() => {
-    let offered = ''
-    return window.api.onUpdateStatus((s) => {
-      if (s.state !== 'ready' || s.version === offered) return
-      offered = s.version
-      show(
-        {
-          message: `Nova ${s.version} is ready to install.`,
-          tone: 'success',
-          action: { label: 'Restart', run: () => window.api.installUpdate() }
-        },
-        20000
-      )
-    })
-  }, [show])
+    const take = (s: UpdateStatus): void => {
+      if (s.state === 'ready')
+        setUpdate((u) => (u?.version === s.version ? u : { version: s.version, later: false }))
+    }
+    window.api
+      .getUpdateStatus()
+      .then(take)
+      .catch(() => {})
+    return window.api.onUpdateStatus(take)
+  }, [])
 
   // Once the layout is loaded, read the Steam/Epic libraries and give pinned games their cover art.
   const [library, setLibrary] = useState<LibraryGame[]>([])
@@ -292,6 +292,8 @@ function App(): React.JSX.Element {
         logoHidden={
           boot === 'pending' || boot === 'intro' || boot === 'revealing' || previewKey > 0
         }
+        updateReady={update?.later ? update.version : undefined}
+        onShowUpdate={() => setUpdate((u) => u && { ...u, later: false })}
       />
 
       {contentVisible && (
@@ -517,6 +519,13 @@ function App(): React.JSX.Element {
           />
         )}
       </AnimatePresence>
+
+      <UpdateNotice
+        version={update?.version ?? ''}
+        open={!!update && !update.later && boot === 'ready' && previewKey === 0 && !showWelcome}
+        onRestart={() => window.api.installUpdate()}
+        onLater={() => setUpdate((u) => u && { ...u, later: true })}
+      />
 
       <Toast toast={toast} onHide={hide} />
     </div>

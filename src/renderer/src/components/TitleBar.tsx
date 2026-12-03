@@ -1,5 +1,5 @@
 import { useId, type Ref } from 'react'
-import { Check, LayoutGrid, Settings } from 'lucide-react'
+import { Check, LayoutGrid, RotateCw, Settings } from 'lucide-react'
 import { SPARK_PATH, STAR_PATH } from '../lib/visuals'
 
 /** The Nova mark: accent-gradient star + companion sparkle. */
@@ -34,13 +34,24 @@ interface Props {
   logoRef?: Ref<HTMLSpanElement>
   /** Hidden while the opening animation's star is flying in, so it can take its place. */
   logoHidden?: boolean
+  /** A downloaded update the user put off with "Later": a small button that brings the notice back. */
+  updateReady?: string
+  onShowUpdate?: () => void
 }
 
 /**
  * The app's own title bar. The whole strip drags the window; Windows draws the
  * real minimize/maximize/close buttons in the ~140px reserved on the right.
  */
-export function TitleBar({ editing, onToggleEdit, onSettings, logoRef, logoHidden }: Props): React.JSX.Element {
+export function TitleBar({
+  editing,
+  onToggleEdit,
+  onSettings,
+  logoRef,
+  logoHidden,
+  updateReady,
+  onShowUpdate
+}: Props): React.JSX.Element {
   return (
     <div className="drag flex h-11 shrink-0 items-center pl-5 pr-[150px]">
       <span ref={logoRef} className="grid h-[18px] w-[18px] place-items-center" style={{ opacity: logoHidden ? 0 : 1 }}>
@@ -48,6 +59,15 @@ export function TitleBar({ editing, onToggleEdit, onSettings, logoRef, logoHidde
       </span>
       <span className="ml-2.5 text-[13px] font-semibold tracking-[0.08em] text-ink/85">Nova</span>
       <div className="no-drag ml-auto flex items-center gap-1">
+        {updateReady && (
+          <button
+            className="update-pill mr-1"
+            title={`Nova ${updateReady} is downloaded. Click to restart and finish updating.`}
+            onClick={onShowUpdate}
+          >
+            <RotateCw size={12} strokeWidth={2.2} /> Update ready
+          </button>
+        )}
         {editing ? (
           <button className="btn btn-primary h-8" onClick={onToggleEdit}>
             <Check size={14} /> Done

@@ -415,6 +415,35 @@ body {
   background: color-mix(in srgb, var(--accent) 6%, transparent);
 }
 
+/* Update ready: corner notice + the title-bar button left after "Later" */
+.update-notice {
+  background-color: rgb(20 23 42 / 0.88);
+  backdrop-filter: blur(24px);
+  box-shadow:
+    0 24px 60px -18px rgb(0 0 0 / 0.65),
+    0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.update-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #0b0d18;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  box-shadow: 0 0 14px color-mix(in srgb, var(--accent) 45%, transparent);
+  transition:
+    transform 150ms,
+    box-shadow 150ms;
+}
+.update-pill:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 65%, transparent);
+}
+
 /* "Jump back in" chips and the web-search result row */
 .recent-chip,
 .web-row {

@@ -41,6 +41,10 @@ export async function checkForUpdates(): Promise<void> {
 
 export function installUpdate(): void {
   if (status.state !== 'ready') return
+  if (!app.isPackaged) {
+    log('updater: (dev) Restart clicked for', status.version, '- nothing to install when running from source')
+    return
+  }
   log('updater: restarting to install', status.version)
   // Silent install, then reopen Nova.
   autoUpdater.quitAndInstall(true, true)
@@ -73,6 +77,9 @@ export function initUpdater(window: BrowserWindow): void {
   win = window
   if (!app.isPackaged) {
     log('updater: skipped (not packaged)')
+    // Dev only: NOVA_FAKE_UPDATE=1.2.9 pretends that version finished downloading, to test the "ready" notice.
+    const fake = process.env.NOVA_FAKE_UPDATE ?? ''
+    if (/^\d+\.\d+\.\d+$/.test(fake)) setTimeout(() => set({ state: 'ready', version: fake }), 4000)
     return
   }
   autoUpdater.logger = {
