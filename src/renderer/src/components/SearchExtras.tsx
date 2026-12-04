@@ -2,6 +2,7 @@ import { useContext } from 'react'
 import { motion } from 'motion/react'
 import {
   ArrowRightLeft,
+  Briefcase,
   Calculator,
   Copy,
   CornerDownLeft,
@@ -130,7 +131,8 @@ const SMART_ICONS: Record<SmartAction['type'], LucideIcon> = {
   focus: Timer,
   todo: ListTodo,
   note: StickyNote,
-  group: Layers
+  group: Layers,
+  'work-mode': Briefcase
 }
 
 /** Smart search's answer (math, a conversion) or command, shown first or after the tiles (see SmartResult.top). */

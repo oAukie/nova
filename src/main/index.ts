@@ -16,6 +16,7 @@ import { initMedia } from './media'
 import { applyDockSettings, initDock } from './dock'
 import { initCaptures, refreshCaptures } from './captures'
 import { initActivity, refreshActivity } from './activity'
+import { checkSchedule, initSchedule } from './schedule'
 import { registerWindow } from './windows'
 import { initTimer, refreshTimer } from './timer'
 import { QUIET } from './dev'
@@ -153,6 +154,7 @@ if (isPrimary) {
     initActivity()
     initDock(win)
     initCaptures()
+    initSchedule()
 
     // Every config change (the UI, a profile switch, a restore) re-applies what depends on it.
     onConfigSaved((prev, next) => {
@@ -160,6 +162,7 @@ if (isPrimary) {
       applyDockSettings(withDefaults(next.settings)) // the dock's shortcut
       refreshActivity() // re-match tiles (a new one may already be running), tracking on/off
       refreshTimer() // an idle timer shows a new preset's length
+      checkSchedule() // a schedule that was just set may already cover the current time
       const before = prev?.settings?.backgroundImage ?? ''
       const after = next.settings?.backgroundImage ?? ''
       if (prev && after !== before) pruneBackgrounds(after) // drop the picture that was replaced

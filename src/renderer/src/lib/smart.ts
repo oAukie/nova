@@ -2,7 +2,7 @@
 //   math         "12*(3+4)", "2^10", "sqrt(81)", "15% of 80", "120 + 15%"
 //   conversions  "5 km in mi", "100f to c", "2.5 gb in mb", "90 min in h", "60 mph in km/h"
 //   actions      "settings", "edit", "dock", "screen time", "profile work", "timer start", "focus 50",
-//                "todo buy milk", "note call mom", "group work mode"
+//                "todo buy milk", "note call mom", "group work mode", "work mode" (on/off for this profile)
 // Pure (no window.api): App runs the action it returns. Math is parsed by hand; nothing is ever eval'd.
 
 export type SmartAction =
@@ -16,6 +16,7 @@ export type SmartAction =
   | { type: 'todo'; text: string }
   | { type: 'note'; text: string }
   | { type: 'group'; id: string; name: string }
+  | { type: 'work-mode'; on: boolean }
 
 export type SmartResult = (
   | { kind: 'calc'; copy: string }
@@ -34,6 +35,8 @@ export type SmartResult = (
 export interface SmartContext {
   profiles: { id: string; name: string }[]
   activeProfile: string
+  /** The current profile has Work Mode on. */
+  workMode: boolean
   groups: { id: string; name: string }[]
   /** Commands that only make sense when that feature is on. */
   hasDock: boolean
@@ -47,11 +50,13 @@ export interface SmartContext {
 export function formatNumber(v: number, decimals = 10): string {
   if (!Number.isFinite(v)) return String(v)
   const clean = Number(v.toPrecision(12))
-  if (Math.abs(clean) >= 1e15 || (clean !== 0 && Math.abs(clean) < 1e-9)) return clean.toExponential(6).replace(/\.?0+e/, 'e')
+  if (Math.abs(clean) >= 1e15 || (clean !== 0 && Math.abs(clean) < 1e-9))
+    return clean.toExponential(6).replace(/\.?0+e/, 'e')
   return clean.toLocaleString('en-US', { maximumFractionDigits: decimals })
 }
 
-const plain = (v: number, decimals = 10): string => String(Number(Number(v.toPrecision(12)).toFixed(decimals)))
+const plain = (v: number, decimals = 10): string =>
+  String(Number(Number(v.toPrecision(12)).toFixed(decimals)))
 
 // ---------------------------------------------------------------- math
 
@@ -72,7 +77,10 @@ const FUNCS: Record<string, (x: number) => number> = {
 const CONSTS: Record<string, number> = { pi: Math.PI, e: Math.E }
 
 function tokenize(src: string): Tok[] | null {
-  const s = src.replace(/×/g, '*').replace(/÷/g, '/').replace(/(\d),(?=\d{3}\b)/g, '$1')
+  const s = src
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/(\d),(?=\d{3}\b)/g, '$1')
   const out: Tok[] = []
   let i = 0
   while (i < s.length) {
@@ -90,7 +98,8 @@ function tokenize(src: string): Tok[] | null {
     } else if (/[a-z]/i.test(c)) {
       const m = /^[a-z]+/i.exec(s.slice(i))!
       const id = m[0].toLowerCase()
-      if (id === 'x') out.push({ t: 'op', v: '*' }) // "3 x 4"
+      if (id === 'x')
+        out.push({ t: 'op', v: '*' }) // "3 x 4"
       else out.push({ t: 'id', v: id })
       i += m[0].length
     } else {
@@ -122,7 +131,12 @@ function parse(tokens: Tok[]): number | null {
     const a = tokens[pos]
     const b = tokens[pos + 1]
     const c = tokens[pos + 2]
-    return a?.t === 'num' && b?.t === 'op' && b.v === '%' && (!c || (c.t === 'op' && '+-)'.includes(c.v)))
+    return (
+      a?.t === 'num' &&
+      b?.t === 'op' &&
+      b.v === '%' &&
+      (!c || (c.t === 'op' && '+-)'.includes(c.v)))
+    )
   }
   function term(): number {
     let v = unary()
@@ -217,8 +231,15 @@ function calc(q: string): SmartResult | null {
   if (/^\s*\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}\s*$/.test(q)) return null // a date, not a subtraction
   const v = evaluate(q)
   if (v === null) return null
-  if (!Number.isFinite(v)) return { kind: 'calc', title: '= ∞', detail: 'That divides by zero', copy: '', top: true }
-  return { kind: 'calc', title: `= ${formatNumber(v)}`, detail: `${q.trim()} · Enter to copy`, copy: plain(v), top: true }
+  if (!Number.isFinite(v))
+    return { kind: 'calc', title: '= ∞', detail: 'That divides by zero', copy: '', top: true }
+  return {
+    kind: 'calc',
+    title: `= ${formatNumber(v)}`,
+    detail: `${q.trim()} · Enter to copy`,
+    copy: plain(v),
+    top: true
+  }
 }
 
 // ---------------------------------------------------------------- conversions
@@ -299,23 +320,33 @@ units('temp', [
   [['k', 'kelvin'], 0, 'K']
 ])
 
-const toKelvin = (v: number, u: string): number => (u === '°C' ? v + 273.15 : u === '°F' ? ((v - 32) * 5) / 9 + 273.15 : v)
-const fromKelvin = (k: number, u: string): number => (u === '°C' ? k - 273.15 : u === '°F' ? ((k - 273.15) * 9) / 5 + 32 : k)
+const toKelvin = (v: number, u: string): number =>
+  u === '°C' ? v + 273.15 : u === '°F' ? ((v - 32) * 5) / 9 + 273.15 : v
+const fromKelvin = (k: number, u: string): number =>
+  u === '°C' ? k - 273.15 : u === '°F' ? ((k - 273.15) * 9) / 5 + 32 : k
 
 function unitOf(raw: string): Unit | undefined {
-  const k = raw.trim().toLowerCase().replace(/\s+/g, ' ').replace(/^degrees? /, 'deg')
+  const k = raw
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .replace(/^degrees? /, 'deg')
   return U[k] ?? U[k.replace(/^deg/, '')] ?? U[k.replace(/ /g, '')]
 }
 
 /** "5 km in mi" → the converted value; null if the query isn't a conversion. Exported for tests. */
 export function convert(q: string): { value: number; from: Unit; to: Unit; amount: number } | null {
-  const m = /^\s*(-?[\d.,]+)\s*([a-z°"'/ ]+?)\s+(?:to|in|into|as|->|=)\s+([a-z°"'/ ]+?)\s*\??$/i.exec(q)
+  const m =
+    /^\s*(-?[\d.,]+)\s*([a-z°"'/ ]+?)\s+(?:to|in|into|as|->|=)\s+([a-z°"'/ ]+?)\s*\??$/i.exec(q)
   if (!m) return null
   const amount = Number(m[1].replace(/,/g, ''))
   const from = unitOf(m[2])
   const to = unitOf(m[3])
   if (!Number.isFinite(amount) || !from || !to || from.cat !== to.cat) return null
-  const value = from.cat === 'temp' ? fromKelvin(toKelvin(amount, from.label), to.label) : (amount * from.f) / to.f
+  const value =
+    from.cat === 'temp'
+      ? fromKelvin(toKelvin(amount, from.label), to.label)
+      : (amount * from.f) / to.f
   return { value, from, to, amount }
 }
 
@@ -357,18 +388,45 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
     top
   })
 
-  if (/^(open )?settings$/.test(n)) return act('Open Nova Settings', 'Command', { type: 'settings' }, n !== 'settings')
-  if (/^edit( layout)?$/.test(n)) return act('Edit layout', 'Rename, reorder, drag between sections', { type: 'edit' }, n !== 'edit')
+  if (/^(open )?settings$/.test(n))
+    return act('Open Nova Settings', 'Command', { type: 'settings' }, n !== 'settings')
+  if (/^edit( layout)?$/.test(n))
+    return act(
+      'Edit layout',
+      'Rename, reorder, drag between sections',
+      { type: 'edit' },
+      n !== 'edit'
+    )
   if (ctx.hasDock && /^(mini )?dock$|^(show|hide|toggle) (the )?(mini )?dock$/.test(n))
     return act('Show or hide the mini dock', 'The floating bar', { type: 'dock' }, n !== 'dock')
-  if (ctx.hasScreenTime && /^screen ?time$/.test(n)) return act('Screen time', 'Jump to the widget', { type: 'screen-time' }, false)
+  if (ctx.hasScreenTime && /^screen ?time$/.test(n))
+    return act('Screen time', 'Jump to the widget', { type: 'screen-time' }, false)
+
+  const work =
+    /^(?:work|study|school|distraction[- ]free) ?mode(?: (on|off))?$|^(?:no|hide) distractions$/.exec(
+      n
+    )
+  if (work) {
+    const on = work[1] ? work[1] === 'on' : !ctx.workMode
+    return act(
+      on ? 'Turn Work Mode on' : 'Turn Work Mode off',
+      on ? 'Hide games and distractions in this profile' : 'Show everything again in this profile',
+      { type: 'work-mode', on },
+      // Bare "work mode" comes after your tiles, so a launch group called "Work mode" still opens on Enter.
+      !!work[1]
+    )
+  }
 
   const prof = /^(?:profile|switch to|use) (.+)$/.exec(n)
   if (prof) {
     const p = byName(ctx.profiles, prof[1])
     if (p) {
       return p.id === ctx.activeProfile
-        ? act(`${p.name} is the current profile`, 'Profile', { type: 'profile', id: p.id, name: p.name })
+        ? act(`${p.name} is the current profile`, 'Profile', {
+            type: 'profile',
+            id: p.id,
+            name: p.name
+          })
         : act(`Switch to ${p.name}`, 'Profile', { type: 'profile', id: p.id, name: p.name })
     }
   }
@@ -376,13 +434,21 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
   if (ctx.hasTimer) {
     const timer = /^(?:timer|pomodoro) (start|pause|stop|reset|skip)$/.exec(n)
     if (timer) {
-      const command = timer[1] === 'stop' ? 'pause' : (timer[1] as 'start' | 'pause' | 'reset' | 'skip')
-      const label = { start: 'Start', pause: 'Pause', reset: 'Reset', skip: 'Skip to the next part of' }[command]
+      const command =
+        timer[1] === 'stop' ? 'pause' : (timer[1] as 'start' | 'pause' | 'reset' | 'skip')
+      const label = {
+        start: 'Start',
+        pause: 'Pause',
+        reset: 'Reset',
+        skip: 'Skip to the next part of'
+      }[command]
       return act(`${label} the focus timer`, 'Focus', { type: 'timer', command })
     }
     const focus = /^focus(?: (25|50|90))?$/.exec(n)
     if (focus) {
-      const preset = ({ '25': '25/5', '50': '50/10', '90': '90/15' } as const)[(focus[1] ?? '25') as '25' | '50' | '90']
+      const preset = ({ '25': '25/5', '50': '50/10', '90': '90/15' } as const)[
+        (focus[1] ?? '25') as '25' | '50' | '90'
+      ]
       return act(
         `Focus for ${preset.split('/')[0]} minutes`,
         `${preset.split('/')[1]}-minute breaks · Starts now`,
@@ -393,9 +459,11 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
   }
 
   const todo = /^(?:todo|to-do|task|remind me to)\s+(.+)$/i.exec(q.trim())
-  if (todo) return act(`Add to-do: ${todo[1].trim()}`, 'To-do list', { type: 'todo', text: todo[1].trim() })
+  if (todo)
+    return act(`Add to-do: ${todo[1].trim()}`, 'To-do list', { type: 'todo', text: todo[1].trim() })
   const note = /^note\s+(.+)$/i.exec(q.trim())
-  if (note) return act(`Add note: ${note[1].trim()}`, 'Notes', { type: 'note', text: note[1].trim() })
+  if (note)
+    return act(`Add note: ${note[1].trim()}`, 'Notes', { type: 'note', text: note[1].trim() })
 
   const grp = /^(?:group|run) (.+)$/.exec(n)
   if (grp) {

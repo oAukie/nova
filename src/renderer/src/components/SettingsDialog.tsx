@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import {
   AlertCircle,
+  Briefcase,
   Check,
+  Clock,
   Download,
   FolderOpen,
   Image as ImageIcon,
@@ -13,8 +15,22 @@ import {
   Trash2,
   Upload
 } from 'lucide-react'
-import type { AppInfo, BackupSummary, CaptureSource, ProfileMeta, Settings, UpdateStatus } from '@shared/types'
-import { DOCK_HOTKEY_CHOICES, HOTKEY_CHOICES, TINT_RANGE, type FullSettings } from '@shared/settings'
+import type {
+  AppInfo,
+  BackupSummary,
+  CaptureSource,
+  ProfileMeta,
+  ProfileSchedule,
+  Settings,
+  UpdateStatus
+} from '@shared/types'
+import {
+  DOCK_HOTKEY_CHOICES,
+  HOTKEY_CHOICES,
+  TINT_RANGE,
+  type FullSettings
+} from '@shared/settings'
+import { DEFAULT_SCHEDULE, scheduleLabel } from '@shared/schedule'
 import { useDockOpen } from '../state/dock'
 import { Modal } from './Modal'
 import { ACCENTS, iconUrl } from '../lib/visuals'
@@ -24,7 +40,10 @@ export interface ProfileControls {
   active: string
   onSwitch: (id: string) => void
   onNew: () => void
-  onUpdate: (id: string, patch: Partial<Pick<ProfileMeta, 'name' | 'accent'>>) => void
+  onUpdate: (
+    id: string,
+    patch: Partial<Pick<ProfileMeta, 'name' | 'accent' | 'workMode' | 'schedule'>>
+  ) => void
   onRemove: (id: string) => void
 }
 
@@ -39,7 +58,88 @@ interface Props {
   focus?: string | null
 }
 
-/** Settings → Profiles: rename, accent, switch, delete, and the game auto-switch. */
+const WEEK = [
+  { day: 1, label: 'M', name: 'Monday' },
+  { day: 2, label: 'T', name: 'Tuesday' },
+  { day: 3, label: 'W', name: 'Wednesday' },
+  { day: 4, label: 'T', name: 'Thursday' },
+  { day: 5, label: 'F', name: 'Friday' },
+  { day: 6, label: 'S', name: 'Saturday' },
+  { day: 0, label: 'S', name: 'Sunday' }
+]
+
+/** A profile's weekly window: on/off, days, from/to. Main does the switching (src/main/schedule.ts). */
+function ScheduleEditor({
+  name,
+  schedule,
+  onChange
+}: {
+  name: string
+  schedule?: ProfileSchedule
+  onChange: (s: ProfileSchedule) => void
+}): React.JSX.Element {
+  const s = schedule ?? { ...DEFAULT_SCHEDULE, on: false }
+  const set = (patch: Partial<ProfileSchedule>): void => onChange({ ...s, ...patch })
+  const label = scheduleLabel(s)
+  return (
+    <div className="ml-1 flex flex-col gap-2.5 rounded-xl border border-white/[0.06] bg-white/[0.03] p-3">
+      <div className="flex items-center gap-3">
+        <span className="flex-1 text-[12.5px] text-ink-dim">
+          {s.on && label
+            ? `Nova switches to ${name} ${label}, and back afterwards.`
+            : `Switch to ${name} at set times`}
+        </span>
+        <Switch label={`Use ${name} at set times`} on={s.on} onChange={(on) => set({ on })} />
+      </div>
+      <div
+        className={`flex flex-wrap items-center gap-2 ${s.on ? '' : 'pointer-events-none opacity-45'}`}
+      >
+        <div className="flex gap-1">
+          {WEEK.map((d) => {
+            const picked = s.days.includes(d.day)
+            return (
+              <button
+                key={d.day}
+                className={`chip !h-7 !w-7 justify-center !px-0 ${picked ? 'chip-on' : ''}`}
+                aria-pressed={picked}
+                title={d.name}
+                onClick={() =>
+                  set({
+                    days: picked ? s.days.filter((x) => x !== d.day) : [...s.days, d.day].sort()
+                  })
+                }
+              >
+                {d.label}
+              </button>
+            )
+          })}
+        </div>
+        <span className="ml-2 text-[12px] text-ink-faint">from</span>
+        <input
+          type="time"
+          className="input h-8 w-[104px] py-0"
+          aria-label={`${name} starts at`}
+          value={s.start.padStart(5, '0')}
+          onChange={(e) => e.target.value && set({ start: e.target.value })}
+        />
+        <span className="text-[12px] text-ink-faint">to</span>
+        <input
+          type="time"
+          className="input h-8 w-[104px] py-0"
+          aria-label={`${name} ends at`}
+          value={s.end.padStart(5, '0')}
+          onChange={(e) => e.target.value && set({ end: e.target.value })}
+        />
+      </div>
+      <p className="text-[11.5px] leading-snug text-ink-faint">
+        Switching by hand still works: Nova only switches when the time starts and ends. While a
+        game has switched profiles, the schedule waits until it closes.
+      </p>
+    </div>
+  )
+}
+
+/** Settings → Profiles: rename, accent, Work Mode, schedule, switch, delete, and the game auto-switch. */
 function ProfilesSection({
   controls,
   gamingProfile,
@@ -51,60 +151,108 @@ function ProfilesSection({
 }): React.JSX.Element {
   const { profiles, active } = controls
   const [confirmId, setConfirmId] = useState<string | null>(null)
+  const [scheduleId, setScheduleId] = useState<string | null>(null)
   return (
     <Section title="Profiles" id="settings-profiles">
       <p className="-mt-1 text-[12px] leading-snug text-ink-faint">
-        Each profile has its own sections and tiles. Switch from the chip next to “Nova” in the title bar, the tray
-        icon, or by typing “profile” and its name in search.
+        Each profile has its own sections and tiles. Switch from the chip next to “Nova” in the
+        title bar, the tray icon, or by typing “profile” and its name in search.{' '}
+        <Briefcase size={11} className="inline -mt-0.5" /> Work Mode hides games and distractions in
+        that profile; <Clock size={11} className="inline -mt-0.5" /> switches to it at set times.
       </p>
       <div className="flex flex-col gap-2">
         {profiles.map((p) => (
-          <div key={p.id} className="flex items-center gap-2">
-            <input
-              className="input h-8 min-w-0 flex-1"
-              aria-label="Profile name"
-              maxLength={40}
-              value={p.name}
-              onChange={(e) => controls.onUpdate(p.id, { name: e.target.value })}
-            />
-            <select
-              className="input h-8 w-[130px] py-0"
-              aria-label={`Accent color for ${p.name}`}
-              title="Accent color while this profile is in use"
-              value={p.accent ?? ''}
-              onChange={(e) => controls.onUpdate(p.id, { accent: e.target.value || undefined })}
-            >
-              <option value="">Usual accent</option>
-              {Object.entries(ACCENTS).map(([key, { name }]) => (
-                <option key={key} value={key}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            {p.id === active ? (
-              <span className="w-[70px] text-center text-[11.5px] font-semibold text-accent-2">In use</span>
-            ) : (
-              <button className="btn !h-8 w-[70px] !px-0" onClick={() => controls.onSwitch(p.id)}>
-                Switch
+          <div key={p.id} className="flex flex-col gap-2">
+            <div className="flex items-center gap-2">
+              <input
+                className="input h-8 min-w-0 flex-1"
+                aria-label="Profile name"
+                maxLength={40}
+                value={p.name}
+                onChange={(e) => controls.onUpdate(p.id, { name: e.target.value })}
+              />
+              <select
+                className="input h-8 w-[130px] py-0"
+                aria-label={`Accent color for ${p.name}`}
+                title="Accent color while this profile is in use"
+                value={p.accent ?? ''}
+                onChange={(e) => controls.onUpdate(p.id, { accent: e.target.value || undefined })}
+              >
+                <option value="">Usual accent</option>
+                {Object.entries(ACCENTS).map(([key, { name }]) => (
+                  <option key={key} value={key}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              <button
+                className={`icon-btn !h-8 !w-8 shrink-0 ${p.workMode ? 'icon-btn-on' : ''}`}
+                role="switch"
+                aria-checked={!!p.workMode}
+                aria-label={`Work Mode for ${p.name}`}
+                title={
+                  p.workMode
+                    ? `Work Mode is on for ${p.name}: games and distractions are hidden. Click to turn it off.`
+                    : `Turn on Work Mode for ${p.name}: hide games and distractions while it's in use`
+                }
+                onClick={() => controls.onUpdate(p.id, { workMode: !p.workMode || undefined })}
+              >
+                <Briefcase size={15} />
               </button>
+              <button
+                className={`icon-btn !h-8 !w-8 shrink-0 ${p.schedule?.on ? 'icon-btn-on' : ''}`}
+                aria-expanded={scheduleId === p.id}
+                aria-label={`Schedule for ${p.name}`}
+                title={
+                  scheduleLabel(p.schedule)
+                    ? `Used ${scheduleLabel(p.schedule)}`
+                    : `Use ${p.name} at set times`
+                }
+                onClick={() => setScheduleId((id) => (id === p.id ? null : p.id))}
+              >
+                <Clock size={15} />
+              </button>
+              {p.id === active ? (
+                <span className="w-[70px] text-center text-[11.5px] font-semibold text-accent-2">
+                  In use
+                </span>
+              ) : (
+                <button className="btn !h-8 w-[70px] !px-0" onClick={() => controls.onSwitch(p.id)}>
+                  Switch
+                </button>
+              )}
+              <button
+                className={`btn !h-8 !px-2.5 ${confirmId === p.id ? 'btn-danger' : ''}`}
+                disabled={profiles.length < 2}
+                title={
+                  profiles.length < 2
+                    ? 'Nova needs at least one profile'
+                    : `Delete ${p.name} and its tiles`
+                }
+                onClick={() => {
+                  if (confirmId !== p.id) return setConfirmId(p.id)
+                  setConfirmId(null)
+                  controls.onRemove(p.id)
+                }}
+                onBlur={() => setConfirmId((c) => (c === p.id ? null : c))}
+              >
+                {confirmId === p.id ? 'Delete?' : <Trash2 size={14} />}
+              </button>
+            </div>
+            {scheduleId === p.id && (
+              <ScheduleEditor
+                name={p.name}
+                schedule={p.schedule}
+                onChange={(schedule) => controls.onUpdate(p.id, { schedule })}
+              />
             )}
-            <button
-              className={`btn !h-8 !px-2.5 ${confirmId === p.id ? 'btn-danger' : ''}`}
-              disabled={profiles.length < 2}
-              title={profiles.length < 2 ? 'Nova needs at least one profile' : `Delete ${p.name} and its tiles`}
-              onClick={() => {
-                if (confirmId !== p.id) return setConfirmId(p.id)
-                setConfirmId(null)
-                controls.onRemove(p.id)
-              }}
-              onBlur={() => setConfirmId((c) => (c === p.id ? null : c))}
-            >
-              {confirmId === p.id ? 'Delete?' : <Trash2 size={14} />}
-            </button>
           </div>
         ))}
       </div>
-      <button className="flex items-center gap-1.5 self-start text-[12.5px] text-accent hover:underline" onClick={controls.onNew}>
+      <button
+        className="flex items-center gap-1.5 self-start text-[12.5px] text-accent hover:underline"
+        onClick={controls.onNew}
+      >
         <Plus size={13} /> New profile
       </button>
       <Row
@@ -164,12 +312,15 @@ function CaptureFolders({
       .catch(() => setSources([]))
   }, [key])
   const toggle = (id: string, on: boolean): void =>
-    change({ captureOff: on ? settings.captureOff.filter((x) => x !== id) : [...settings.captureOff, id] })
+    change({
+      captureOff: on ? settings.captureOff.filter((x) => x !== id) : [...settings.captureOff, id]
+    })
   const add = (): void => {
     window.api
       .pickCaptureFolder()
       .then((p) => {
-        if (p && !settings.captureFolders.includes(p)) change({ captureFolders: [...settings.captureFolders, p] })
+        if (p && !settings.captureFolders.includes(p))
+          change({ captureFolders: [...settings.captureFolders, p] })
       })
       .catch(() => {})
   }
@@ -276,7 +427,10 @@ function DockSection({
           ))}
         </select>
       </Row>
-      <Row label="Show it when Nova is minimized" hint="It goes away again when you bring Nova back.">
+      <Row
+        label="Show it when Nova is minimized"
+        hint="It goes away again when you bring Nova back."
+      >
         <Switch
           label="Show the dock when Nova is minimized"
           on={settings.dockWhenMinimized}
@@ -638,7 +792,10 @@ export function SettingsDialog({
   useEffect(() => {
     if (!open || !focus) return
     const t = setTimeout(
-      () => document.getElementById(`settings-${focus}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+      () =>
+        document
+          .getElementById(`settings-${focus}`)
+          ?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
       120
     )
     return () => clearTimeout(t)
@@ -687,7 +844,11 @@ export function SettingsDialog({
           </Row>
         </Section>
 
-        <ProfilesSection controls={profiles} gamingProfile={settings.gamingProfile} onChange={change} />
+        <ProfilesSection
+          controls={profiles}
+          gamingProfile={settings.gamingProfile}
+          onChange={change}
+        />
 
         <Section title="Look">
           <Row label="Accent color">
@@ -899,6 +1060,16 @@ export function SettingsDialog({
               label="Show the focus timer"
               on={settings.showTimer}
               onChange={(showTimer) => change({ showTimer })}
+            />
+          </Row>
+          <Row
+            label="Work Mode during focus rounds"
+            hint="Hides games and distractions while a focus round runs, whatever the profile. Breaks bring them back."
+          >
+            <Switch
+              label="Work Mode during focus rounds"
+              on={settings.workDuringFocus}
+              onChange={(workDuringFocus) => change({ workDuringFocus })}
             />
           </Row>
           <Row label="To-do & notes">

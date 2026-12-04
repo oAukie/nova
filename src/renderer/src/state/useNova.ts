@@ -26,7 +26,7 @@ export interface NovaActions {
   switchProfile(id: string): void
   /** Adds a profile (empty, or a copy of the current layout) and returns its id. */
   addProfile(name: string, copyCurrent: boolean): string
-  updateProfile(id: string, patch: Partial<Pick<ProfileMeta, 'name' | 'glyph' | 'accent'>>): void
+  updateProfile(id: string, patch: Partial<Pick<ProfileMeta, 'name' | 'glyph' | 'accent' | 'workMode' | 'schedule'>>): void
   /** Removes a profile; removing the active one switches to the first other profile. Never removes the last one. */
   removeProfile(id: string): void
 }

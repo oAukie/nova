@@ -6,23 +6,31 @@ import { MoreVertical, Pause, Play, SkipForward } from 'lucide-react'
 import type { LaunchItem, MediaState, NovaConfig, TimerState } from '@shared/types'
 import { withDefaults } from '@shared/settings'
 import { activeProfileOf, allItems } from '@shared/profiles'
+import { isDistraction, workModeReason, workSections } from '@shared/workMode'
 import { ACCENTS } from '../lib/visuals'
 import { recentItems } from '../lib/search'
 import { useRunning } from '../state/board'
+import { useTimerState } from '../state/timer'
 import { ItemIcon } from './ItemIcon'
 import { NovaLogo } from './TitleBar'
 
 const MAX_TILES = 12
 
-/** The dock's tiles: the ones the user kept in it, else the ones they open most, else the first few. */
-function dockItems(config: NovaConfig | null): LaunchItem[] {
+/**
+ * The dock's tiles: the ones the user kept in it, else the ones they open most, else the first few. In Work Mode,
+ * distracting tiles step aside here too.
+ */
+function dockItems(config: NovaConfig | null, work: boolean): LaunchItem[] {
   if (!config) return []
   const ids = withDefaults(config.settings).dockItems
   const all = allItems(config)
-  const kept = ids.map((id) => all.find((i) => i.id === id)).filter((i): i is LaunchItem => !!i)
+  const kept = ids
+    .map((id) => all.find((i) => i.id === id))
+    .filter((i): i is LaunchItem => !!i && !(work && isDistraction(i)))
   if (kept.length) return kept.slice(0, MAX_TILES)
-  const recent = recentItems(config.sections, 6)
-  return recent.length ? recent : config.sections.flatMap((s) => s.items).slice(0, 6)
+  const sections = work ? workSections(config.sections) : config.sections
+  const recent = recentItems(sections, 6)
+  return recent.length ? recent : sections.flatMap((s) => s.items).slice(0, 6)
 }
 
 function useMedia(enabled: boolean): MediaState | null {
@@ -43,15 +51,8 @@ function useMedia(enabled: boolean): MediaState | null {
 }
 
 function useTimer(): { timer: TimerState | null; now: number } {
-  const [timer, setTimer] = useState<TimerState | null>(null)
+  const timer = useTimerState()
   const [now, setNow] = useState(0)
-  useEffect(() => {
-    window.api
-      .getTimer()
-      .then(setTimer)
-      .catch(() => {})
-    return window.api.onTimer(setTimer)
-  }, [])
   const ticking = !!timer?.running
   useEffect(() => {
     if (!ticking) return
@@ -86,10 +87,11 @@ export function Dock(): React.JSX.Element {
     document.documentElement.style.setProperty('--accent-2', b)
   }, [accent])
 
-  const items = useMemo(() => dockItems(config), [config])
+  const { timer, now } = useTimer()
+  const work = workModeReason(config, timer) !== null
+  const items = useMemo(() => dockItems(config, work), [config, work])
   const running = useRunning(!!config && settings.showRunning)
   const media = useMedia(!!config && settings.showMedia)
-  const { timer, now } = useTimer()
   const [launching, setLaunching] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)
 
@@ -98,7 +100,9 @@ export function Dock(): React.JSX.Element {
   useEffect(() => {
     const el = panel.current
     if (!el) return
-    const ro = new ResizeObserver(() => window.api.dockFit(Math.ceil(el.getBoundingClientRect().width) + 16))
+    const ro = new ResizeObserver(() =>
+      window.api.dockFit(Math.ceil(el.getBoundingClientRect().width) + 16)
+    )
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
@@ -142,12 +146,17 @@ export function Dock(): React.JSX.Element {
             {running.has(item.id) && <span className="dock-dot" />}
           </button>
         ))}
-        {items.length === 0 && <span className="px-2 text-[12px] text-ink-faint">Pin tiles in Nova first</span>}
+        {items.length === 0 && (
+          <span className="px-2 text-[12px] text-ink-faint">Pin tiles in Nova first</span>
+        )}
 
         {media && (
           <>
             <span className="dock-sep" />
-            <div className="dock-media" title={`${media.title}${media.artist ? ` · ${media.artist}` : ''} (${media.app})`}>
+            <div
+              className="dock-media"
+              title={`${media.title}${media.artist ? ` · ${media.artist}` : ''} (${media.app})`}
+            >
               {media.art ? (
                 <img src={media.art} alt="" className="dock-art" draggable={false} />
               ) : (
@@ -155,7 +164,9 @@ export function Dock(): React.JSX.Element {
               )}
               <span className="dock-media-text">
                 <span className="truncate text-[12px] text-ink">{media.title || media.app}</span>
-                <span className="truncate text-[10.5px] text-ink-faint">{media.artist || media.app}</span>
+                <span className="truncate text-[10.5px] text-ink-faint">
+                  {media.artist || media.app}
+                </span>
               </span>
               {media.canToggle && (
                 <button
@@ -163,11 +174,19 @@ export function Dock(): React.JSX.Element {
                   title={media.playing ? 'Pause' : 'Play'}
                   onClick={() => window.api.mediaControl('toggle')}
                 >
-                  {media.playing ? <Pause size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
+                  {media.playing ? (
+                    <Pause size={14} fill="currentColor" />
+                  ) : (
+                    <Play size={14} fill="currentColor" />
+                  )}
                 </button>
               )}
               {media.canNext && (
-                <button className="dock-btn" title="Next" onClick={() => window.api.mediaControl('next')}>
+                <button
+                  className="dock-btn"
+                  title="Next"
+                  onClick={() => window.api.mediaControl('next')}
+                >
                   <SkipForward size={14} fill="currentColor" />
                 </button>
               )}
@@ -194,7 +213,9 @@ export function Dock(): React.JSX.Element {
                   strokeDashoffset={2 * Math.PI * 10.5 * (1 - frac)}
                 />
               </svg>
-              <span className="text-[12.5px] font-semibold tabular-nums text-ink">{clock(left)}</span>
+              <span className="text-[12.5px] font-semibold tabular-nums text-ink">
+                {clock(left)}
+              </span>
               {!timer.running && <Pause size={11} className="text-ink-faint" />}
             </button>
           </>

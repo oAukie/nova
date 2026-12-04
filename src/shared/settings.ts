@@ -41,7 +41,8 @@ export const DEFAULT_SETTINGS: FullSettings = {
   dockHotkey: '',
   dockWhenMinimized: false,
   dockItems: [],
-  gamingProfile: ''
+  gamingProfile: '',
+  workDuringFocus: true
 }
 
 /** Shortcuts offered for the mini dock (Electron accelerators). '' = off. */
@@ -65,6 +66,9 @@ export const TIMER_PRESETS: Record<FullSettings['timerPreset'], { focus: number;
   '50/10': { focus: 50, short: 10, long: 20 },
   '90/15': { focus: 90, short: 15, long: 30 }
 }
+
+/** A profile schedule's time of day: 'H:MM' or 'HH:MM', 00:00-23:59. */
+export const SCHEDULE_TIME = /^([01]?\d|2[0-3]):[0-5]\d$/
 
 /** Background pictures are copied into the icons folder under this pattern. */
 export const BACKGROUND_FILE = /^bg-[a-f0-9]{8,40}\.(png|jpe?g|webp|gif|bmp)$/i
@@ -117,7 +121,8 @@ export function cleanSettings(raw: unknown): Settings {
     'showCaptures',
     'showRecap',
     'showAchievements',
-    'dockWhenMinimized'
+    'dockWhenMinimized',
+    'workDuringFocus'
   ] as const) {
     if (typeof s[key] === 'boolean') out[key] = s[key] as boolean
   }

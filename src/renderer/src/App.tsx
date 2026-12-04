@@ -1,11 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { FolderSearch, PanelBottom, PanelBottomClose, Pencil, Pin, Play, Trash2 } from 'lucide-react'
+import {
+  Eye,
+  EyeOff,
+  FolderSearch,
+  PanelBottom,
+  PanelBottomClose,
+  Pencil,
+  Pin,
+  Play,
+  Trash2
+} from 'lucide-react'
 import { useDockOpen } from './state/dock'
 import { Intro } from './components/Intro'
 import { useSpotlight } from './state/useSpotlight'
 import { greetingLine, markIntroPlayed, shouldPlayIntro } from './lib/time'
-import type { LaunchItem, LibraryGame, Section, StartApp, UpdateStatus } from '@shared/types'
+import type {
+  LaunchItem,
+  LibraryGame,
+  Section,
+  StartApp,
+  TimerState,
+  UpdateStatus
+} from '@shared/types'
 import { UpdateNotice } from './components/UpdateNotice'
 import { webTarget } from '@shared/search'
 import { filterSections, findOnPc, foundKey, recentItems } from './lib/search'
@@ -30,6 +47,8 @@ import { Toast } from './components/Toast'
 import { SettingsDialog } from './components/SettingsDialog'
 import { NewProfileDialog, ProfileChip } from './components/ProfileMenu'
 import { activeProfileOf, allItems } from '@shared/profiles'
+import { distractingByDefault, isDistraction, workModeReason, workSections } from '@shared/workMode'
+import { useTimerState } from './state/timer'
 import { GroupDialog } from './components/GroupEditor'
 import { Welcome, type WelcomePicks } from './components/Welcome'
 import { useToast } from './state/useToast'
@@ -153,6 +172,13 @@ function App(): React.JSX.Element {
   const sections = useMemo(() => config?.sections ?? [], [config])
   const searching = !editing && query.trim().length > 0
 
+  // Work Mode (the profile's own setting, or a focus round): games and other distractions step aside.
+  // Edit mode still shows every tile (dimmed), so rearranging never drops the hidden ones.
+  const timer = useTimerState()
+  const workReason = workModeReason(config, timer)
+  const work = workReason !== null
+  const shownSections = useMemo(() => (work ? workSections(sections) : sections), [work, sections])
+
   // Search also covers apps and games on the PC that aren't pinned (the Start menu list is read once, on the
   // first search, from the main process's cache).
   const [pcApps, setPcApps] = useState<StartApp[] | null>(null)
@@ -165,13 +191,15 @@ function App(): React.JSX.Element {
   }, [searching, pcApps])
 
   const visible = useMemo(() => {
-    if (!searching) return sections
-    const pinned = filterSections(sections, query)
-    const found = findOnPc(query, sections, pcApps ?? [], library)
+    if (!searching) return editing ? sections : shownSections
+    const pinned = filterSections(shownSections, query)
+    const found = findOnPc(query, sections, pcApps ?? [], work ? [] : library).filter(
+      (i) => !work || !isDistraction(i)
+    )
     return found.length
       ? [...pinned, { id: '__found', title: 'On this PC', layout: 'tiles' as const, items: found }]
       : pinned
-  }, [sections, query, searching, pcApps, library])
+  }, [sections, shownSections, editing, work, query, searching, pcApps, library])
   const results = useMemo(
     () => (searching ? visible.flatMap((s) => s.items) : []),
     [visible, searching]
@@ -185,6 +213,7 @@ function App(): React.JSX.Element {
         ? smartQuery(query, {
             profiles: config.profiles,
             activeProfile: config.activeProfile,
+            workMode: !!activeProfileOf(config).workMode,
             groups: allItems(config).filter((i) => i.kind === 'group'),
             hasDock: true,
             hasScreenTime: settings.showScreenTime,
@@ -198,12 +227,13 @@ function App(): React.JSX.Element {
   const selIdx = resultCount ? Math.min(selIndex, resultCount - 1) : 0
   const smartSelected = !!smart && selIdx === smartAt
   const itemIdx = smart?.top ? selIdx - 1 : selIdx
-  const selected = !smartSelected && itemIdx >= 0 && itemIdx < results.length ? results[itemIdx] : undefined
+  const selected =
+    !smartSelected && itemIdx >= 0 && itemIdx < results.length ? results[itemIdx] : undefined
   const webSelected = !!web && selIdx === resultCount - 1
 
   const recent = useMemo(
-    () => (settings.showRecent ? recentItems(sections) : []),
-    [sections, settings.showRecent]
+    () => (settings.showRecent ? recentItems(shownSections) : []),
+    [shownSections, settings.showRecent]
   )
 
   const runWebSearch = (): void => {
@@ -256,15 +286,30 @@ function App(): React.JSX.Element {
         break
       case 'screen-time':
         setQuery('')
-        setTimeout(() => document.getElementById('widget-screen-time')?.scrollIntoView({ behavior: 'smooth' }), 60)
+        setTimeout(
+          () =>
+            document.getElementById('widget-screen-time')?.scrollIntoView({ behavior: 'smooth' }),
+          60
+        )
         break
       case 'profile':
         setQuery('')
         switchProfile(a.id)
         break
+      case 'work-mode':
+        setQuery('')
+        setProfileWork(a.on)
+        break
       case 'timer':
         window.api.timerControl(a.command)
-        done({ start: 'Focus timer started', pause: 'Focus timer paused', reset: 'Focus timer reset', skip: 'Skipped ahead' }[a.command])
+        done(
+          {
+            start: 'Focus timer started',
+            pause: 'Focus timer paused',
+            reset: 'Focus timer reset',
+            skip: 'Skipped ahead'
+          }[a.command]
+        )
         break
       case 'focus':
         // Reset first so the new lengths apply, then start (IPC keeps this order).
@@ -352,10 +397,77 @@ function App(): React.JSX.Element {
   const dockOpen = useDockOpen()
   const inDock = (id: string): boolean => settings.dockItems.includes(id)
   const toggleInDock = (item: LaunchItem): void => {
-    const ids = inDock(item.id) ? settings.dockItems.filter((x) => x !== item.id) : [...settings.dockItems, item.id].slice(0, 12)
+    const ids = inDock(item.id)
+      ? settings.dockItems.filter((x) => x !== item.id)
+      : [...settings.dockItems, item.id].slice(0, 12)
     actions.updateSettings({ dockItems: ids })
-    show({ message: inDock(item.id) ? `Removed ${item.name} from the dock` : `${item.name} is in the dock now`, tone: 'success' }, 1800)
+    show(
+      {
+        message: inDock(item.id)
+          ? `Removed ${item.name} from the dock`
+          : `${item.name} is in the dock now`,
+        tone: 'success'
+      },
+      1800
+    )
   }
+
+  // Work Mode controls: the current profile's switch, and a tile's own choice (cleared when it matches the default).
+  const setProfileWork = (on: boolean): void => {
+    if (!profile) return
+    actions.updateProfile(profile.id, { workMode: on || undefined })
+    show(
+      {
+        message: on
+          ? `Work Mode on for ${profile.name}: games and distractions are hidden`
+          : `Work Mode off for ${profile.name}`,
+        tone: 'success'
+      },
+      2400
+    )
+  }
+  const setTileWork = (item: LaunchItem, hide: boolean): void => {
+    actions.updateItem(item.id, {
+      workMode: hide === distractingByDefault(item) ? undefined : hide ? 'hide' : 'show'
+    })
+    show(
+      {
+        message: hide
+          ? `${item.name} is hidden in Work Mode`
+          : `${item.name} stays visible in Work Mode`,
+        tone: 'success'
+      },
+      2000
+    )
+  }
+
+  // A focus round that turns Work Mode on says so when it starts (not when the profile already has it on).
+  const focusWork = useRef({ on: settings.workDuringFocus, profileWork: !!profile?.workMode })
+  useEffect(() => {
+    focusWork.current = { on: settings.workDuringFocus, profileWork: !!profile?.workMode }
+  })
+  useEffect(() => {
+    let last: TimerState['phase'] | null = null
+    window.api
+      .getTimer()
+      .then((t) => {
+        if (last === null) last = t.phase
+      })
+      .catch(() => {})
+    return window.api.onTimer((t) => {
+      const was = last
+      last = t.phase
+      const { on, profileWork } = focusWork.current
+      if (t.phase === 'focus' && was !== null && was !== 'focus' && on && !profileWork)
+        show(
+          {
+            message: 'Work Mode is on until your break: games and distractions are hidden',
+            tone: 'success'
+          },
+          3200
+        )
+    })
+  }, [show])
 
   const removeWithUndo = useCallback(
     (item: LaunchItem) => {
@@ -484,10 +596,18 @@ function App(): React.JSX.Element {
             extra={
               <button
                 className={`icon-btn ${dockOpen ? 'icon-btn-on' : ''}`}
-                title={dockOpen ? 'Hide the mini dock' : 'Show the mini dock (a small bar that floats over other windows)'}
+                title={
+                  dockOpen
+                    ? 'Hide the mini dock'
+                    : 'Show the mini dock (a small bar that floats over other windows)'
+                }
                 onClick={() => window.api.toggleDock()}
               >
-                {dockOpen ? <PanelBottomClose size={16} strokeWidth={1.8} /> : <PanelBottom size={16} strokeWidth={1.8} />}
+                {dockOpen ? (
+                  <PanelBottomClose size={16} strokeWidth={1.8} />
+                ) : (
+                  <PanelBottom size={16} strokeWidth={1.8} />
+                )}
               </button>
             }
             profile={
@@ -495,6 +615,8 @@ function App(): React.JSX.Element {
                 <ProfileChip
                   profiles={config.profiles}
                   active={config.activeProfile}
+                  workReason={workReason}
+                  onToggleWork={() => setProfileWork(!profile?.workMode)}
                   onSwitch={switchProfile}
                   onNew={() => setNewProfileOpen(true)}
                   onManage={() => openSettings('profiles')}
@@ -523,13 +645,19 @@ function App(): React.JSX.Element {
                 query={query}
                 onQuery={changeQuery}
                 onSubmit={() =>
-                  smartSelected ? runSmart() : selected ? launch(selected) : webSelected && runWebSearch()
+                  smartSelected
+                    ? runSmart()
+                    : selected
+                      ? launch(selected)
+                      : webSelected && runWebSearch()
                 }
                 onMove={(d) =>
                   setSelIndex(() => (resultCount ? (selIdx + d + resultCount) % resultCount : 0))
                 }
                 topMatch={
-                  smartSelected ? smart?.title : (selected?.name ?? (webSelected ? web?.short : undefined))
+                  smartSelected
+                    ? smart?.title
+                    : (selected?.name ?? (webSelected ? web?.short : undefined))
                 }
                 inputRef={searchRef}
               />
@@ -547,7 +675,9 @@ function App(): React.JSX.Element {
                       />
                     )}
                   </AnimatePresence>
-                  {smart?.top && <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />}
+                  {smart?.top && (
+                    <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />
+                  )}
                   {config && (
                     <TileIconSize.Provider value={TILE_ICON_SIZE[settings.tileSize]}>
                       <Board
@@ -569,7 +699,13 @@ function App(): React.JSX.Element {
                         onDelete={(s) =>
                           s.items.length ? setDeleteSection(s) : actions.removeSection(s.id)
                         }
+                        work={
+                          work && editing
+                            ? { hidden: isDistraction, onShow: (i) => setTileWork(i, false) }
+                            : undefined
+                        }
                         gamesBanner={
+                          !work &&
                           (settings.showRecap || library.length > 0) && (
                             <>
                               {settings.showRecap && <RecapCard />}
@@ -582,7 +718,11 @@ function App(): React.JSX.Element {
                                 />
                               )}
                               {settings.showAchievements && library.length > 0 && (
-                                <AlmostDone library={library} sections={sections} onLaunch={launch} />
+                                <AlmostDone
+                                  library={library}
+                                  sections={sections}
+                                  onLaunch={launch}
+                                />
                               )}
                             </>
                           )
@@ -590,7 +730,9 @@ function App(): React.JSX.Element {
                       />
                     </TileIconSize.Provider>
                   )}
-                  {smart && !smart.top && <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />}
+                  {smart && !smart.top && (
+                    <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />
+                  )}
                   {web && (
                     <WebSearchRow
                       target={web}
@@ -619,11 +761,12 @@ function App(): React.JSX.Element {
                       <FocusWidget
                         preset={settings.timerPreset}
                         sound={settings.timerSound}
+                        workDuringFocus={settings.workDuringFocus}
                         onSettings={actions.updateSettings}
                       />
                     )}
                     {settings.showScreenTime && <ScreenTimeWidget />}
-                    {settings.showCaptures && <CapturesWidget />}
+                    {settings.showCaptures && !work && <CapturesWidget />}
                     {settings.showNotes && <NotesWidget />}
                   </aside>
                 )}
@@ -688,6 +831,11 @@ function App(): React.JSX.Element {
                         onSelect: () => toggleInDock(menu.item)
                       },
                       {
+                        label: isDistraction(menu.item) ? 'Show in Work Mode' : 'Hide in Work Mode',
+                        icon: isDistraction(menu.item) ? Eye : EyeOff,
+                        onSelect: () => setTileWork(menu.item, !isDistraction(menu.item))
+                      },
+                      {
                         label: 'Show in folder',
                         icon: FolderSearch,
                         onSelect: () => window.api.reveal(menu.item.id),
@@ -730,7 +878,14 @@ function App(): React.JSX.Element {
           <GroupDialog
             item={editItem?.kind === 'group' ? editItem : null}
             tiles={tiles}
-            onSave={(id, d) => actions.updateItem(id, { name: d.name, glyph: d.glyph, colors: d.colors, steps: d.steps })}
+            onSave={(id, d) =>
+              actions.updateItem(id, {
+                name: d.name,
+                glyph: d.glyph,
+                colors: d.colors,
+                steps: d.steps
+              })
+            }
             onClose={() => setEditItem(null)}
           />
 

@@ -3,8 +3,15 @@ import { app } from 'electron'
 import { promises as fs } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
-import type { GroupStep, LaunchItem, NovaConfig, ProfileMeta, Section } from '@shared/types'
-import { cleanSettings, GROUP_DELAYS, GROUP_MAX_STEPS } from '@shared/settings'
+import type {
+  GroupStep,
+  LaunchItem,
+  NovaConfig,
+  ProfileMeta,
+  ProfileSchedule,
+  Section
+} from '@shared/types'
+import { cleanSettings, GROUP_DELAYS, GROUP_MAX_STEPS, SCHEDULE_TIME } from '@shared/settings'
 import { allSections, MAIN_PROFILE, tidyProfiles } from '@shared/profiles'
 import { log } from './log'
 
@@ -24,7 +31,12 @@ let current: NovaConfig | null = null
 let writeChain: Promise<void> = Promise.resolve()
 
 function defaultConfig(): NovaConfig {
-  const folder = (name: string, path: string, glyph: string, colors: [string, string]): LaunchItem => ({
+  const folder = (
+    name: string,
+    path: string,
+    glyph: string,
+    colors: [string, string]
+  ): LaunchItem => ({
     id: randomUUID(),
     kind: 'path',
     name,
@@ -84,12 +96,30 @@ function normalizeSteps(raw: unknown): GroupStep[] {
     }))
 }
 
-function normalizeItem(i: LaunchItem): LaunchItem {
+function normalizeItem(raw: LaunchItem): LaunchItem {
+  let i = raw
+  if ('workMode' in i && i.workMode !== 'show' && i.workMode !== 'hide') {
+    i = { ...i }
+    delete i.workMode
+  }
   if (i.kind === 'group') return { ...i, steps: normalizeSteps(i.steps) }
   if (!('steps' in i)) return i
   const copy = { ...i }
   delete copy.steps
   return copy
+}
+
+function normalizeSchedule(raw: unknown): ProfileSchedule | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const s = raw as Partial<ProfileSchedule>
+  if (typeof s.start !== 'string' || typeof s.end !== 'string') return undefined
+  if (!SCHEDULE_TIME.test(s.start) || !SCHEDULE_TIME.test(s.end)) return undefined
+  const days = Array.isArray(s.days)
+    ? [
+        ...new Set(s.days.filter((d): d is number => Number.isInteger(d) && d >= 0 && d <= 6))
+      ].sort()
+    : []
+  return { on: s.on === true, days, start: s.start, end: s.end }
 }
 
 function normalizeSections(raw: unknown): Section[] {
@@ -104,7 +134,10 @@ function normalizeSections(raw: unknown): Section[] {
             ? s.items
                 .filter(
                   (i): i is LaunchItem =>
-                    !!i && typeof i.id === 'string' && typeof i.name === 'string' && typeof i.target === 'string'
+                    !!i &&
+                    typeof i.id === 'string' &&
+                    typeof i.name === 'string' &&
+                    typeof i.target === 'string'
                 )
                 .map(normalizeItem)
             : []
@@ -119,11 +152,14 @@ function normalizeProfiles(raw: unknown): ProfileMeta[] {
   for (const p of raw as Partial<ProfileMeta>[]) {
     if (!p || typeof p.id !== 'string' || !/^[\w-]{1,40}$/.test(p.id) || seen.has(p.id)) continue
     seen.add(p.id)
+    const schedule = normalizeSchedule(p.schedule)
     out.push({
       id: p.id,
       name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : 'Profile',
       ...(typeof p.glyph === 'string' ? { glyph: p.glyph } : {}),
       ...(typeof p.accent === 'string' ? { accent: p.accent } : {}),
+      ...(p.workMode === true ? { workMode: true } : {}),
+      ...(schedule ? { schedule } : {}),
       sections: normalizeSections(p.sections)
     })
   }
@@ -170,7 +206,9 @@ export async function loadConfig(): Promise<NovaConfig> {
     log('config load failed', paths.config, (err as NodeJS.ErrnoException).code ?? '', err)
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
       // Keep the unreadable file for recovery rather than silently overwriting it.
-      await fs.rename(paths.config, join(paths.root, `config.unreadable-${Date.now()}.json`)).catch(() => {})
+      await fs
+        .rename(paths.config, join(paths.root, `config.unreadable-${Date.now()}.json`))
+        .catch(() => {})
     }
     current = defaultConfig()
     await saveConfig(current)

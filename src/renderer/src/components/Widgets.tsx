@@ -14,6 +14,7 @@ import {
   RotateCcw,
   SkipForward,
   X,
+  Briefcase,
   type LucideIcon
 } from 'lucide-react'
 import type { NotesData, Settings, SystemStats, TimerState } from '@shared/types'
@@ -206,7 +207,10 @@ export function NotesWidget(): React.JSX.Element {
       if (!prev) return
       const next: NotesData = {
         ...prev,
-        todos: change.todo && !prev.todos.some((t) => t.id === change.todo!.id) ? [...prev.todos, change.todo] : prev.todos,
+        todos:
+          change.todo && !prev.todos.some((t) => t.id === change.todo!.id)
+            ? [...prev.todos, change.todo]
+            : prev.todos,
         notes: change.note ? appendedNote(prev.notes, change.note) : prev.notes,
         tab: change.todo ? 'todo' : change.note ? 'notes' : prev.tab
       }
@@ -406,10 +410,13 @@ const RING = 50 // radius; the ring is 116px across
 export function FocusWidget({
   preset,
   sound,
+  workDuringFocus,
   onSettings
 }: {
   preset: FullSettings['timerPreset']
   sound: boolean
+  /** Focus rounds turn Work Mode on (shown as a small label during the round). */
+  workDuringFocus: boolean
   onSettings: (patch: Partial<Settings>) => void
 }): React.JSX.Element {
   const [state, setState] = useState<TimerState | null>(null)
@@ -531,7 +538,17 @@ export function FocusWidget({
         </div>
 
         <div className="flex min-w-0 flex-1 flex-col gap-2.5">
-          <div className="text-[13px] font-semibold text-ink">{PHASE_LABEL[phase]}</div>
+          <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+            {PHASE_LABEL[phase]}
+            {workDuringFocus && phase === 'focus' && (
+              <span
+                className="flex items-center gap-1 text-[10.5px] font-semibold text-accent-2"
+                title="Games and distractions are hidden until your break (Settings → Widgets → Work Mode during focus rounds)"
+              >
+                <Briefcase size={11} /> Work Mode
+              </span>
+            )}
+          </div>
           {phase === 'idle' ? (
             <div className="flex gap-1" role="radiogroup" aria-label="Focus / break minutes">
               {(Object.keys(TIMER_PRESETS) as FullSettings['timerPreset'][]).map((p) => (

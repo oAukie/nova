@@ -209,6 +209,11 @@ export function setDockWatching(on: boolean): void {
   refresh?.()
 }
 
+/** The profile that was in use before a game switched to the gaming profile (null when no game switch is active). */
+let switchedFrom: string | null = null
+/** A game has switched profiles and will switch back when it closes (the profile schedule waits for that). */
+export const gameSwitchActive = (): boolean => switchedFrom !== null
+
 export const getFullscreen = (): Fullscreen => fullscreen
 export function onFullscreenChange(cb: (fs: Fullscreen) => void): () => void {
   fullscreenHooks.add(cb)
@@ -322,7 +327,6 @@ export function initActivity(): void {
   let running: Trackable[] = []
   let sentIds = ''
   let lastTick = 0
-  let switchedFrom: string | null = null
   let listsLoaded = false
   /** The app lists are read and a process list has been matched against them: only then can a game "close". */
   let matched = false

@@ -4,7 +4,9 @@
 #   -Secondary  first moves the window onto the non-primary monitor (keeps tests off the user's main screen)
 #   -Activate   focuses the window first (only needed for the Glass background; it briefly steals focus)
 #   -Installed  targets the installed Nova instead. Avoid: it's the user's own window.
-param([string]$Out, [string]$Title = 'Nova', [switch]$Activate, [switch]$Secondary, [switch]$Installed)
+# -WaitMs: how long the window stays on top before the grab. A window that was covered needs a few seconds before
+# Chromium notices it's visible again and repaints (until then the grab shows its last frame).
+param([string]$Out, [string]$Title = 'Nova', [switch]$Activate, [switch]$Secondary, [switch]$Installed, [int]$WaitMs = 1200)
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System;
@@ -61,7 +63,13 @@ if ($Secondary) {
 $prev = [W]::GetForegroundWindow()
 [W]::SetWindowPos($h, [IntPtr](-1), 0, 0, 0, 0, 0x13) | Out-Null   # TOPMOST, no move/size/activate
 if ($Activate) { [W]::Focus($h) }
-Start-Sleep -Milliseconds 1200
+# Chromium only re-checks whether a window is covered when it moves or resizes: nudge it 1px and back, so a window
+# that was covered starts painting again (otherwise the grab shows its last frame and the page stays "hidden").
+$n = New-Object W+RECT
+[W]::DwmGetWindowAttribute($h, 9, [ref]$n, 16) | Out-Null
+[W]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $n.R - $n.L + 1, $n.B - $n.T, 0x16) | Out-Null   # NOMOVE|NOZORDER|NOACTIVATE
+[W]::SetWindowPos($h, [IntPtr]::Zero, 0, 0, $n.R - $n.L, $n.B - $n.T, 0x16) | Out-Null
+Start-Sleep -Milliseconds $WaitMs
 $r = New-Object W+RECT
 [W]::DwmGetWindowAttribute($h, 9, [ref]$r, 16) | Out-Null   # DWMWA_EXTENDED_FRAME_BOUNDS
 $w = $r.R - $r.L; $hgt = $r.B - $r.T

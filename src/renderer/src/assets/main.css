@@ -670,6 +670,34 @@ body {
 .remove-badge:hover {
   background: #e5484d;
 }
+/* Edit mode while Work Mode is on: tiles it hides stay in place, dimmed, with an eye badge that shows them again. */
+.work-hidden > :not(.remove-badge):not(.work-badge) {
+  opacity: 0.38;
+  filter: saturate(0.4);
+}
+.work-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 99px;
+  background: #3a3f52;
+  color: var(--color-ink-dim);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.4);
+  transition: background 140ms, color 140ms;
+}
+.work-badge:hover {
+  background: color-mix(in srgb, var(--accent) 45%, #3a3f52);
+  color: white;
+}
+/* The profile chip while Work Mode is on. */
+.profile-chip.work-on {
+  border-color: color-mix(in srgb, var(--accent-2) 45%, transparent);
+}
 .dragging {
   cursor: grabbing;
   transform: scale(1.05);

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { motion } from 'motion/react'
 import type { LucideIcon } from 'lucide-react'
 
@@ -17,7 +18,11 @@ interface Props {
   onClose: () => void
 }
 
-/** Small glass right-click menu, kept inside the window. */
+/**
+ * Small glass right-click menu, kept inside the window. Rendered into <body> and marked no-drag: a menu opened from
+ * the title bar (the profile chip) would otherwise sit inside the window's drag region, where Windows turns real
+ * clicks into window drags (scripted CDP clicks don't go through that check, so tests must hit-test instead).
+ */
 export function ContextMenu({ x, y, entries, onClose }: Props): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState({ x, y })
@@ -46,11 +51,11 @@ export function ContextMenu({ x, y, entries, onClose }: Props): React.JSX.Elemen
     }
   }, [onClose])
 
-  return (
+  return createPortal(
     <motion.div
       ref={ref}
       role="menu"
-      className="modal fixed z-50 min-w-[190px] rounded-xl p-1.5"
+      className="modal no-drag fixed z-50 min-w-[190px] rounded-xl p-1.5"
       style={{ left: pos.x, top: pos.y }}
       initial={{ opacity: 0, scale: 0.97 }}
       animate={{ opacity: 1, scale: 1 }}
@@ -75,6 +80,7 @@ export function ContextMenu({ x, y, entries, onClose }: Props): React.JSX.Elemen
             {label}
           </button>
         ))}
-    </motion.div>
+    </motion.div>,
+    document.body
   )
 }

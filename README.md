@@ -18,8 +18,10 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 ## Features
 
 - **Pin anything:** desktop and Store apps (with their real icons), websites, folders, and files.
-- **Profiles:** separate layouts (say Work and Gaming), switched from the title bar or the tray, or automatically
-  while a game is running.
+- **Profiles:** separate layouts (say Work and Gaming), switched from the title bar or the tray, automatically
+  while a game is running, or on a weekly schedule (School on weekdays 8:00–15:00).
+- **Work Mode:** a profile switch that hides games, launchers, chat apps, and entertainment sites so you can focus on
+  work or school. Music stays. It also turns on by itself during focus timer rounds.
 - **Launch groups:** one tile that opens several apps and sites in order, with an optional wait between them.
 - **Your games, with real covers:** finds installed Steam and Epic Games titles and uses their library art, with
   Steam hours played on each cover and a spotlight for the game you played last (or "Surprise me").
@@ -29,7 +31,7 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 - **Type to launch anything:** start typing anywhere. Nova searches your tiles, every app and game on your PC, and
   falls back to a web search (Google, Bing, or DuckDuckGo). Press Enter to open the top match.
 - **Smart search:** math (`15% of 80`), conversions (`5 km in mi`), and quick actions (`todo buy milk`, `focus 50`,
-  `profile gaming`) right in the search box.
+  `profile gaming`, `work mode on`) right in the search box.
 - **Mini dock:** a small floating bar with your favorite tiles, now playing, and the focus timer. It steps aside while
   a game or video is full screen.
 - **Now playing:** see and control what's playing in Spotify, YouTube, and other media apps. Drag the seek bar or

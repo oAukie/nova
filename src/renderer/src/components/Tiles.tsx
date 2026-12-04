@@ -31,7 +31,8 @@ import {
   Minus,
   Plus,
   Trash2,
-  Trophy
+  Trophy,
+  EyeOff
 } from 'lucide-react'
 import type { LaunchItem, Section } from '@shared/types'
 import { ItemIcon } from './ItemIcon'
@@ -51,7 +52,13 @@ function GroupRing({ id, size }: { id: string; size: number }): React.JSX.Elemen
   const len = 2 * Math.PI * r
   const frac = p.total ? p.done / p.total : 0
   return (
-    <svg className="group-ring" width={box} height={box} viewBox={`0 0 ${box} ${box}`} aria-label={`${p.done} of ${p.total} open`}>
+    <svg
+      className="group-ring"
+      width={box}
+      height={box}
+      viewBox={`0 0 ${box} ${box}`}
+      aria-label={`${p.done} of ${p.total} open`}
+    >
       <circle cx={box / 2} cy={box / 2} r={r} className="group-ring-track" />
       <circle
         cx={box / 2}
@@ -119,8 +126,12 @@ function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
           <span className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-white/70">
             {stats}
             {ach && (
-              <span className="flex items-center gap-0.5" title={`${ach.done} of ${ach.total} achievements`}>
-                {stats && '·'} <Trophy size={10} className={complete ? 'text-[#f5c451]' : ''} /> {ach.done}/{ach.total}
+              <span
+                className="flex items-center gap-0.5"
+                title={`${ach.done} of ${ach.total} achievements`}
+              >
+                {stats && '·'} <Trophy size={10} className={complete ? 'text-[#f5c451]' : ''} />{' '}
+                {ach.done}/{ach.total}
               </span>
             )}
           </span>
@@ -222,7 +233,15 @@ function SectionView({
   banner
 }: SectionViewProps): React.JSX.Element {
   return (
-    <motion.section layout="position" className="mb-8">
+    // Its own exit: without one, a section whose tiles all left (a search with no match, Work Mode) could stay
+    // on screen as an empty heading. `animate` brings it back when the same section returns mid-exit.
+    <motion.section
+      layout="position"
+      initial={false}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0, transition: { duration: 0.15 } }}
+      className="mb-8"
+    >
       <div className="mb-3 flex items-center gap-3">
         <SectionHeading section={section} />
         <div className="h-px flex-1 bg-white/[0.06]" />
@@ -266,17 +285,26 @@ interface SectionEditCallbacks {
   onDelete: (section: Section) => void
 }
 
+/** Edit mode in Work Mode: which tiles are hidden right now (they stay in place, dimmed), and how to show one. */
+export interface WorkEdit {
+  hidden: (item: LaunchItem) => boolean
+  onShow: (item: LaunchItem) => void
+}
+
 function SortableTile({
   item,
   layout,
   onRemove,
-  onEdit
+  onEdit,
+  work
 }: {
   item: LaunchItem
   layout: Section['layout']
   onRemove: (item: LaunchItem) => void
   onEdit: (item: LaunchItem) => void
+  work?: WorkEdit
 }): React.JSX.Element {
+  const hiddenInWork = !!work?.hidden(item)
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id
   })
@@ -289,7 +317,7 @@ function SortableTile({
         transition,
         opacity: isDragging ? 0.3 : 1
       }}
-      className={`${covers ? 'cover' : 'tile'} editing cursor-grab active:cursor-grabbing`}
+      className={`${covers ? 'cover' : 'tile'} editing cursor-grab active:cursor-grabbing ${hiddenInWork ? 'work-hidden' : ''}`}
       onDoubleClick={() => onEdit(item)}
       {...attributes}
       {...listeners}
@@ -303,6 +331,17 @@ function SortableTile({
       >
         <Minus size={12} strokeWidth={3} />
       </button>
+      {hiddenInWork && work && (
+        <button
+          className="work-badge"
+          title={`Hidden in Work Mode. Click to show ${item.name} in Work Mode too.`}
+          aria-label={`Show ${item.name} in Work Mode`}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => work.onShow(item)}
+        >
+          <EyeOff size={11} strokeWidth={2.2} />
+        </button>
+      )}
     </div>
   )
 }
@@ -314,7 +353,8 @@ function EditSection({
   callbacks,
   onRemoveItem,
   onEditItem,
-  onAdd
+  onAdd,
+  work
 }: {
   section: Section
   index: number
@@ -323,6 +363,7 @@ function EditSection({
   onRemoveItem: (item: LaunchItem) => void
   onEditItem: (item: LaunchItem) => void
   onAdd: (section: Section) => void
+  work?: WorkEdit
 }): React.JSX.Element {
   const { setNodeRef, isOver } = useDroppable({ id: `section:${section.id}` })
   const [title, setTitle] = useState(section.title)
@@ -405,6 +446,7 @@ function EditSection({
               layout={section.layout}
               onRemove={onRemoveItem}
               onEdit={onEditItem}
+              work={work}
             />
           ))}
           <button
@@ -439,7 +481,8 @@ function EditBoard({
   onRemoveItem,
   onEditItem,
   onAdd,
-  onNewSection
+  onNewSection,
+  work
 }: {
   sections: Section[]
   callbacks: SectionEditCallbacks
@@ -448,6 +491,7 @@ function EditBoard({
   onEditItem: (item: LaunchItem) => void
   onAdd: (section: Section) => void
   onNewSection: () => void
+  work?: WorkEdit
 }): React.JSX.Element {
   // Working copy while dragging; committed on drop.
   const [local, setLocal] = useState(sections)
@@ -534,6 +578,7 @@ function EditBoard({
           onRemoveItem={onRemoveItem}
           onEditItem={onEditItem}
           onAdd={onAdd}
+          work={work}
         />
       ))}
       <button className="empty-slot mb-8" onClick={onNewSection}>
@@ -571,6 +616,8 @@ export interface BoardProps extends SectionEditCallbacks {
   onNewSection: () => void
   /** Banner for the first games (covers) section, e.g. the game spotlight. Not shown while searching. */
   gamesBanner?: React.ReactNode
+  /** Work Mode is on: edit mode dims the tiles it hides (they're never dropped from the layout). */
+  work?: WorkEdit
 }
 
 export function Board(props: BoardProps): React.JSX.Element {
@@ -587,6 +634,7 @@ export function Board(props: BoardProps): React.JSX.Element {
         onEditItem={props.onEditItem}
         onAdd={props.onAdd}
         onNewSection={props.onNewSection}
+        work={props.work}
       />
     )
   }

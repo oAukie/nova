@@ -51,6 +51,8 @@ export interface LaunchItem {
   lastLaunchedAt?: number
   /** Launch groups (kind 'group'): what it opens, in order (1-12 steps, no groups inside groups). */
   steps?: GroupStep[]
+  /** The user's own Work Mode choice for this tile; unset = Nova decides (src/shared/workMode.ts). */
+  workMode?: 'show' | 'hide'
 }
 
 export interface Section {
@@ -137,6 +139,8 @@ export interface Settings {
   dockItems?: string[]
   /** Profile to switch to while a game is running ('' = off). Switches back when the game closes. */
   gamingProfile?: string
+  /** Turn Work Mode on during the focus timer's focus rounds, whatever the profile. */
+  workDuringFocus?: boolean
 }
 
 /** A layout profile (e.g. Work, Gaming). */
@@ -148,6 +152,18 @@ export interface ProfileMeta {
   accent?: string
   /** This profile's sections. Only stored for INACTIVE profiles: the active one's are NovaConfig.sections. */
   sections?: Section[]
+  /** Work Mode: hide games and other distractions while this profile is in use. */
+  workMode?: boolean
+  /** Switch to this profile during a weekly time window (src/main/schedule.ts). */
+  schedule?: ProfileSchedule
+}
+
+/** A weekly time window. Days are 0 (Sunday) to 6; times are 'HH:MM'. An end before the start runs past midnight. */
+export interface ProfileSchedule {
+  on: boolean
+  days: number[]
+  start: string
+  end: string
 }
 
 /** Where the updater is at (installed app only). */
