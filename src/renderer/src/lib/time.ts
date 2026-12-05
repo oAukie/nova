@@ -51,10 +51,60 @@ export function duration(seconds: number): string {
   return m % 60 ? `${h} h ${m % 60} m` : `${h} h`
 }
 
+/** How Nova shows times of day (Settings → Look → Clock). No hourCycle = the language's default. */
+export interface ClockFormat {
+  hourCycle?: 'h12' | 'h23'
+  seconds: boolean
+}
+
+/** The clock setting → a format: 'auto' follows Windows' own format when Nova could read it. */
+export function clockFormat(
+  hours: 'auto' | '12' | '24',
+  seconds: boolean,
+  windows24h: boolean | null
+): ClockFormat {
+  const h24 = hours === 'auto' ? windows24h : hours === '24'
+  return h24 === null ? { seconds } : { hourCycle: h24 ? 'h23' : 'h12', seconds }
+}
+
+/** "9:40 PM" or "21:40", following the clock setting. */
+export function timeOfDay(d: Date, hourCycle?: ClockFormat['hourCycle']): string {
+  return d.toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(hourCycle ? { hourCycle } : {})
+  })
+}
+
+/** The big clock's pieces: "9:40" (or "21:40"), the seconds "07" when shown, and "PM" when 12-hour. */
+export function clockParts(
+  now: Date,
+  f: ClockFormat
+): { time: string; seconds: string | null; period: string | null } {
+  const parts = new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(f.seconds ? { second: '2-digit' } : {}),
+    ...(f.hourCycle ? { hourCycle: f.hourCycle } : {})
+  }).formatToParts(now)
+  let time = ''
+  let seconds: string | null = null
+  for (const [i, p] of parts.entries()) {
+    if (p.type === 'dayPeriod') continue
+    if (p.type === 'second') seconds = p.value
+    else if (!(p.type === 'literal' && parts[i + 1]?.type === 'second')) time += p.value // drop the ":" before it
+  }
+  return {
+    time: time.trim(),
+    seconds,
+    period: parts.find((p) => p.type === 'dayPeriod')?.value ?? null
+  }
+}
+
 /** When something happened, relative to `today` (YYYY-MM-DD, local): "today 9:40 PM", "Tue 9:40 PM", "Nov 28". */
-export function whenShort(ms: number, today: string): string {
+export function whenShort(ms: number, today: string, hourCycle?: ClockFormat['hourCycle']): string {
   const d = new Date(ms)
-  const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  const t = timeOfDay(d, hourCycle)
   const key = todayKey(d)
   if (key === today) return `today ${t}`
   const days = (Date.parse(`${today}T12:00:00`) - Date.parse(`${key}T12:00:00`)) / 86_400_000

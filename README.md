@@ -27,6 +27,9 @@ doesn't replace the Start menu, the taskbar, or your desktop.
   Steam hours played on each cover and a spotlight for the game you played last (or "Surprise me").
 - **Achievements:** Steam achievement progress on your covers, a gold trophy at 100%, and an "Almost 100%" shelf.
 - **Session recap:** after you play, see how long you played and the screenshots you took.
+- **Game events:** one-time or weekly reminders for raids, tournaments, and resets, with a Windows notification when
+  they start (plus an optional heads-up) and a Play button for the linked game.
+- **Game-time reminder:** an optional nudge once a day when your games pass a limit you pick.
 - **See what's open:** a glowing dot on tiles whose app or game is running.
 - **Type to launch anything:** start typing anywhere. Nova searches your tiles, every app and game on your PC, and
   falls back to a web search (Google, Bing, or DuckDuckGo). Press Enter to open the top match.
@@ -37,7 +40,7 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 - **Now playing:** see and control what's playing in Spotify, YouTube, and other media apps. Drag the seek bar or
   scroll on the card to skip through a song; shuffle and repeat when the app supports them.
 - **Jump back in:** a row of the tiles you open most.
-- **Widgets:** clock and greeting, live CPU / memory / GPU / disk, a focus timer, to-do and notes, screen time
+- **Widgets:** clock and greeting (12- or 24-hour, with optional seconds), live CPU / memory / GPU / disk, a focus timer, to-do and notes, screen time
   (how long your apps and games are open), and your latest screenshots and clips from Steam, Xbox Game Bar, NVIDIA,
   Medal, Overwolf, and AMD Radeon.
 - **Quick setup:** the first launch walks you through pinning your apps, games, and sites.

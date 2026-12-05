@@ -3,12 +3,13 @@
 // Focus → break (starts by itself) → next focus (waits for Start). Every 4th break is a long one. When a period runs
 // out, Nova shows a Windows notification (click = bring Nova forward) and the page plays its chime. The tray tooltip
 // shows the time left while the tray icon is on.
-import { app, ipcMain, Notification } from 'electron'
+import { app, ipcMain } from 'electron'
 import { broadcast, isNovaSender } from './windows'
 import type { TimerCommand, TimerState } from '@shared/types'
 import { TIMER_PRESETS, withDefaults } from '@shared/settings'
 import { getConfig } from './store'
-import { setTrayStatus, showWindow } from './behavior'
+import { setTrayStatus } from './behavior'
+import { showNotification } from './notify'
 import { FAST_TIMER, QUIET } from './dev'
 import { log } from './log'
 
@@ -67,10 +68,7 @@ export function initTimer(): void {
 
   const notify = (title: string, body: string): void => {
     if (QUIET) return log('timer (quiet): would notify:', title, '-', body)
-    if (!Notification.isSupported()) return
-    const n = new Notification({ title, body, silent: true }) // the page plays Nova's own chime
-    n.on('click', showWindow)
-    n.show()
+    showNotification(title, body, true) // silent: the page plays Nova's own chime
   }
 
   const setTicking = (): void => {

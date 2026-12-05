@@ -6,8 +6,10 @@ import { Images, Play, X } from 'lucide-react'
 import type { SessionRecap } from '@shared/types'
 import { iconUrl } from '../lib/visuals'
 import { duration, todayKey, whenShort } from '../lib/time'
+import { useClock } from '../state/clock'
 
 export function RecapCard(): React.JSX.Element {
+  const { hourCycle } = useClock()
   const [recap, setRecap] = useState<SessionRecap | null>(null)
   useEffect(() => {
     const load = (): void => {
@@ -59,19 +61,26 @@ export function RecapCard(): React.JSX.Element {
           exit={{ opacity: 0, y: -8, height: 0, marginBottom: 0 }}
           transition={{ duration: 0.35, ease: [0.2, 0.8, 0.2, 1] }}
         >
-          {art && <div className="recap-art" style={{ backgroundImage: `url("${iconUrl(art)}")` }} />}
+          {art && (
+            <div className="recap-art" style={{ backgroundImage: `url("${iconUrl(art)}")` }} />
+          )}
           <div className="recap-body">
-            {recap.cover && <img className="recap-cover" src={iconUrl(recap.cover)} alt="" draggable={false} />}
+            {recap.cover && (
+              <img className="recap-cover" src={iconUrl(recap.cover)} alt="" draggable={false} />
+            )}
             <div className="min-w-0 flex-1">
               <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-[0.16em] text-ink-faint">
-                Session recap · {whenShort(s.start, todayKey())}
+                Session recap · {whenShort(s.start, todayKey(), hourCycle)}
               </div>
-              <div className="truncate font-display text-[19px] font-semibold text-ink">{s.name}</div>
+              <div className="truncate font-display text-[19px] font-semibold text-ink">
+                {s.name}
+              </div>
               <div className="mt-0.5 flex items-center gap-2 text-[12.5px] text-ink-dim">
                 <span className="tabular-nums">{duration((s.end - s.start) / 1000)} played</span>
                 {recap.captureCount > 0 && (
                   <span className="flex items-center gap-1 text-ink-faint">
-                    · <Images size={12} /> {recap.captureCount} {recap.captureCount === 1 ? 'capture' : 'captures'}
+                    · <Images size={12} /> {recap.captureCount}{' '}
+                    {recap.captureCount === 1 ? 'capture' : 'captures'}
                   </span>
                 )}
               </div>
@@ -85,7 +94,11 @@ export function RecapCard(): React.JSX.Element {
                     title={c.name}
                     onClick={() => window.api.openCapture(c.id)}
                   >
-                    {c.thumb ? <img src={iconUrl(c.thumb)} alt="" draggable={false} /> : <Images size={16} />}
+                    {c.thumb ? (
+                      <img src={iconUrl(c.thumb)} alt="" draggable={false} />
+                    ) : (
+                      <Images size={16} />
+                    )}
                     {c.kind === 'video' && (
                       <span className="capture-video">
                         <Play size={9} fill="currentColor" />

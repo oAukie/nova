@@ -6,6 +6,7 @@ import type { ActivitySummary, ScreenTimeApp } from '@shared/types'
 import { Card } from './Widgets'
 import { ItemIcon } from './ItemIcon'
 import { duration, whenShort } from '../lib/time'
+import { useClock } from '../state/clock'
 
 type View = 'today' | 'week' | 'games'
 
@@ -28,12 +29,21 @@ function AppRows({ apps, max }: { apps: ScreenTimeApp[]; max: number }): React.J
   return (
     <div className="flex flex-col gap-2.5">
       {apps.slice(0, max).map((a, i) => (
-        <div key={a.key} className="flex items-center gap-2.5" title={`${a.name} · ${duration(a.seconds)}`}>
-          <ItemIcon item={{ name: a.name, icon: a.icon, cover: a.cover, kind: a.isGame ? 'game' : 'app' }} size={24} />
+        <div
+          key={a.key}
+          className="flex items-center gap-2.5"
+          title={`${a.name} · ${duration(a.seconds)}`}
+        >
+          <ItemIcon
+            item={{ name: a.name, icon: a.icon, cover: a.cover, kind: a.isGame ? 'game' : 'app' }}
+            size={24}
+          />
           <div className="min-w-0 flex-1">
             <div className="mb-1 flex items-baseline gap-2 text-[12.5px]">
               <span className="truncate text-ink-dim">{a.name}</span>
-              <span className="ml-auto shrink-0 tabular-nums text-ink-faint">{duration(a.seconds)}</span>
+              <span className="ml-auto shrink-0 tabular-nums text-ink-faint">
+                {duration(a.seconds)}
+              </span>
             </div>
             <div className="meter h-1">
               <motion.span
@@ -51,6 +61,7 @@ function AppRows({ apps, max }: { apps: ScreenTimeApp[]; max: number }): React.J
 }
 
 export function ScreenTimeWidget(): React.JSX.Element {
+  const { hourCycle } = useClock()
   const summary = useActivity()
   const [view, setView] = useState<View>('today')
 
@@ -72,7 +83,11 @@ export function ScreenTimeWidget(): React.JSX.Element {
   if (!summary) {
     body = <p className="text-[12.5px] text-ink-faint">Loading…</p>
   } else if (!summary.tracking) {
-    body = <p className="text-[12.5px] leading-relaxed text-ink-faint">Screen time is off (Settings → Widgets).</p>
+    body = (
+      <p className="text-[12.5px] leading-relaxed text-ink-faint">
+        Screen time is off (Settings → Widgets).
+      </p>
+    )
   } else if (view === 'today') {
     body = summary.today.apps.length ? (
       <>
@@ -132,14 +147,16 @@ export function ScreenTimeWidget(): React.JSX.Element {
             <div key={s.id} className="flex items-baseline gap-2 text-[12.5px]">
               <span className="truncate text-ink-dim">{s.name}</span>
               <span className="ml-auto shrink-0 tabular-nums text-ink-faint">
-                {duration((s.end - s.start) / 1000)} · {whenShort(s.start, summary.week.days[6]?.date ?? '')}
+                {duration((s.end - s.start) / 1000)} ·{' '}
+                {whenShort(s.start, summary.week.days[6]?.date ?? '', hourCycle)}
               </span>
             </div>
           ))}
         </div>
       ) : (
         <p className="text-[12.5px] leading-relaxed text-ink-faint">
-          Games you play from your Steam or Epic library show up here, with how long each session lasted.
+          Games you play from your Steam or Epic library show up here, with how long each session
+          lasted.
         </p>
       )
   }
@@ -156,7 +173,8 @@ export function ScreenTimeWidget(): React.JSX.Element {
 function Empty(): React.JSX.Element {
   return (
     <p className="text-[12.5px] leading-relaxed text-ink-faint">
-      Nova counts how long your apps are open while it’s running, even in the tray. Check back in a bit.
+      Nova counts how long your apps are open while it’s running, even in the tray. Check back in a
+      bit.
     </p>
   )
 }

@@ -1,6 +1,7 @@
 // Nova's windows: the main hub and the mini dock. Modules that push live data (media, timer, running apps) or only
 // run a helper while someone is looking go through here, so both windows are served the same way.
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
+import { watchWindow } from './health'
 
 export type WindowRole = 'main' | 'dock'
 
@@ -18,6 +19,7 @@ const live = (w: BrowserWindow | undefined): w is BrowserWindow => !!w && !w.isD
 
 export function registerWindow(role: WindowRole, win: BrowserWindow): void {
   windows.set(role, win)
+  watchWindow(win, role === 'main' ? 'window' : 'dock')
   const wcId = win.webContents.id
   for (const ev of ['show', 'hide', 'minimize', 'restore'] as const) win.on(ev as 'show', notify)
   // A reload drops the page's subscriptions without unsubscribing.

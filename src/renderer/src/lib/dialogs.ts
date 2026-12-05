@@ -1,0 +1,17 @@
+// The big, rarely used screens load on first use instead of with the page (faster start at sign-in). App.tsx wraps
+// these in React.lazy; preloadDialogs() fetches them while Nova is idle after startup, so the first open is instant.
+type Settings = typeof import('../components/SettingsDialog')
+type Add = typeof import('../components/AddDialog')
+type Edit = typeof import('../components/EditDialog')
+type Group = typeof import('../components/GroupEditor')
+type Welcome = typeof import('../components/Welcome')
+
+export const loadSettings = (): Promise<Settings> => import('../components/SettingsDialog')
+export const loadAdd = (): Promise<Add> => import('../components/AddDialog')
+export const loadEdit = (): Promise<Edit> => import('../components/EditDialog')
+export const loadGroup = (): Promise<Group> => import('../components/GroupEditor')
+export const loadWelcome = (): Promise<Welcome> => import('../components/Welcome')
+
+export function preloadDialogs(): void {
+  for (const load of [loadSettings, loadAdd, loadEdit, loadGroup]) load().catch(() => {})
+}

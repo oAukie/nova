@@ -1,6 +1,14 @@
 // The renderer owns the layout state; every change is saved to disk through window.api.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { LaunchItem, LibraryGame, NovaConfig, ProfileMeta, Section, Settings } from '@shared/types'
+import type {
+  GameEvent,
+  LaunchItem,
+  LibraryGame,
+  NovaConfig,
+  ProfileMeta,
+  Section,
+  Settings
+} from '@shared/types'
 import { gameKey } from '@shared/games'
 import { withActiveProfile } from '@shared/profiles'
 
@@ -26,14 +34,26 @@ export interface NovaActions {
   switchProfile(id: string): void
   /** Adds a profile (empty, or a copy of the current layout) and returns its id. */
   addProfile(name: string, copyCurrent: boolean): string
-  updateProfile(id: string, patch: Partial<Pick<ProfileMeta, 'name' | 'glyph' | 'accent' | 'workMode' | 'schedule'>>): void
+  updateProfile(
+    id: string,
+    patch: Partial<Pick<ProfileMeta, 'name' | 'glyph' | 'accent' | 'workMode' | 'schedule'>>
+  ): void
   /** Removes a profile; removing the active one switches to the first other profile. Never removes the last one. */
   removeProfile(id: string): void
+  /** Game events: adds a new one, or replaces the one with the same id. */
+  saveEvent(event: GameEvent): void
+  /** Removes an event and returns where it was (for Undo). */
+  removeEvent(id: string): { event: GameEvent; index: number } | null
+  restoreEvent(index: number, event: GameEvent): void
 }
 
 /** A copy of a layout with fresh ids (tile ids must stay unique across profiles). */
 function cloneSections(sections: Section[]): Section[] {
-  return sections.map((s) => ({ ...s, id: newId(), items: s.items.map((i) => ({ ...i, id: newId() })) }))
+  return sections.map((s) => ({
+    ...s,
+    id: newId(),
+    items: s.items.map((i) => ({ ...i, id: newId() }))
+  }))
 }
 
 const starterSections = (): Section[] => [
@@ -41,11 +61,18 @@ const starterSections = (): Section[] => [
   { id: newId(), title: 'Games', layout: 'covers', items: [] }
 ]
 
-function mapItems(config: NovaConfig, fn: (items: LaunchItem[], section: Section) => LaunchItem[]): NovaConfig {
+function mapItems(
+  config: NovaConfig,
+  fn: (items: LaunchItem[], section: Section) => LaunchItem[]
+): NovaConfig {
   return { ...config, sections: config.sections.map((s) => ({ ...s, items: fn(s.items, s) })) }
 }
 
-export function useNova(): { config: NovaConfig | null; error: string | null; actions: NovaActions } {
+export function useNova(): {
+  config: NovaConfig | null
+  error: string | null
+  actions: NovaActions
+} {
   const [config, setConfig] = useState<NovaConfig | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Latest config for actions; updated wherever config is set (never during render).
@@ -78,105 +105,160 @@ export function useNova(): { config: NovaConfig | null; error: string | null; ac
   }, [])
 
   // Stable across renders: everything goes through commit(), which reads the latest config from a ref.
-  const actions = useMemo<NovaActions>(() => ({
-    addItems: (sectionId, items) =>
-      commit((c) => mapItems(c, (list, s) => (s.id === sectionId ? [...list, ...items] : list))),
+  const actions = useMemo<NovaActions>(
+    () => ({
+      addItems: (sectionId, items) =>
+        commit((c) => mapItems(c, (list, s) => (s.id === sectionId ? [...list, ...items] : list))),
 
-    updateItem: (id, patch) =>
-      commit((c) => mapItems(c, (list) => list.map((i) => (i.id === id ? { ...i, ...patch } : i)))),
+      updateItem: (id, patch) =>
+        commit((c) =>
+          mapItems(c, (list) => list.map((i) => (i.id === id ? { ...i, ...patch } : i)))
+        ),
 
-    patchItems: (patches) =>
-      commit((c) => mapItems(c, (list) => list.map((i) => (patches[i.id] ? { ...i, ...patches[i.id] } : i)))),
+      patchItems: (patches) =>
+        commit((c) =>
+          mapItems(c, (list) => list.map((i) => (patches[i.id] ? { ...i, ...patches[i.id] } : i)))
+        ),
 
-    attachGameArt: (library) =>
-      commit((c) => {
-        const byKey = new Map(library.map((g) => [g.key, g]))
-        let changed = false
-        const next = mapItems(c, (list) =>
-          list.map((i) => {
-            // cover === '' means the user removed it on purpose; hero means art is already attached.
-            if (i.cover !== undefined || i.hero) return i
-            const key = gameKey(i.target)
-            const g = key ? byKey.get(key) : undefined
-            if (!g || (!g.cover && !g.hero)) return i
-            changed = true
-            return { ...i, cover: g.cover, hero: g.hero, logo: g.logo, source: i.source ?? g.source }
-          })
-        )
-        return changed ? next : c
-      }),
+      attachGameArt: (library) =>
+        commit((c) => {
+          const byKey = new Map(library.map((g) => [g.key, g]))
+          let changed = false
+          const next = mapItems(c, (list) =>
+            list.map((i) => {
+              // cover === '' means the user removed it on purpose; hero means art is already attached.
+              if (i.cover !== undefined || i.hero) return i
+              const key = gameKey(i.target)
+              const g = key ? byKey.get(key) : undefined
+              if (!g || (!g.cover && !g.hero)) return i
+              changed = true
+              return {
+                ...i,
+                cover: g.cover,
+                hero: g.hero,
+                logo: g.logo,
+                source: i.source ?? g.source
+              }
+            })
+          )
+          return changed ? next : c
+        }),
 
-    removeItem: (id) => {
-      const c = configRef.current
-      if (!c) return null
-      for (const s of c.sections) {
-        const index = s.items.findIndex((i) => i.id === id)
-        if (index >= 0) {
-          const item = s.items[index]
-          commit((cfg) => mapItems(cfg, (list) => list.filter((i) => i.id !== id)))
-          return { item, sectionId: s.id, index }
+      removeItem: (id) => {
+        const c = configRef.current
+        if (!c) return null
+        for (const s of c.sections) {
+          const index = s.items.findIndex((i) => i.id === id)
+          if (index >= 0) {
+            const item = s.items[index]
+            commit((cfg) => mapItems(cfg, (list) => list.filter((i) => i.id !== id)))
+            return { item, sectionId: s.id, index }
+          }
         }
-      }
-      return null
-    },
+        return null
+      },
 
-    restoreItem: (sectionId, index, item) =>
-      commit((c) =>
-        mapItems(c, (list, s) => (s.id === sectionId ? [...list.slice(0, index), item, ...list.slice(index)] : list))
-      ),
+      restoreItem: (sectionId, index, item) =>
+        commit((c) =>
+          mapItems(c, (list, s) =>
+            s.id === sectionId ? [...list.slice(0, index), item, ...list.slice(index)] : list
+          )
+        ),
 
-    setSections: (sections) => commit((c) => ({ ...c, sections })),
+      setSections: (sections) => commit((c) => ({ ...c, sections })),
 
-    addSection: (title, layout) => {
-      const id = newId()
-      commit((c) => ({ ...c, sections: [...c.sections, { id, title, layout, items: [] }] }))
-      return id
-    },
+      addSection: (title, layout) => {
+        const id = newId()
+        commit((c) => ({ ...c, sections: [...c.sections, { id, title, layout, items: [] }] }))
+        return id
+      },
 
-    updateSection: (id, patch) =>
-      commit((c) => ({ ...c, sections: c.sections.map((s) => (s.id === id ? { ...s, ...patch } : s)) })),
+      updateSection: (id, patch) =>
+        commit((c) => ({
+          ...c,
+          sections: c.sections.map((s) => (s.id === id ? { ...s, ...patch } : s))
+        })),
 
-    moveSection: (id, delta) =>
-      commit((c) => {
-        const i = c.sections.findIndex((s) => s.id === id)
-        const j = i + delta
-        if (i < 0 || j < 0 || j >= c.sections.length) return c
-        const sections = [...c.sections]
-        ;[sections[i], sections[j]] = [sections[j], sections[i]]
-        return { ...c, sections }
-      }),
+      moveSection: (id, delta) =>
+        commit((c) => {
+          const i = c.sections.findIndex((s) => s.id === id)
+          const j = i + delta
+          if (i < 0 || j < 0 || j >= c.sections.length) return c
+          const sections = [...c.sections]
+          ;[sections[i], sections[j]] = [sections[j], sections[i]]
+          return { ...c, sections }
+        }),
 
-    removeSection: (id) => commit((c) => ({ ...c, sections: c.sections.filter((s) => s.id !== id) })),
+      removeSection: (id) =>
+        commit((c) => ({ ...c, sections: c.sections.filter((s) => s.id !== id) })),
 
-    updateSettings: (patch) => commit((c) => ({ ...c, settings: { ...c.settings, ...patch } })),
+      updateSettings: (patch) => commit((c) => ({ ...c, settings: { ...c.settings, ...patch } })),
 
-    switchProfile: (id) => {
-      window.api.switchProfile(id).catch((e: Error) => setError(e.message))
-    },
+      switchProfile: (id) => {
+        window.api.switchProfile(id).catch((e: Error) => setError(e.message))
+      },
 
-    addProfile: (name, copyCurrent) => {
-      const id = newId().slice(0, 8)
-      commit((c) => ({
-        ...c,
-        profiles: [
-          ...c.profiles,
-          { id, name: name.trim() || 'Profile', sections: copyCurrent ? cloneSections(c.sections) : starterSections() }
-        ]
-      }))
-      return id
-    },
+      addProfile: (name, copyCurrent) => {
+        const id = newId().slice(0, 8)
+        commit((c) => ({
+          ...c,
+          profiles: [
+            ...c.profiles,
+            {
+              id,
+              name: name.trim() || 'Profile',
+              sections: copyCurrent ? cloneSections(c.sections) : starterSections()
+            }
+          ]
+        }))
+        return id
+      },
 
-    updateProfile: (id, patch) =>
-      commit((c) => ({ ...c, profiles: c.profiles.map((p) => (p.id === id ? { ...p, ...patch } : p)) })),
+      updateProfile: (id, patch) =>
+        commit((c) => ({
+          ...c,
+          profiles: c.profiles.map((p) => (p.id === id ? { ...p, ...patch } : p))
+        })),
 
-    removeProfile: (id) =>
-      commit((c) => {
-        if (c.profiles.length < 2 || !c.profiles.some((p) => p.id === id)) return c
-        const base = id === c.activeProfile ? withActiveProfile(c, c.profiles.find((p) => p.id !== id)!.id) : c
-        const settings = base.settings.gamingProfile === id ? { ...base.settings, gamingProfile: '' } : base.settings
-        return { ...base, settings, profiles: base.profiles.filter((p) => p.id !== id) }
-      })
-  }), [commit])
+      removeProfile: (id) =>
+        commit((c) => {
+          if (c.profiles.length < 2 || !c.profiles.some((p) => p.id === id)) return c
+          const base =
+            id === c.activeProfile
+              ? withActiveProfile(c, c.profiles.find((p) => p.id !== id)!.id)
+              : c
+          const settings =
+            base.settings.gamingProfile === id
+              ? { ...base.settings, gamingProfile: '' }
+              : base.settings
+          return { ...base, settings, profiles: base.profiles.filter((p) => p.id !== id) }
+        }),
+
+      saveEvent: (event) =>
+        commit((c) => {
+          const list = c.events ?? []
+          const events = list.some((e) => e.id === event.id)
+            ? list.map((e) => (e.id === event.id ? event : e))
+            : [...list, event]
+          return { ...c, events }
+        }),
+
+      removeEvent: (id) => {
+        const list = configRef.current?.events ?? []
+        const index = list.findIndex((e) => e.id === id)
+        if (index < 0) return null
+        commit((c) => ({ ...c, events: (c.events ?? []).filter((e) => e.id !== id) }))
+        return { event: list[index], index }
+      },
+
+      restoreEvent: (index, event) =>
+        commit((c) => {
+          const list = (c.events ?? []).filter((e) => e.id !== event.id)
+          return { ...c, events: [...list.slice(0, index), event, ...list.slice(index)] }
+        })
+    }),
+    [commit]
+  )
 
   return { config, error, actions }
 }

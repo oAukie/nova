@@ -1,7 +1,8 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { CornerDownLeft, Search } from 'lucide-react'
-import { greetingFor } from '../lib/time'
+import { clockParts, greetingFor } from '../lib/time'
+import { useClock } from '../state/clock'
 import { NowPlaying, type NowPlayingPrefs } from './NowPlaying'
 
 /** Text whose characters roll up into place when they change (used for the clock). */
@@ -28,25 +29,31 @@ function RollingText({ text }: { text: string }): React.JSX.Element {
   )
 }
 
-function useNow(): Date {
+/** The current time, updated right as each second (or, without seconds, each minute) turns over. */
+function useNow(everySecond: boolean): Date {
   const [now, setNow] = useState(() => new Date())
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000)
-    return () => clearInterval(id)
-  }, [])
+    const step = everySecond ? 1000 : 60_000
+    let timer: ReturnType<typeof setTimeout>
+    const tick = (): void => {
+      setNow(new Date())
+      timer = setTimeout(tick, step - (Date.now() % step) + 15)
+    }
+    timer = setTimeout(tick, step - (Date.now() % step) + 15)
+    return () => clearTimeout(timer)
+  }, [everySecond])
   return now
 }
 
 function Clock({ name }: { name?: string }): React.JSX.Element {
-  const now = useNow()
-  const parts = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).formatToParts(now)
-  const time = parts
-    .filter((p) => p.type !== 'dayPeriod')
-    .map((p) => p.value)
-    .join('')
-    .trim()
-  const period = parts.find((p) => p.type === 'dayPeriod')?.value
-  const date = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(now)
+  const format = useClock()
+  const now = useNow(format.seconds)
+  const { time, seconds, period } = clockParts(now, format)
+  const date = new Intl.DateTimeFormat(undefined, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric'
+  }).format(now)
   const greeting = greetingFor(now.getHours())
 
   return (
@@ -55,6 +62,11 @@ function Clock({ name }: { name?: string }): React.JSX.Element {
         <span className="text-[68px] font-light leading-none tracking-tight tabular-nums">
           <RollingText text={time} />
         </span>
+        {seconds && (
+          <span className="-ml-1 text-[30px] font-light leading-none tabular-nums text-ink-dim">
+            <RollingText text={`:${seconds}`} />
+          </span>
+        )}
         {period && <span className="text-xl font-normal text-ink-dim">{period}</span>}
       </div>
       <div className="mt-3 text-[15px] text-ink-dim">{date}</div>
@@ -77,20 +89,40 @@ interface SearchProps {
   inputRef: RefObject<HTMLInputElement | null>
 }
 
-function SearchBar({ query, onQuery, onSubmit, onMove, topMatch, inputRef }: SearchProps): React.JSX.Element {
+function SearchBar({
+  query,
+  onQuery,
+  onSubmit,
+  onMove,
+  topMatch,
+  inputRef
+}: SearchProps): React.JSX.Element {
   return (
     <label className="glass spot group flex h-12 w-[440px] max-w-full items-center gap-3 rounded-2xl px-4 transition-colors focus-within:border-accent/60">
-      <Search size={18} strokeWidth={1.8} className="shrink-0 text-ink-faint group-focus-within:text-accent" />
+      <Search
+        size={18}
+        strokeWidth={1.8}
+        className="shrink-0 text-ink-faint group-focus-within:text-accent"
+      />
       <input
         ref={inputRef}
         value={query}
         onChange={(e) => onQuery(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Enter') onSubmit()
-          if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+          if (
+            e.key === 'ArrowDown' ||
+            e.key === 'ArrowRight' ||
+            e.key === 'ArrowUp' ||
+            e.key === 'ArrowLeft'
+          ) {
             if (!query) return
             // Left/right only step through results when the caret is at the end of the text.
-            if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && e.currentTarget.selectionStart !== query.length) return
+            if (
+              (e.key === 'ArrowRight' || e.key === 'ArrowLeft') &&
+              e.currentTarget.selectionStart !== query.length
+            )
+              return
             e.preventDefault()
             onMove(e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1)
           }

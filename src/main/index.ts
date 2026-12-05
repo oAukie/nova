@@ -17,10 +17,12 @@ import { applyDockSettings, initDock } from './dock'
 import { initCaptures, refreshCaptures } from './captures'
 import { initActivity, refreshActivity } from './activity'
 import { checkSchedule, initSchedule } from './schedule'
+import { initEvents, planEvents } from './events'
 import { registerWindow } from './windows'
 import { initTimer, refreshTimer } from './timer'
 import { QUIET } from './dev'
 import { log } from './log'
+import { initHealth, setQuitReason } from './health'
 
 // Data folder: %APPDATA%\Nova for the installed app, %APPDATA%\Nova Dev when running from source.
 // Keeping them apart lets `npm run dev` run next to the installed Nova (each gets its own one-instance
@@ -61,8 +63,10 @@ log(
 // Only one Nova at a time: launching it again just brings the open window forward.
 const isPrimary = app.requestSingleInstanceLock()
 if (!isPrimary) {
+  log('second launch: Nova is already open, showing it and exiting')
   app.quit()
 } else {
+  initHealth()
   app.on('second-instance', () => showWindow())
   registerIconScheme()
 }
@@ -155,6 +159,7 @@ if (isPrimary) {
     initDock(win)
     initCaptures()
     initSchedule()
+    initEvents()
 
     // Every config change (the UI, a profile switch, a restore) re-applies what depends on it.
     onConfigSaved((prev, next) => {
@@ -163,6 +168,7 @@ if (isPrimary) {
       refreshActivity() // re-match tiles (a new one may already be running), tracking on/off
       refreshTimer() // an idle timer shows a new preset's length
       checkSchedule() // a schedule that was just set may already cover the current time
+      planEvents() // an event was added, moved or removed
       const before = prev?.settings?.backgroundImage ?? ''
       const after = next.settings?.backgroundImage ?? ''
       if (prev && after !== before) pruneBackgrounds(after) // drop the picture that was replaced
@@ -177,6 +183,7 @@ if (isPrimary) {
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {
+      setQuitReason('the window was closed')
       app.quit()
     }
   })

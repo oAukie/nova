@@ -1667,3 +1667,46 @@ html[data-view='dock'] body {
   stroke-linecap: round;
   filter: drop-shadow(0 0 4px rgb(245 196 81 / 0.45));
 }
+
+/* Game events widget (components/Events.tsx) */
+.event-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 -8px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  cursor: pointer;
+  outline: none;
+  transition: background 160ms;
+}
+.event-row:hover,
+.event-row:focus-visible {
+  background: rgb(255 255 255 / 0.05);
+}
+.event-glyph {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 9px;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.event-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-dim);
+}
+.event-count.soon {
+  color: var(--accent);
+}
+.event-count.live {
+  color: var(--accent-2);
+  font-weight: 600;
+}

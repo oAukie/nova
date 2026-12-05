@@ -26,6 +26,7 @@ import type {
 } from '@shared/types'
 import {
   DOCK_HOTKEY_CHOICES,
+  GAME_LIMITS,
   HOTKEY_CHOICES,
   TINT_RANGE,
   type FullSettings
@@ -33,6 +34,7 @@ import {
 import { DEFAULT_SCHEDULE, scheduleLabel } from '@shared/schedule'
 import { useDockOpen } from '../state/dock'
 import { Modal } from './Modal'
+import { DayChips } from './DayChips'
 import { ACCENTS, iconUrl } from '../lib/visuals'
 
 export interface ProfileControls {
@@ -57,16 +59,6 @@ interface Props {
   /** Scroll to this section when the dialog opens (e.g. 'profiles' from the title-bar menu). */
   focus?: string | null
 }
-
-const WEEK = [
-  { day: 1, label: 'M', name: 'Monday' },
-  { day: 2, label: 'T', name: 'Tuesday' },
-  { day: 3, label: 'W', name: 'Wednesday' },
-  { day: 4, label: 'T', name: 'Thursday' },
-  { day: 5, label: 'F', name: 'Friday' },
-  { day: 6, label: 'S', name: 'Saturday' },
-  { day: 0, label: 'S', name: 'Sunday' }
-]
 
 /** A profile's weekly window: on/off, days, from/to. Main does the switching (src/main/schedule.ts). */
 function ScheduleEditor({
@@ -94,26 +86,7 @@ function ScheduleEditor({
       <div
         className={`flex flex-wrap items-center gap-2 ${s.on ? '' : 'pointer-events-none opacity-45'}`}
       >
-        <div className="flex gap-1">
-          {WEEK.map((d) => {
-            const picked = s.days.includes(d.day)
-            return (
-              <button
-                key={d.day}
-                className={`chip !h-7 !w-7 justify-center !px-0 ${picked ? 'chip-on' : ''}`}
-                aria-pressed={picked}
-                title={d.name}
-                onClick={() =>
-                  set({
-                    days: picked ? s.days.filter((x) => x !== d.day) : [...s.days, d.day].sort()
-                  })
-                }
-              >
-                {d.label}
-              </button>
-            )
-          })}
-        </div>
+        <DayChips days={s.days} onChange={(days) => set({ days })} />
         <span className="ml-2 text-[12px] text-ink-faint">from</span>
         <input
           type="time"
@@ -931,6 +904,35 @@ export function SettingsDialog({
               onChange={(showRunning) => change({ showRunning })}
             />
           </Row>
+          <Row
+            label="Clock"
+            hint={
+              settings.clockHours === 'auto'
+                ? info?.windows24h === true
+                  ? 'Auto follows Windows, which uses the 24-hour clock.'
+                  : info?.windows24h === false
+                    ? 'Auto follows Windows, which uses the 12-hour clock.'
+                    : 'Auto follows Windows’ time format.'
+                : undefined
+            }
+          >
+            <Segmented
+              value={settings.clockHours}
+              onChange={(clockHours) => change({ clockHours })}
+              options={[
+                { value: 'auto', label: 'Auto' },
+                { value: '12', label: '12-hour' },
+                { value: '24', label: '24-hour' }
+              ]}
+            />
+          </Row>
+          <Row label="Show seconds" hint="Seconds next to the big clock.">
+            <Switch
+              label="Show seconds on the clock"
+              on={settings.clockSeconds}
+              onChange={(clockSeconds) => change({ clockSeconds })}
+            />
+          </Row>
           <Row label="Tile size">
             <Segmented
               value={settings.tileSize}
@@ -1072,6 +1074,16 @@ export function SettingsDialog({
               onChange={(workDuringFocus) => change({ workDuringFocus })}
             />
           </Row>
+          <Row
+            label="Game events"
+            hint="Countdowns to live events and weekly resets you add. Their notifications come even when this is off."
+          >
+            <Switch
+              label="Show game events"
+              on={settings.showEvents}
+              onChange={(showEvents) => change({ showEvents })}
+            />
+          </Row>
           <Row label="To-do & notes">
             <Switch
               label="Show to-do and notes"
@@ -1088,6 +1100,27 @@ export function SettingsDialog({
               on={settings.showScreenTime}
               onChange={(showScreenTime) => change({ showScreenTime })}
             />
+          </Row>
+          <Row
+            label="Game-time reminder"
+            hint={
+              settings.gameLimitMin
+                ? `A Windows notification once a day, when today’s games pass ${settings.gameLimitMin / 60} h. It counts while Nova runs, even in the tray.`
+                : 'A Windows notification once a day when you’ve played games for this long.'
+            }
+          >
+            <select
+              className="input h-8 w-[120px] py-0"
+              aria-label="Game-time reminder"
+              value={settings.gameLimitMin}
+              onChange={(e) => change({ gameLimitMin: Number(e.target.value) })}
+            >
+              {GAME_LIMITS.map((m) => (
+                <option key={m} value={m}>
+                  {m === 0 ? 'Off' : `After ${m / 60} h`}
+                </option>
+              ))}
+            </select>
           </Row>
           <Row
             label="Session recap"

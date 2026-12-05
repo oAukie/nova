@@ -32,18 +32,22 @@ export function scheduledProfile(config: NovaConfig, at: Date): string | null {
 
 const clock = (hhmm: string): string => hhmm.replace(/^0(\d)/, '$1')
 
+/** "Every day", "Weekdays", "Weekends", or "Mon, Thu" (week order, Monday first). */
+export function daysLabel(days: number[]): string {
+  const d = [...days].sort().join(',')
+  if (d === '0,1,2,3,4,5,6') return 'Every day'
+  if (d === '1,2,3,4,5') return 'Weekdays'
+  if (d === '0,6') return 'Weekends'
+  return [...days]
+    .sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
+    .map((x) => DAY_NAMES[x])
+    .join(', ')
+}
+
 /** "Weekdays 8:00–15:00", "Every day 9:00–17:00", "Mon, Wed 18:00–20:00". Empty when it's off. */
 export function scheduleLabel(s: ProfileSchedule | undefined): string {
   if (!s?.on || !s.days.length) return ''
-  const d = [...s.days].sort().join(',')
-  const days =
-    d === '0,1,2,3,4,5,6'
-      ? 'Every day'
-      : d === '1,2,3,4,5'
-        ? 'Weekdays'
-        : d === '0,6'
-          ? 'Weekends'
-          : s.days.map((x) => DAY_NAMES[x]).join(', ')
+  const days = daysLabel(s.days)
   return s.start === s.end ? `${days}, all day` : `${days} ${clock(s.start)}–${clock(s.end)}`
 }
 

@@ -8,6 +8,7 @@ import { app, type BrowserWindow } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { UpdateStatus } from '@shared/types'
 import { log } from './log'
+import { setQuitReason } from './health'
 
 const FIRST_CHECK_MS = 15_000
 const EVERY_MS = 6 * 60 * 60 * 1000
@@ -46,6 +47,7 @@ export function installUpdate(): void {
     return
   }
   log('updater: restarting to install', status.version)
+  setQuitReason(`installing update ${status.version}`)
   // Silent install, then reopen Nova.
   autoUpdater.quitAndInstall(true, true)
 }
@@ -90,6 +92,7 @@ export function initUpdater(window: BrowserWindow): void {
   }
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.disableWebInstaller = true // Nova ships a full installer, never a web installer
   autoUpdater.on('checking-for-update', () => set({ state: 'checking' }))
   autoUpdater.on('update-not-available', () => set({ state: 'none', checkedAt: Date.now() }))
   autoUpdater.on('update-available', (info) => set({ state: 'downloading', version: info.version, percent: 0 }))

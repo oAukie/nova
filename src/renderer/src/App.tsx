@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Eye,
@@ -14,8 +14,10 @@ import {
 import { useDockOpen } from './state/dock'
 import { Intro } from './components/Intro'
 import { useSpotlight } from './state/useSpotlight'
-import { greetingLine, markIntroPlayed, shouldPlayIntro } from './lib/time'
+import { clockFormat, greetingLine, markIntroPlayed, shouldPlayIntro } from './lib/time'
+import { ClockContext } from './state/clock'
 import type {
+  GameEvent,
   LaunchItem,
   LibraryGame,
   Section,
@@ -34,23 +36,29 @@ import { Header } from './components/Header'
 import { Board } from './components/Tiles'
 import { FocusWidget, NotesWidget, StatsWidget } from './components/Widgets'
 import { ScreenTimeWidget } from './components/ScreenTime'
+import { EventsWidget } from './components/Events'
 import { CapturesWidget } from './components/Captures'
 import { RecapCard } from './components/SessionRecap'
 import { AlmostDone } from './components/AlmostDone'
 import { GameSpotlight } from './components/GameSpotlight'
 import { GameStatsContext, RunningIds, useGameStats, useRunning } from './state/board'
-import { AddDialog } from './components/AddDialog'
-import { EditDialog } from './components/EditDialog'
 import { ConfirmDialog } from './components/Modal'
 import { ContextMenu } from './components/ContextMenu'
 import { Toast } from './components/Toast'
-import { SettingsDialog } from './components/SettingsDialog'
 import { NewProfileDialog, ProfileChip } from './components/ProfileMenu'
 import { activeProfileOf, allItems } from '@shared/profiles'
 import { distractingByDefault, isDistraction, workModeReason, workSections } from '@shared/workMode'
 import { useTimerState } from './state/timer'
-import { GroupDialog } from './components/GroupEditor'
-import { Welcome, type WelcomePicks } from './components/Welcome'
+import type { WelcomePicks } from './components/Welcome'
+import {
+  loadAdd,
+  loadEdit,
+  loadGroup,
+  loadSettings,
+  loadWelcome,
+  preloadDialogs
+} from './lib/dialogs'
+import { useLatch } from './state/latch'
 import { useToast } from './state/useToast'
 import { newId, useNova } from './state/useNova'
 import { TileIconSize } from './state/tileSize'
@@ -58,6 +66,13 @@ import { withDefaults } from '@shared/settings'
 import { ACCENTS, iconUrl, TILE_ICON_SIZE } from './lib/visuals'
 
 const isPathTarget = (t: string): boolean => /^([a-z]:\\|\\\\)/i.test(t)
+
+// Loaded on first use (lib/dialogs.ts). Each mounts the first time it opens and then stays mounted.
+const SettingsDialog = lazy(() => loadSettings().then((m) => ({ default: m.SettingsDialog })))
+const AddDialog = lazy(() => loadAdd().then((m) => ({ default: m.AddDialog })))
+const EditDialog = lazy(() => loadEdit().then((m) => ({ default: m.EditDialog })))
+const GroupDialog = lazy(() => loadGroup().then((m) => ({ default: m.GroupDialog })))
+const Welcome = lazy(() => loadWelcome().then((m) => ({ default: m.Welcome })))
 
 function App(): React.JSX.Element {
   const { config, error, actions } = useNova()
@@ -71,6 +86,11 @@ function App(): React.JSX.Element {
   const [deleteSection, setDeleteSection] = useState<Section | null>(null)
   const [launchingId, setLaunchingId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  // The lazy dialogs mount on first open (and stay, for their close animation).
+  const settingsMounted = useLatch(settingsOpen)
+  const addMounted = useLatch(!!addTo)
+  const editMounted = useLatch(!!editItem && editItem.kind !== 'group')
+  const groupMounted = useLatch(editItem?.kind === 'group')
   const [settingsFocus, setSettingsFocus] = useState<string | null>(null)
   const [newProfileOpen, setNewProfileOpen] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
@@ -78,6 +98,18 @@ function App(): React.JSX.Element {
 
   // Settings with defaults filled in; the look (accent, glass, tile size) is applied as CSS variables.
   const settings = useMemo(() => withDefaults(config?.settings), [config?.settings])
+  // Clock: "Auto" follows Windows' own 12/24-hour format, which main reads once.
+  const [windows24h, setWindows24h] = useState<boolean | null>(null)
+  useEffect(() => {
+    window.api
+      .getAppInfo()
+      .then((info) => setWindows24h(info.windows24h))
+      .catch(() => {})
+  }, [])
+  const clock = useMemo(
+    () => clockFormat(settings.clockHours, settings.clockSeconds, windows24h),
+    [settings.clockHours, settings.clockSeconds, windows24h]
+  )
 
   // Startup: 'pending' (dark boot screen until the layout loads) → 'intro' (opening animation) →
   // 'revealing' (hub blooms in under the opening darkness) → 'ready'. Skipped straight to 'ready'
@@ -91,6 +123,18 @@ function App(): React.JSX.Element {
     setPlayedIntro(play)
   }
   const contentVisible = boot === 'revealing' || boot === 'ready'
+  // A few seconds after startup, fetch the lazy dialogs while nothing else is happening.
+  useEffect(() => {
+    if (boot !== 'ready') return
+    let idle = 0
+    const timer = setTimeout(() => {
+      idle = window.requestIdleCallback(preloadDialogs, { timeout: 10_000 })
+    }, 3000)
+    return () => {
+      clearTimeout(timer)
+      if (idle) window.cancelIdleCallback(idle)
+    }
+  }, [boot])
   const mediaPrefs = useMemo(
     () => ({
       enabled: settings.showMedia,
@@ -345,6 +389,11 @@ function App(): React.JSX.Element {
 
   // Keep the dialog's section in sync with live edits (e.g. "Added" markers after adding).
   const addSection = addTo ? (sections.find((s) => s.id === addTo.id) ?? addTo) : null
+  // Game events can point at a pinned game in any profile.
+  const pinnedGames = useMemo(
+    () => (config ? allItems(config).filter((i) => i.kind === 'game' || !!gameKey(i.target)) : []),
+    [config]
+  )
 
   const launch = useCallback(
     async (item: LaunchItem) => {
@@ -469,6 +518,18 @@ function App(): React.JSX.Element {
     })
   }, [show])
 
+  const removeEventWithUndo = useCallback(
+    (ev: GameEvent) => {
+      const removed = actions.removeEvent(ev.id)
+      if (!removed) return
+      show({
+        message: `Removed ${ev.name}`,
+        action: { label: 'Undo', run: () => actions.restoreEvent(removed.index, removed.event) }
+      })
+    },
+    [actions, show]
+  )
+
   const removeWithUndo = useCallback(
     (item: LaunchItem) => {
       const removed = actions.removeItem(item.id)
@@ -579,398 +640,431 @@ function App(): React.JSX.Element {
   return (
     <RunningIds.Provider value={running}>
       <GameStatsContext.Provider value={gameStats}>
-        <div className="app-shell flex h-full flex-col">
-          <TitleBar
-            editing={editing}
-            onToggleEdit={() => {
-              setEditing((e) => !e)
-              setQuery('')
-            }}
-            onSettings={() => openSettings()}
-            logoRef={logoRef}
-            logoHidden={
-              boot === 'pending' || boot === 'intro' || boot === 'revealing' || previewKey > 0
-            }
-            updateReady={update?.later ? update.version : undefined}
-            onShowUpdate={() => setUpdate((u) => u && { ...u, later: false })}
-            extra={
-              <button
-                className={`icon-btn ${dockOpen ? 'icon-btn-on' : ''}`}
-                title={
-                  dockOpen
-                    ? 'Hide the mini dock'
-                    : 'Show the mini dock (a small bar that floats over other windows)'
-                }
-                onClick={() => window.api.toggleDock()}
-              >
-                {dockOpen ? (
-                  <PanelBottomClose size={16} strokeWidth={1.8} />
-                ) : (
-                  <PanelBottom size={16} strokeWidth={1.8} />
-                )}
-              </button>
-            }
-            profile={
-              config && (
-                <ProfileChip
-                  profiles={config.profiles}
-                  active={config.activeProfile}
-                  workReason={workReason}
-                  onToggleWork={() => setProfileWork(!profile?.workMode)}
-                  onSwitch={switchProfile}
-                  onNew={() => setNewProfileOpen(true)}
-                  onManage={() => openSettings('profiles')}
-                />
-              )
-            }
-          />
-
-          {contentVisible && (
-            <motion.div
-              className="flex min-h-0 flex-1 flex-col"
-              initial={
-                playedIntro ? { opacity: 0, scale: 0.965, filter: 'blur(12px)' } : { opacity: 0 }
-              }
-              animate={{
-                opacity: 1,
-                scale: 1,
-                filter: 'blur(0px)',
-                transitionEnd: { filter: 'none' }
+        <ClockContext.Provider value={clock}>
+          <div className="app-shell flex h-full flex-col">
+            <TitleBar
+              editing={editing}
+              onToggleEdit={() => {
+                setEditing((e) => !e)
+                setQuery('')
               }}
-              transition={{ duration: playedIntro ? 0.85 : 0.35, ease: [0.2, 0.8, 0.2, 1] }}
-            >
-              <Header
-                name={settings.userName.trim()}
-                media={mediaPrefs}
-                query={query}
-                onQuery={changeQuery}
-                onSubmit={() =>
-                  smartSelected
-                    ? runSmart()
-                    : selected
-                      ? launch(selected)
-                      : webSelected && runWebSearch()
-                }
-                onMove={(d) =>
-                  setSelIndex(() => (resultCount ? (selIdx + d + resultCount) % resultCount : 0))
-                }
-                topMatch={
-                  smartSelected
-                    ? smart?.title
-                    : (selected?.name ?? (webSelected ? web?.short : undefined))
-                }
-                inputRef={searchRef}
-              />
+              onSettings={() => openSettings()}
+              logoRef={logoRef}
+              logoHidden={
+                boot === 'pending' || boot === 'intro' || boot === 'revealing' || previewKey > 0
+              }
+              updateReady={update?.later ? update.version : undefined}
+              onShowUpdate={() => setUpdate((u) => u && { ...u, later: false })}
+              extra={
+                <button
+                  className={`icon-btn ${dockOpen ? 'icon-btn-on' : ''}`}
+                  title={
+                    dockOpen
+                      ? 'Hide the mini dock'
+                      : 'Show the mini dock (a small bar that floats over other windows)'
+                  }
+                  onClick={() => window.api.toggleDock()}
+                >
+                  {dockOpen ? (
+                    <PanelBottomClose size={16} strokeWidth={1.8} />
+                  ) : (
+                    <PanelBottom size={16} strokeWidth={1.8} />
+                  )}
+                </button>
+              }
+              profile={
+                config && (
+                  <ProfileChip
+                    profiles={config.profiles}
+                    active={config.activeProfile}
+                    workReason={workReason}
+                    onToggleWork={() => setProfileWork(!profile?.workMode)}
+                    onSwitch={switchProfile}
+                    onNew={() => setNewProfileOpen(true)}
+                    onManage={() => openSettings('profiles')}
+                  />
+                )
+              }
+            />
 
-              <div className="flex min-h-0 flex-1 gap-7 pb-6 pl-10 pr-8">
-                <main className="scroll-area min-w-0 flex-1 pr-3">
-                  <AnimatePresence initial={false}>
-                    {config && !editing && !searching && recent.length > 0 && (
-                      <RecentRow
-                        key="recent"
-                        items={recent}
-                        launchingId={launchingId}
-                        onLaunch={launch}
-                        onContext={(item, x, y) => setMenu({ item, x, y })}
-                      />
-                    )}
-                  </AnimatePresence>
-                  {smart?.top && (
-                    <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />
-                  )}
-                  {config && (
-                    <TileIconSize.Provider value={TILE_ICON_SIZE[settings.tileSize]}>
-                      <Board
-                        sections={visible}
-                        editing={editing}
-                        searching={searching}
-                        selectedId={selected?.id}
-                        launchingId={launchingId}
-                        onLaunch={launch}
-                        onContext={(item, x, y) => setMenu({ item, x, y })}
-                        onAdd={(s) => setAddTo(s)}
-                        onSectionsChange={actions.setSections}
-                        onRemoveItem={removeWithUndo}
-                        onEditItem={setEditItem}
-                        onNewSection={() => actions.addSection('New section', 'tiles')}
-                        onRename={(id, title) => actions.updateSection(id, { title })}
-                        onLayout={(id, layout) => actions.updateSection(id, { layout })}
-                        onMove={actions.moveSection}
-                        onDelete={(s) =>
-                          s.items.length ? setDeleteSection(s) : actions.removeSection(s.id)
-                        }
-                        work={
-                          work && editing
-                            ? { hidden: isDistraction, onShow: (i) => setTileWork(i, false) }
-                            : undefined
-                        }
-                        gamesBanner={
-                          !work &&
-                          (settings.showRecap || library.length > 0) && (
-                            <>
-                              {settings.showRecap && <RecapCard />}
-                              {settings.showSpotlight && library.length > 0 && (
-                                <GameSpotlight
-                                  library={library}
-                                  sections={sections}
-                                  launchingId={launchingId}
-                                  onLaunch={launch}
-                                />
-                              )}
-                              {settings.showAchievements && library.length > 0 && (
-                                <AlmostDone
-                                  library={library}
-                                  sections={sections}
-                                  onLaunch={launch}
-                                />
-                              )}
-                            </>
-                          )
-                        }
-                      />
-                    </TileIconSize.Provider>
-                  )}
-                  {smart && !smart.top && (
-                    <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />
-                  )}
-                  {web && (
-                    <WebSearchRow
-                      target={web}
-                      selected={webSelected}
-                      nothingElse={results.length === 0 && !smart}
-                      onRun={runWebSearch}
-                    />
-                  )}
-                  {config && !editing && !searching && totalItems <= 3 && (
-                    <p className="-mt-2 mb-8 text-[12.5px] text-ink-faint">
-                      Tip: press <span className="kbd">+ Add</span> on a section to pin apps, games,
-                      websites, and folders. Right-click any tile to edit it, or use the grid button
-                      at the top to rearrange.
-                    </p>
-                  )}
-                </main>
-
-                {(settings.showStats ||
-                  settings.showTimer ||
-                  settings.showNotes ||
-                  settings.showScreenTime ||
-                  settings.showCaptures) && (
-                  <aside className="scroll-area flex w-[300px] shrink-0 flex-col gap-4">
-                    {settings.showStats && <StatsWidget />}
-                    {settings.showTimer && (
-                      <FocusWidget
-                        preset={settings.timerPreset}
-                        sound={settings.timerSound}
-                        workDuringFocus={settings.workDuringFocus}
-                        onSettings={actions.updateSettings}
-                      />
-                    )}
-                    {settings.showScreenTime && <ScreenTimeWidget />}
-                    {settings.showCaptures && !work && <CapturesWidget />}
-                    {settings.showNotes && <NotesWidget />}
-                  </aside>
-                )}
-              </div>
-            </motion.div>
-          )}
-
-          {/* Dark boot screen while the layout loads (matches the opening animation's first frame). */}
-          <AnimatePresence>
-            {boot === 'pending' && (
+            {contentVisible && (
               <motion.div
-                key="boot"
-                className="intro-backdrop fixed inset-0 z-[80]"
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.3 }}
+                className="flex min-h-0 flex-1 flex-col"
+                initial={
+                  playedIntro ? { opacity: 0, scale: 0.965, filter: 'blur(12px)' } : { opacity: 0 }
+                }
+                animate={{
+                  opacity: 1,
+                  scale: 1,
+                  filter: 'blur(0px)',
+                  transitionEnd: { filter: 'none' }
+                }}
+                transition={{ duration: playedIntro ? 0.85 : 0.35, ease: [0.2, 0.8, 0.2, 1] }}
+              >
+                <Header
+                  name={settings.userName.trim()}
+                  media={mediaPrefs}
+                  query={query}
+                  onQuery={changeQuery}
+                  onSubmit={() =>
+                    smartSelected
+                      ? runSmart()
+                      : selected
+                        ? launch(selected)
+                        : webSelected && runWebSearch()
+                  }
+                  onMove={(d) =>
+                    setSelIndex(() => (resultCount ? (selIdx + d + resultCount) % resultCount : 0))
+                  }
+                  topMatch={
+                    smartSelected
+                      ? smart?.title
+                      : (selected?.name ?? (webSelected ? web?.short : undefined))
+                  }
+                  inputRef={searchRef}
+                />
+
+                <div className="flex min-h-0 flex-1 gap-7 pb-6 pl-10 pr-8">
+                  <main className="scroll-area min-w-0 flex-1 pr-3">
+                    <AnimatePresence initial={false}>
+                      {config && !editing && !searching && recent.length > 0 && (
+                        <RecentRow
+                          key="recent"
+                          items={recent}
+                          launchingId={launchingId}
+                          onLaunch={launch}
+                          onContext={(item, x, y) => setMenu({ item, x, y })}
+                        />
+                      )}
+                    </AnimatePresence>
+                    {smart?.top && (
+                      <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />
+                    )}
+                    {config && (
+                      <TileIconSize.Provider value={TILE_ICON_SIZE[settings.tileSize]}>
+                        <Board
+                          sections={visible}
+                          editing={editing}
+                          searching={searching}
+                          selectedId={selected?.id}
+                          launchingId={launchingId}
+                          onLaunch={launch}
+                          onContext={(item, x, y) => setMenu({ item, x, y })}
+                          onAdd={(s) => setAddTo(s)}
+                          onSectionsChange={actions.setSections}
+                          onRemoveItem={removeWithUndo}
+                          onEditItem={setEditItem}
+                          onNewSection={() => actions.addSection('New section', 'tiles')}
+                          onRename={(id, title) => actions.updateSection(id, { title })}
+                          onLayout={(id, layout) => actions.updateSection(id, { layout })}
+                          onMove={actions.moveSection}
+                          onDelete={(s) =>
+                            s.items.length ? setDeleteSection(s) : actions.removeSection(s.id)
+                          }
+                          work={
+                            work && editing
+                              ? { hidden: isDistraction, onShow: (i) => setTileWork(i, false) }
+                              : undefined
+                          }
+                          gamesBanner={
+                            !work &&
+                            (settings.showRecap || library.length > 0) && (
+                              <>
+                                {settings.showRecap && <RecapCard />}
+                                {settings.showSpotlight && library.length > 0 && (
+                                  <GameSpotlight
+                                    library={library}
+                                    sections={sections}
+                                    launchingId={launchingId}
+                                    onLaunch={launch}
+                                  />
+                                )}
+                                {settings.showAchievements && library.length > 0 && (
+                                  <AlmostDone
+                                    library={library}
+                                    sections={sections}
+                                    onLaunch={launch}
+                                  />
+                                )}
+                              </>
+                            )
+                          }
+                        />
+                      </TileIconSize.Provider>
+                    )}
+                    {smart && !smart.top && (
+                      <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />
+                    )}
+                    {web && (
+                      <WebSearchRow
+                        target={web}
+                        selected={webSelected}
+                        nothingElse={results.length === 0 && !smart}
+                        onRun={runWebSearch}
+                      />
+                    )}
+                    {config && !editing && !searching && totalItems <= 3 && (
+                      <p className="-mt-2 mb-8 text-[12.5px] text-ink-faint">
+                        Tip: press <span className="kbd">+ Add</span> on a section to pin apps,
+                        games, websites, and folders. Right-click any tile to edit it, or use the
+                        grid button at the top to rearrange.
+                      </p>
+                    )}
+                  </main>
+
+                  {(settings.showStats ||
+                    settings.showTimer ||
+                    settings.showNotes ||
+                    settings.showScreenTime ||
+                    settings.showCaptures) && (
+                    <aside className="scroll-area flex w-[300px] shrink-0 flex-col gap-4">
+                      {settings.showStats && <StatsWidget />}
+                      {settings.showTimer && (
+                        <FocusWidget
+                          preset={settings.timerPreset}
+                          sound={settings.timerSound}
+                          workDuringFocus={settings.workDuringFocus}
+                          onSettings={actions.updateSettings}
+                        />
+                      )}
+                      {settings.showEvents && !work && (
+                        <EventsWidget
+                          events={config?.events ?? []}
+                          games={pinnedGames}
+                          onSave={actions.saveEvent}
+                          onRemove={removeEventWithUndo}
+                          onPlay={launch}
+                        />
+                      )}
+                      {settings.showScreenTime && <ScreenTimeWidget />}
+                      {settings.showCaptures && !work && <CapturesWidget />}
+                      {settings.showNotes && <NotesWidget />}
+                    </aside>
+                  )}
+                </div>
+              </motion.div>
+            )}
+
+            {/* Dark boot screen while the layout loads (matches the opening animation's first frame). */}
+            <AnimatePresence>
+              {boot === 'pending' && (
+                <motion.div
+                  key="boot"
+                  className="intro-backdrop fixed inset-0 z-[80]"
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.3 }}
+                />
+              )}
+            </AnimatePresence>
+
+            {(boot === 'intro' || boot === 'revealing') && (
+              <Intro
+                greeting={introGreeting}
+                targetRef={logoRef}
+                onReveal={() => {
+                  markIntroPlayed()
+                  setBoot('revealing')
+                }}
+                onDone={() => setBoot('ready')}
               />
             )}
-          </AnimatePresence>
+            {previewKey > 0 && (
+              <Intro
+                key={previewKey}
+                greeting={introGreeting}
+                targetRef={logoRef}
+                onReveal={() => {}}
+                onDone={() => setPreviewKey(0)}
+              />
+            )}
 
-          {(boot === 'intro' || boot === 'revealing') && (
-            <Intro
-              greeting={introGreeting}
-              targetRef={logoRef}
-              onReveal={() => {
-                markIntroPlayed()
-                setBoot('revealing')
+            {menu && (
+              <ContextMenu
+                x={menu.x}
+                y={menu.y}
+                onClose={() => setMenu(null)}
+                entries={
+                  foundKey(menu.item.id)
+                    ? [
+                        { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
+                        ...pinTargets(menu.item).map((s) => ({
+                          label: `Pin to ${s.title}`,
+                          icon: Pin,
+                          onSelect: () => pinFound(menu.item, s)
+                        }))
+                      ]
+                    : [
+                        { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
+                        { label: 'Edit…', icon: Pencil, onSelect: () => setEditItem(menu.item) },
+                        {
+                          label: inDock(menu.item.id) ? 'Remove from the dock' : 'Keep in the dock',
+                          icon: inDock(menu.item.id) ? PanelBottomClose : PanelBottom,
+                          onSelect: () => toggleInDock(menu.item)
+                        },
+                        {
+                          label: isDistraction(menu.item)
+                            ? 'Show in Work Mode'
+                            : 'Hide in Work Mode',
+                          icon: isDistraction(menu.item) ? Eye : EyeOff,
+                          onSelect: () => setTileWork(menu.item, !isDistraction(menu.item))
+                        },
+                        {
+                          label: 'Show in folder',
+                          icon: FolderSearch,
+                          onSelect: () => window.api.reveal(menu.item.id),
+                          hidden: !isPathTarget(menu.item.target)
+                        },
+                        {
+                          label: 'Remove from Nova',
+                          icon: Trash2,
+                          danger: true,
+                          onSelect: () => removeWithUndo(menu.item)
+                        }
+                      ]
+                }
+              />
+            )}
+
+            {addMounted && (
+              <Suspense fallback={null}>
+                <AddDialog
+                  section={addSection}
+                  tiles={tiles}
+                  onAdd={(items) => {
+                    if (!addSection || items.length === 0) return
+                    actions.addItems(addSection.id, items)
+                    // Games picked from the Start menu list get their Steam/Epic cover art right away.
+                    if (items.some((i) => i.kind === 'game' && !i.cover)) {
+                      window.api
+                        .scanGames()
+                        .then((library) => actions.attachGameArt(library))
+                        .catch(() => {})
+                    }
+                    show({
+                      message: `Added ${items.length === 1 ? items[0].name : `${items.length} items`} to ${addSection.title}`,
+                      tone: 'success'
+                    })
+                  }}
+                  onUpdateItem={actions.updateItem}
+                  onError={(message) => show({ message, tone: 'error' }, 5000)}
+                  onClose={() => setAddTo(null)}
+                />
+              </Suspense>
+            )}
+
+            {groupMounted && (
+              <Suspense fallback={null}>
+                <GroupDialog
+                  item={editItem?.kind === 'group' ? editItem : null}
+                  tiles={tiles}
+                  onSave={(id, d) =>
+                    actions.updateItem(id, {
+                      name: d.name,
+                      glyph: d.glyph,
+                      colors: d.colors,
+                      steps: d.steps
+                    })
+                  }
+                  onClose={() => setEditItem(null)}
+                />
+              </Suspense>
+            )}
+
+            {editMounted && (
+              <Suspense fallback={null}>
+                <EditDialog
+                  item={editItem?.kind === 'group' ? null : editItem}
+                  showCover={
+                    !!editItem &&
+                    (editItem.kind === 'game' ||
+                      sections.some(
+                        (s) => s.layout === 'covers' && s.items.some((i) => i.id === editItem.id)
+                      ))
+                  }
+                  libraryGame={
+                    editItem ? library.find((g) => g.key === gameKey(editItem.target)) : undefined
+                  }
+                  onSave={actions.updateItem}
+                  onRemove={removeWithUndo}
+                  onClose={() => setEditItem(null)}
+                />
+              </Suspense>
+            )}
+
+            <ConfirmDialog
+              open={!!deleteSection}
+              title={`Delete “${deleteSection?.title ?? ''}”?`}
+              message={`This removes the section and its ${deleteSection?.items.length ?? 0} tiles from Nova. Your apps and files aren’t touched.`}
+              confirmLabel="Delete section"
+              onConfirm={() => deleteSection && actions.removeSection(deleteSection.id)}
+              onClose={() => setDeleteSection(null)}
+            />
+
+            {settingsMounted && (
+              <Suspense fallback={null}>
+                <SettingsDialog
+                  open={settingsOpen}
+                  focus={settingsFocus}
+                  settings={settings}
+                  onChange={actions.updateSettings}
+                  onClose={() => setSettingsOpen(false)}
+                  onPreviewIntro={() => {
+                    setSettingsOpen(false)
+                    // Let the dialog fade first, then play the show.
+                    setTimeout(() => setPreviewKey(Date.now()), 250)
+                  }}
+                  profiles={{
+                    profiles: config?.profiles ?? [],
+                    active: config?.activeProfile ?? '',
+                    onSwitch: switchProfile,
+                    onNew: () => setNewProfileOpen(true),
+                    onUpdate: actions.updateProfile,
+                    onRemove: actions.removeProfile
+                  }}
+                />
+              </Suspense>
+            )}
+
+            <NewProfileDialog
+              open={newProfileOpen}
+              currentName={profile?.name ?? 'Main'}
+              onCreate={(name, copy) => {
+                // The save reaches main before the switch (IPC keeps order), so main knows the new profile.
+                const id = actions.addProfile(name, copy)
+                setEditing(false)
+                setQuery('')
+                actions.switchProfile(id)
+                show({ message: `Switched to ${name}`, tone: 'success' }, 1600)
               }}
-              onDone={() => setBoot('ready')}
+              onClose={() => setNewProfileOpen(false)}
             />
-          )}
-          {previewKey > 0 && (
-            <Intro
-              key={previewKey}
-              greeting={introGreeting}
-              targetRef={logoRef}
-              onReveal={() => {}}
-              onDone={() => setPreviewKey(0)}
-            />
-          )}
 
-          {menu && (
-            <ContextMenu
-              x={menu.x}
-              y={menu.y}
-              onClose={() => setMenu(null)}
-              entries={
-                foundKey(menu.item.id)
-                  ? [
-                      { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
-                      ...pinTargets(menu.item).map((s) => ({
-                        label: `Pin to ${s.title}`,
-                        icon: Pin,
-                        onSelect: () => pinFound(menu.item, s)
-                      }))
-                    ]
-                  : [
-                      { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
-                      { label: 'Edit…', icon: Pencil, onSelect: () => setEditItem(menu.item) },
-                      {
-                        label: inDock(menu.item.id) ? 'Remove from the dock' : 'Keep in the dock',
-                        icon: inDock(menu.item.id) ? PanelBottomClose : PanelBottom,
-                        onSelect: () => toggleInDock(menu.item)
-                      },
-                      {
-                        label: isDistraction(menu.item) ? 'Show in Work Mode' : 'Hide in Work Mode',
-                        icon: isDistraction(menu.item) ? Eye : EyeOff,
-                        onSelect: () => setTileWork(menu.item, !isDistraction(menu.item))
-                      },
-                      {
-                        label: 'Show in folder',
-                        icon: FolderSearch,
-                        onSelect: () => window.api.reveal(menu.item.id),
-                        hidden: !isPathTarget(menu.item.target)
-                      },
-                      {
-                        label: 'Remove from Nova',
-                        icon: Trash2,
-                        danger: true,
-                        onSelect: () => removeWithUndo(menu.item)
-                      }
-                    ]
+            <Suspense fallback={null}>
+              <AnimatePresence>
+                {showWelcome && (
+                  <Welcome
+                    key="welcome"
+                    settings={settings}
+                    onSettings={actions.updateSettings}
+                    onFinish={finishWelcome}
+                    onSkip={() => actions.updateSettings({ welcomed: true })}
+                  />
+                )}
+              </AnimatePresence>
+            </Suspense>
+
+            <UpdateNotice
+              version={update?.version ?? ''}
+              open={
+                !!update && !update.later && boot === 'ready' && previewKey === 0 && !showWelcome
               }
+              onRestart={() => window.api.installUpdate()}
+              onLater={() => setUpdate((u) => u && { ...u, later: true })}
             />
-          )}
 
-          <AddDialog
-            section={addSection}
-            tiles={tiles}
-            onAdd={(items) => {
-              if (!addSection || items.length === 0) return
-              actions.addItems(addSection.id, items)
-              // Games picked from the Start menu list get their Steam/Epic cover art right away.
-              if (items.some((i) => i.kind === 'game' && !i.cover)) {
-                window.api
-                  .scanGames()
-                  .then((library) => actions.attachGameArt(library))
-                  .catch(() => {})
-              }
-              show({
-                message: `Added ${items.length === 1 ? items[0].name : `${items.length} items`} to ${addSection.title}`,
-                tone: 'success'
-              })
-            }}
-            onUpdateItem={actions.updateItem}
-            onError={(message) => show({ message, tone: 'error' }, 5000)}
-            onClose={() => setAddTo(null)}
-          />
-
-          <GroupDialog
-            item={editItem?.kind === 'group' ? editItem : null}
-            tiles={tiles}
-            onSave={(id, d) =>
-              actions.updateItem(id, {
-                name: d.name,
-                glyph: d.glyph,
-                colors: d.colors,
-                steps: d.steps
-              })
-            }
-            onClose={() => setEditItem(null)}
-          />
-
-          <EditDialog
-            item={editItem?.kind === 'group' ? null : editItem}
-            showCover={
-              !!editItem &&
-              (editItem.kind === 'game' ||
-                sections.some(
-                  (s) => s.layout === 'covers' && s.items.some((i) => i.id === editItem.id)
-                ))
-            }
-            libraryGame={
-              editItem ? library.find((g) => g.key === gameKey(editItem.target)) : undefined
-            }
-            onSave={actions.updateItem}
-            onRemove={removeWithUndo}
-            onClose={() => setEditItem(null)}
-          />
-
-          <ConfirmDialog
-            open={!!deleteSection}
-            title={`Delete “${deleteSection?.title ?? ''}”?`}
-            message={`This removes the section and its ${deleteSection?.items.length ?? 0} tiles from Nova. Your apps and files aren’t touched.`}
-            confirmLabel="Delete section"
-            onConfirm={() => deleteSection && actions.removeSection(deleteSection.id)}
-            onClose={() => setDeleteSection(null)}
-          />
-
-          <SettingsDialog
-            open={settingsOpen}
-            focus={settingsFocus}
-            settings={settings}
-            onChange={actions.updateSettings}
-            onClose={() => setSettingsOpen(false)}
-            onPreviewIntro={() => {
-              setSettingsOpen(false)
-              // Let the dialog fade first, then play the show.
-              setTimeout(() => setPreviewKey(Date.now()), 250)
-            }}
-            profiles={{
-              profiles: config?.profiles ?? [],
-              active: config?.activeProfile ?? '',
-              onSwitch: switchProfile,
-              onNew: () => setNewProfileOpen(true),
-              onUpdate: actions.updateProfile,
-              onRemove: actions.removeProfile
-            }}
-          />
-
-          <NewProfileDialog
-            open={newProfileOpen}
-            currentName={profile?.name ?? 'Main'}
-            onCreate={(name, copy) => {
-              // The save reaches main before the switch (IPC keeps order), so main knows the new profile.
-              const id = actions.addProfile(name, copy)
-              setEditing(false)
-              setQuery('')
-              actions.switchProfile(id)
-              show({ message: `Switched to ${name}`, tone: 'success' }, 1600)
-            }}
-            onClose={() => setNewProfileOpen(false)}
-          />
-
-          <AnimatePresence>
-            {showWelcome && (
-              <Welcome
-                key="welcome"
-                settings={settings}
-                onSettings={actions.updateSettings}
-                onFinish={finishWelcome}
-                onSkip={() => actions.updateSettings({ welcomed: true })}
-              />
-            )}
-          </AnimatePresence>
-
-          <UpdateNotice
-            version={update?.version ?? ''}
-            open={!!update && !update.later && boot === 'ready' && previewKey === 0 && !showWelcome}
-            onRestart={() => window.api.installUpdate()}
-            onLater={() => setUpdate((u) => u && { ...u, later: true })}
-          />
-
-          <Toast toast={toast} onHide={hide} />
-        </div>
+            <Toast toast={toast} onHide={hide} />
+          </div>
+        </ClockContext.Provider>
       </GameStatsContext.Provider>
     </RunningIds.Provider>
   )

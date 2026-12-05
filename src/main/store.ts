@@ -4,6 +4,8 @@ import { promises as fs } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import type {
+  EventWhen,
+  GameEvent,
   GroupStep,
   LaunchItem,
   NovaConfig,
@@ -12,6 +14,7 @@ import type {
   Section
 } from '@shared/types'
 import { cleanSettings, GROUP_DELAYS, GROUP_MAX_STEPS, SCHEDULE_TIME } from '@shared/settings'
+import { EVENT_HEADS_UP, EVENTS_MAX, onceAt } from '@shared/events'
 import { allSections, MAIN_PROFILE, tidyProfiles } from '@shared/profiles'
 import { log } from './log'
 
@@ -122,6 +125,39 @@ function normalizeSchedule(raw: unknown): ProfileSchedule | undefined {
   return { on: s.on === true, days, start: s.start, end: s.end }
 }
 
+/** Game events: well-formed, a real date or at least one weekday, an allowed heads-up, at most EVENTS_MAX. */
+function normalizeEvents(raw: unknown): GameEvent[] {
+  if (!Array.isArray(raw)) return []
+  const out: GameEvent[] = []
+  for (const e of raw as Partial<GameEvent>[]) {
+    if (!e || typeof e.id !== 'string' || !/^[\w-]{1,40}$/.test(e.id)) continue
+    if (typeof e.name !== 'string' || !e.name.trim()) continue
+    const w = e.when as Partial<EventWhen> | undefined
+    let when: EventWhen | null = null
+    if (w?.kind === 'once' && typeof w.at === 'string' && Number.isFinite(onceAt(w.at))) {
+      when = { kind: 'once', at: w.at }
+    } else if (w?.kind === 'weekly' && typeof w.time === 'string' && SCHEDULE_TIME.test(w.time)) {
+      const days = Array.isArray(w.days)
+        ? [
+            ...new Set(w.days.filter((d): d is number => Number.isInteger(d) && d >= 0 && d <= 6))
+          ].sort()
+        : []
+      if (days.length) when = { kind: 'weekly', days, time: w.time }
+    }
+    if (!when) continue
+    out.push({
+      id: e.id,
+      name: e.name.trim().slice(0, 60),
+      when,
+      headsUp: EVENT_HEADS_UP.includes(e.headsUp ?? 0) ? (e.headsUp ?? 0) : 0,
+      ...(typeof e.itemId === 'string' && /^[\w:.-]{1,80}$/.test(e.itemId)
+        ? { itemId: e.itemId }
+        : {})
+    })
+  }
+  return out.slice(0, EVENTS_MAX)
+}
+
 function normalizeSections(raw: unknown): Section[] {
   return Array.isArray(raw)
     ? raw
@@ -175,12 +211,14 @@ export function normalizeConfig(raw: unknown): NovaConfig {
     typeof obj.activeProfile === 'string' && profiles.some((p) => p.id === obj.activeProfile)
       ? obj.activeProfile
       : profiles[0].id
+  const events = normalizeEvents(obj.events)
   return {
     version: 2,
     sections: normalizeSections(obj.sections),
     settings: cleanSettings(obj.settings),
     profiles: tidyProfiles(profiles, active),
-    activeProfile: active
+    activeProfile: active,
+    ...(events.length ? { events } : {})
   }
 }
 

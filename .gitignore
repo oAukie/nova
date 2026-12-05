@@ -4,3 +4,7 @@ out
 .DS_Store
 .eslintcache
 *.log*
+
+# Claude's project notes stay on this PC (not published since 2.2.0)
+CLAUDE.md
+.claude/

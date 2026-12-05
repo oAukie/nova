@@ -141,6 +141,29 @@ export interface Settings {
   gamingProfile?: string
   /** Turn Work Mode on during the focus timer's focus rounds, whatever the profile. */
   workDuringFocus?: boolean
+  /** The clock's format: 'auto' follows Windows' own time format; '12' / '24' pick one. */
+  clockHours?: 'auto' | '12' | '24'
+  /** Show seconds on the big clock. */
+  clockSeconds?: boolean
+  /** The Game events widget (countdowns to events you set). Alerts fire either way. */
+  showEvents?: boolean
+  /** Remind once a day when today's game time passes this many minutes (0 = off). See GAME_LIMITS. */
+  gameLimitMin?: number
+}
+
+/** When a game event happens: once (local 'YYYY-MM-DDTHH:MM'), or every week on some days (0 = Sunday) at 'HH:MM'. */
+export type EventWhen =
+  { kind: 'once'; at: string } | { kind: 'weekly'; days: number[]; time: string }
+
+/** A moment in a game to be reminded of (a live event, a weekly reset). src/shared/events.ts, src/main/events.ts. */
+export interface GameEvent {
+  id: string
+  name: string
+  when: EventWhen
+  /** Minutes before the start for an extra heads-up (0 = none). See EVENT_HEADS_UP. */
+  headsUp: number
+  /** A pinned game tile (any profile): its cover in the widget, and Play. */
+  itemId?: string
 }
 
 /** A layout profile (e.g. Work, Gaming). */
@@ -216,6 +239,8 @@ export interface AppInfo {
   /** Whether Windows will start Nova at sign-in; null when not applicable (dev mode). */
   loginItem: boolean | null
   dataPath: string
+  /** Windows' own time format (Settings → Time & language) is 24-hour; null when it couldn't be read. */
+  windows24h: boolean | null
 }
 
 export interface NovaConfig {
@@ -226,6 +251,8 @@ export interface NovaConfig {
   /** Every profile, in menu order. Inactive ones carry their own `sections`. */
   profiles: ProfileMeta[]
   activeProfile: string
+  /** Game events (shared by every profile). Left out when there are none. */
+  events?: GameEvent[]
 }
 
 /** A Start menu entry found by the scanner. */
@@ -434,7 +461,10 @@ export interface PickedPath {
 }
 
 export type LaunchResult =
-  | { ok: true; /** Set when the app moved and Nova re-found it in the Start menu. */ newTarget?: string }
+  | {
+      ok: true
+      /** Set when the app moved and Nova re-found it in the Start menu. */ newTarget?: string
+    }
   | { ok: false; error: string }
 
 /** The API the preload script exposes to the renderer as `window.api`. */

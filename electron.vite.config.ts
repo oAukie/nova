@@ -19,6 +19,9 @@ export default defineConfig({
         ...shared
       }
     },
-    plugins: [react(), tailwindcss()]
+    plugins: [react(), tailwindcss()],
+    // electron-vite leaves the page code unminified by default (it was 1.5 MB / 38k lines in 2.1). The page loads
+    // from disk, so Vite's 500 kB web warning doesn't apply; the limit still flags a real jump in size.
+    build: { minify: true, chunkSizeWarningLimit: 800 }
   }
 })

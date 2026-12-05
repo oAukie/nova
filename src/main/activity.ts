@@ -33,6 +33,8 @@ import { switchProfile } from './profiles'
 import { broadcast, isNovaSender, liveFeed } from './windows'
 import { log } from './log'
 import { capturesBetween } from './captures'
+import { showNotification } from './notify'
+import { FAST_EVENTS, QUIET } from './dev'
 import helperScript from '../../resources/running-helper.ps1?asset&asarUnpack'
 
 const FAST_MS = 3000
@@ -61,7 +63,8 @@ function exeMatcher(exe: string): Matcher | null {
   if (!/^[a-z]:\\.+\.exe$/.test(full)) return null
   const dir = path.dirname(full) + '\\'
   const name = path.basename(full)
-  return (paths) => paths.some((p) => p === full || (p.startsWith(dir) && path.basename(p) === name))
+  return (paths) =>
+    paths.some((p) => p === full || (p.startsWith(dir) && path.basename(p) === name))
 }
 
 function folderMatcher(folder: string): Matcher | null {
@@ -80,7 +83,11 @@ function packageMatcher(appId: string): Matcher | null {
 }
 
 /** The dot on one tile. */
-function matcherFor(item: LaunchItem, apps: Map<string, StartApp>, games: Map<string, LibraryGame>): Matcher | null {
+function matcherFor(
+  item: LaunchItem,
+  apps: Map<string, StartApp>,
+  games: Map<string, LibraryGame>
+): Matcher | null {
   if (item.kind === 'web' || item.kind === 'group') return null
   const key = gameKey(item.target)
   if (key) {
@@ -119,7 +126,16 @@ function buildTrackables(apps: StartApp[], games: LibraryGame[], items: LaunchIt
 
   for (const g of games) {
     const m = g.installDir ? folderMatcher(g.installDir) : null
-    if (m) out.push({ key: `game:${g.key}`, name: g.name, cover: g.cover, icon: g.icon, isGame: true, gameKey: g.key, match: m })
+    if (m)
+      out.push({
+        key: `game:${g.key}`,
+        name: g.name,
+        cover: g.cover,
+        icon: g.icon,
+        isGame: true,
+        gameKey: g.key,
+        match: m
+      })
   }
   const byExe = new Map<string, StartApp>()
   for (const a of apps) {
@@ -127,12 +143,23 @@ function buildTrackables(apps: StartApp[], games: LibraryGame[], items: LaunchIt
     const exe = lower(path.normalize(a.exe))
     if (skip(exe)) continue
     const prev = byExe.get(exe)
-    if (!prev || webAppScore(a) < webAppScore(prev) || (webAppScore(a) === webAppScore(prev) && a.appId.length < prev.appId.length))
+    if (
+      !prev ||
+      webAppScore(a) < webAppScore(prev) ||
+      (webAppScore(a) === webAppScore(prev) && a.appId.length < prev.appId.length)
+    )
       byExe.set(exe, a)
   }
   for (const [exe, a] of byExe) {
     const m = exeMatcher(exe)
-    if (m) out.push({ key: `app:${lower(a.appId)}`, name: a.name, icon: a.icon, isGame: false, match: m })
+    if (m)
+      out.push({
+        key: `app:${lower(a.appId)}`,
+        name: a.name,
+        icon: a.icon,
+        isGame: false,
+        match: m
+      })
   }
   const packages = new Set<string>()
   for (const a of apps) {
@@ -168,6 +195,8 @@ interface ActivityFile {
   sessions: GameSession[]
   /** Game sessions in progress, by gameKey. */
   open: Record<string, { name: string; start: number; lastSeen: number }>
+  /** The day (YYYY-MM-DD) the game-time reminder last went off: it fires once a day. */
+  limitNotified?: string
 }
 
 const pad = (n: number): string => String(n).padStart(2, '0')
@@ -194,7 +223,8 @@ export interface Fullscreen {
 }
 let fullscreen: Fullscreen = { on: false, monitors: [] }
 const sameFullscreen = (a: Fullscreen, b: Fullscreen): boolean =>
-  a.monitors.length === b.monitors.length && a.monitors.every((m, i) => m.x === b.monitors[i].x && m.y === b.monitors[i].y)
+  a.monitors.length === b.monitors.length &&
+  a.monitors.every((m, i) => m.x === b.monitors[i].x && m.y === b.monitors[i].y)
 const fullscreenHooks = new Set<(fs: Fullscreen) => void>()
 
 /** After a config save: re-match tiles and maybe change how often the helper looks. */
@@ -229,8 +259,11 @@ function load(): void {
       version: 1,
       days: raw.days && typeof raw.days === 'object' ? raw.days : {},
       names: raw.names && typeof raw.names === 'object' ? raw.names : {},
-      sessions: Array.isArray(raw.sessions) ? raw.sessions.filter((s) => s && typeof s.key === 'string') : [],
-      open: raw.open && typeof raw.open === 'object' ? raw.open : {}
+      sessions: Array.isArray(raw.sessions)
+        ? raw.sessions.filter((s) => s && typeof s.key === 'string')
+        : [],
+      open: raw.open && typeof raw.open === 'object' ? raw.open : {},
+      ...(typeof raw.limitNotified === 'string' ? { limitNotified: raw.limitNotified } : {})
     }
   } catch {
     data = empty()
@@ -239,7 +272,8 @@ function load(): void {
   const oldest = daysBack(now, KEEP_DAYS)
   for (const d of Object.keys(data.days)) if (d < oldest) delete data.days[d]
   // Sessions Nova didn't see end (it was closed, or the PC slept): close them where they were last seen.
-  for (const [key, o] of Object.entries(data.open)) if (now - o.lastSeen > STALE_OPEN_MS) closeSession(key, o)
+  for (const [key, o] of Object.entries(data.open))
+    if (now - o.lastSeen > STALE_OPEN_MS) closeSession(key, o)
 }
 
 function closeSession(key: string, o: ActivityFile['open'][string]): boolean {
@@ -279,7 +313,14 @@ function toApps(apps: Record<string, number>): ScreenTimeApp[] {
     .slice(0, 12)
     .map(([key, seconds]) => {
       const n = data.names[key]
-      return { key, seconds: Math.round(seconds), name: n?.name ?? key, icon: n?.icon, cover: n?.cover, isGame: n?.isGame }
+      return {
+        key,
+        seconds: Math.round(seconds),
+        name: n?.name ?? key,
+        icon: n?.icon,
+        cover: n?.cover,
+        isGame: n?.isGame
+      }
     })
 }
 
@@ -305,7 +346,28 @@ function summary(): ActivitySummary {
 
 function trackingOn(): boolean {
   const s = withDefaults(getConfig().settings)
-  return s.showScreenTime || s.showRecap || autoSwitchOn()
+  return s.showScreenTime || s.showRecap || s.gameLimitMin > 0 || autoSwitchOn()
+}
+
+/** Seconds of games on `date` (from the screen time counts). */
+function gameSeconds(date: string): number {
+  let total = 0
+  for (const [key, sec] of Object.entries(data.days[date]?.apps ?? {}))
+    if (data.names[key]?.isGame) total += sec
+  return total
+}
+
+/** Settings → Widgets → Game-time reminder: one Windows notification a day once today's games pass the limit. */
+function checkGameLimit(now: number, limitMin: number): void {
+  const date = localDate(now)
+  if (data.limitNotified === date) return
+  // NOVA_FAST_EVENTS (dev): the limit counts in seconds of play instead of minutes.
+  if (gameSeconds(date) < limitMin * (FAST_EVENTS ? 1 : 60)) return
+  data.limitNotified = date
+  dirty = true
+  const body = `You’ve played ${limitMin / 60} h of games today.`
+  log('activity: game-time reminder,', body)
+  if (!QUIET) showNotification('Game time', body, false)
 }
 
 function autoSwitchOn(): boolean {
@@ -340,7 +402,8 @@ export function initActivity(): void {
     const config = getConfig()
     const ids: string[] = []
     if (paths.length)
-      for (const item of allItems(config)) if (matcherFor(item, apps, games)?.(paths)) ids.push(item.id)
+      for (const item of allItems(config))
+        if (matcherFor(item, apps, games)?.(paths)) ids.push(item.id)
     const key = ids.join(',')
     if (key === sentIds) return
     sentIds = key
@@ -383,7 +446,8 @@ export function initActivity(): void {
     const elapsed = lastTick ? now - lastTick : 0
     lastTick = now
     const s = withDefaults(getConfig().settings)
-    if (s.showScreenTime && elapsed > 0 && elapsed <= MAX_GAP_MS) {
+    // The game-time reminder needs the counts too, even with the screen time widget off.
+    if ((s.showScreenTime || s.gameLimitMin > 0) && elapsed > 0 && elapsed <= MAX_GAP_MS) {
       const date = localDate(now)
       const day = (data.days[date] ??= { tracked: 0, apps: {} })
       const sec = elapsed / 1000
@@ -392,9 +456,15 @@ export function initActivity(): void {
       if (open.length) day.tracked += sec
       for (const t of open) {
         day.apps[t.key] = (day.apps[t.key] ?? 0) + sec
-        data.names[t.key] = { name: t.name, icon: t.icon, cover: t.cover, ...(t.isGame ? { isGame: true } : {}) }
+        data.names[t.key] = {
+          name: t.name,
+          icon: t.icon,
+          cover: t.cover,
+          ...(t.isGame ? { isGame: true } : {})
+        }
       }
       dirty = true
+      if (s.gameLimitMin > 0) checkGameLimit(now, s.gameLimitMin)
     }
     if (s.showRecap || autoSwitchOn()) {
       let ended = false
@@ -424,7 +494,10 @@ export function initActivity(): void {
       windowed = line.slice(2).split('|').filter(Boolean)
     } else if (line.startsWith('T ')) {
       // "T 0", or "T 1 x,y|x,y" (the centres of monitors with a full-screen window on top)
-      const monitors = [...line.slice(4).matchAll(/(-?\d+),(-?\d+)/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]) }))
+      const monitors = [...line.slice(4).matchAll(/(-?\d+),(-?\d+)/g)].map((m) => ({
+        x: Number(m[1]),
+        y: Number(m[2])
+      }))
       onTick({ on: line.startsWith('T 1') && monitors.length > 0, monitors })
     }
   }
@@ -518,7 +591,9 @@ export function initActivity(): void {
     if (!isNovaSender(e.sender)) return
     // Games still running keep going, but count from now: nothing from before the clear comes back.
     const now = Date.now()
-    const open = Object.fromEntries(Object.entries(data.open).map(([k, s]) => [k, { ...s, start: now, lastSeen: now }]))
+    const open = Object.fromEntries(
+      Object.entries(data.open).map(([k, s]) => [k, { ...s, start: now, lastSeen: now }])
+    )
     data = { ...empty(), open }
     dirty = true
     log('activity: history cleared')
@@ -531,10 +606,15 @@ export function initActivity(): void {
     if (!s) return null
     // Shots from the game, or from no known game, taken while it ran (and a few minutes after).
     const caps = (await capturesBetween(s.start - 60_000, s.end + 5 * 60_000)).filter(
-      (c) => !c.gameKey || c.gameKey === s.key || (c.game && c.game.toLowerCase() === s.name.toLowerCase())
+      (c) =>
+        !c.gameKey ||
+        c.gameKey === s.key ||
+        (c.game && c.game.toLowerCase() === s.name.toLowerCase())
     )
     // Right after startup the library may not be read yet.
-    const game = games.get(s.key) ?? (await scanGames().catch(() => [] as LibraryGame[])).find((g) => g.key === s.key)
+    const game =
+      games.get(s.key) ??
+      (await scanGames().catch(() => [] as LibraryGame[])).find((g) => g.key === s.key)
     return {
       session: s,
       captures: caps.slice(0, 4),

@@ -2,6 +2,7 @@
 import type { LibraryGame } from '@shared/types'
 import { scanSteam } from './steam'
 import { scanEpic } from './epic'
+import { FAKE_GAME_DIR } from '../dev'
 
 let cache: LibraryGame[] | null = null
 let inFlight: Promise<LibraryGame[]> | null = null
@@ -16,6 +17,16 @@ export function scanGames(force = false): Promise<LibraryGame[]> {
         if (r.status === 'fulfilled') games.push(...r.value)
         else console.error('Game scan failed:', r.reason)
       }
+      // Dev only: a pretend library game "installed" in that folder, so the session / profile switch / game-time
+      // tests can run a harmless stand-in process instead of a real game.
+      if (FAKE_GAME_DIR)
+        games.push({
+          key: 'steam:999999990',
+          name: 'Stand-in Game',
+          source: 'steam',
+          target: 'steam://rungameid/999999990',
+          installDir: FAKE_GAME_DIR
+        })
       games.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))
       cache = games
       return games

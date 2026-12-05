@@ -12,5 +12,17 @@ export const QUIET = dev && process.env.NOVA_QUIET === '1'
 /** NOVA_FAST_TIMER=1: the focus timer counts minutes as seconds. */
 export const FAST_TIMER = dev && process.env.NOVA_FAST_TIMER === '1'
 
+/**
+ * NOVA_FAST_EVENTS=1: game event heads-ups count minutes as seconds, finished one-time events go after 1 minute, and
+ * the game-time reminder counts its limit in seconds of play instead of minutes.
+ */
+export const FAST_EVENTS = dev && process.env.NOVA_FAST_EVENTS === '1'
+
+/**
+ * NOVA_FAKE_GAME=<folder>: adds "Stand-in Game" to the game library, installed in that folder. Any process started
+ * from there counts as the game running (sessions, the gaming profile switch, game time) — no real game needed.
+ */
+export const FAKE_GAME_DIR = dev ? (process.env.NOVA_FAKE_GAME ?? '') : ''
+
 /** NOVA_DRY_LAUNCH=1: tiles, groups and the dock log what they would open instead of opening it. */
 export const DRY_LAUNCH = dev && process.env.NOVA_DRY_LAUNCH === '1'

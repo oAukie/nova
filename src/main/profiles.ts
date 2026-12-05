@@ -11,6 +11,7 @@ export function switchProfile(id: string, why: string): boolean {
   if (next === config) return false
   saveConfig(next).catch((err) => log('profile switch: save failed', String(err)))
   broadcast('config:changed', getConfig())
-  log('profile:', config.activeProfile, '→', id, `(${why})`)
+  const name = (pid: string): string => config.profiles.find((p) => p.id === pid)?.name ?? pid
+  log('profile:', name(config.activeProfile), '→', name(id), `(${why})`)
   return true
 }

@@ -42,8 +42,15 @@ export const DEFAULT_SETTINGS: FullSettings = {
   dockWhenMinimized: false,
   dockItems: [],
   gamingProfile: '',
-  workDuringFocus: true
+  workDuringFocus: true,
+  clockHours: 'auto',
+  clockSeconds: false,
+  showEvents: true,
+  gameLimitMin: 0
 }
+
+/** Game-time reminder choices, in minutes (0 = off). */
+export const GAME_LIMITS = [0, 60, 120, 180, 240, 360]
 
 /** Shortcuts offered for the mini dock (Electron accelerators). '' = off. */
 export const DOCK_HOTKEY_CHOICES: { label: string; value: string }[] = [
@@ -61,7 +68,10 @@ const ID = /^[\w:.-]{1,80}$/
 const ABS_PATH = /^([a-z]:\\|\\\\)[^<>"|?*\0]{1,400}$/i
 
 /** Focus/break/long-break minutes for each timer preset. */
-export const TIMER_PRESETS: Record<FullSettings['timerPreset'], { focus: number; short: number; long: number }> = {
+export const TIMER_PRESETS: Record<
+  FullSettings['timerPreset'],
+  { focus: number; short: number; long: number }
+> = {
   '25/5': { focus: 25, short: 5, long: 15 },
   '50/10': { focus: 50, short: 10, long: 20 },
   '90/15': { focus: 90, short: 15, long: 30 }
@@ -102,7 +112,8 @@ export function cleanSettings(raw: unknown): Settings {
   if (typeof s.accent === 'string' && ACCENT_KEYS.includes(s.accent)) out.accent = s.accent
   if (typeof s.tint === 'number' && Number.isFinite(s.tint))
     out.tint = Math.min(TINT_RANGE.max, Math.max(TINT_RANGE.min, s.tint))
-  if (s.tileSize === 'compact' || s.tileSize === 'normal' || s.tileSize === 'large') out.tileSize = s.tileSize
+  if (s.tileSize === 'compact' || s.tileSize === 'normal' || s.tileSize === 'large')
+    out.tileSize = s.tileSize
   for (const key of [
     'showStats',
     'showNotes',
@@ -122,21 +133,34 @@ export function cleanSettings(raw: unknown): Settings {
     'showRecap',
     'showAchievements',
     'dockWhenMinimized',
-    'workDuringFocus'
+    'workDuringFocus',
+    'clockSeconds',
+    'showEvents'
   ] as const) {
     if (typeof s[key] === 'boolean') out[key] = s[key] as boolean
   }
-  if (typeof s.hotkey === 'string' && HOTKEY_CHOICES.some((c) => c.value === s.hotkey)) out.hotkey = s.hotkey
+  if (typeof s.hotkey === 'string' && HOTKEY_CHOICES.some((c) => c.value === s.hotkey))
+    out.hotkey = s.hotkey
   if (s.intro === 'daily' || s.intro === 'always' || s.intro === 'off') out.intro = s.intro
-  if (s.surface === 'solid' || s.surface === 'glass' || s.surface === 'image') out.surface = s.surface
-  if (typeof s.backgroundImage === 'string' && (s.backgroundImage === '' || BACKGROUND_FILE.test(s.backgroundImage)))
+  if (s.clockHours === 'auto' || s.clockHours === '12' || s.clockHours === '24')
+    out.clockHours = s.clockHours
+  if (typeof s.gameLimitMin === 'number' && GAME_LIMITS.includes(s.gameLimitMin))
+    out.gameLimitMin = s.gameLimitMin
+  if (s.surface === 'solid' || s.surface === 'glass' || s.surface === 'image')
+    out.surface = s.surface
+  if (
+    typeof s.backgroundImage === 'string' &&
+    (s.backgroundImage === '' || BACKGROUND_FILE.test(s.backgroundImage))
+  )
     out.backgroundImage = s.backgroundImage
   if (typeof s.backgroundBlur === 'number' && Number.isFinite(s.backgroundBlur))
     out.backgroundBlur = Math.min(40, Math.max(0, Math.round(s.backgroundBlur)))
-  if (s.timerPreset === '25/5' || s.timerPreset === '50/10' || s.timerPreset === '90/15') out.timerPreset = s.timerPreset
+  if (s.timerPreset === '25/5' || s.timerPreset === '50/10' || s.timerPreset === '90/15')
+    out.timerPreset = s.timerPreset
   if (s.mediaStyle === 'expanded' || s.mediaStyle === 'compact') out.mediaStyle = s.mediaStyle
   if (s.mediaSource === 'any' || s.mediaSource === 'spotify') out.mediaSource = s.mediaSource
-  if (s.mediaHold === 'soon' || s.mediaHold === '2m' || s.mediaHold === 'always') out.mediaHold = s.mediaHold
+  if (s.mediaHold === 'soon' || s.mediaHold === '2m' || s.mediaHold === 'always')
+    out.mediaHold = s.mediaHold
   if (s.searchEngine === 'google' || s.searchEngine === 'bing' || s.searchEngine === 'duckduckgo')
     out.searchEngine = s.searchEngine
   if (typeof s.dockHotkey === 'string' && DOCK_HOTKEY_CHOICES.some((c) => c.value === s.dockHotkey))
@@ -144,14 +168,21 @@ export function cleanSettings(raw: unknown): Settings {
   if (typeof s.gamingProfile === 'string' && (s.gamingProfile === '' || ID.test(s.gamingProfile)))
     out.gamingProfile = s.gamingProfile
   const ids = (v: unknown, max: number): string[] | undefined =>
-    Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && ID.test(x)))].slice(0, max) : undefined
+    Array.isArray(v)
+      ? [...new Set(v.filter((x): x is string => typeof x === 'string' && ID.test(x)))].slice(
+          0,
+          max
+        )
+      : undefined
   const dockItems = ids(s.dockItems, 16)
   if (dockItems) out.dockItems = dockItems
   const captureOff = ids(s.captureOff, 32)
   if (captureOff) out.captureOff = captureOff
   if (Array.isArray(s.captureFolders))
     out.captureFolders = [
-      ...new Set(s.captureFolders.filter((p): p is string => typeof p === 'string' && ABS_PATH.test(p)))
+      ...new Set(
+        s.captureFolders.filter((p): p is string => typeof p === 'string' && ABS_PATH.test(p))
+      )
     ].slice(0, 8)
   return out
 }

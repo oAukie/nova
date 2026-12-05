@@ -3,13 +3,23 @@
 // Safety: start at login writes a Windows startup entry (HKCU Run). It is only ever applied by the
 // installed app (app.isPackaged). Running from source never touches it, since a dev entry would point
 // at the wrong program anyway.
-import { app, BrowserWindow, globalShortcut, Menu, nativeImage, Tray, type MenuItemConstructorOptions } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  globalShortcut,
+  Menu,
+  nativeImage,
+  Tray,
+  type MenuItemConstructorOptions
+} from 'electron'
+import { execFile } from 'child_process'
 import type { AppInfo, Settings } from '@shared/types'
 import { SOLID_BG, withDefaults, type FullSettings } from '@shared/settings'
 import { getConfig, paths } from './store'
 import { switchProfile } from './profiles'
 import { setAutoUpdate } from './updater'
 import { setMediaSource } from './media'
+import { setQuitReason } from './health'
 import trayIcon from '../../resources/tray.png?asset'
 
 let win: BrowserWindow | null = null
@@ -40,6 +50,7 @@ function toggleWindow(): void {
 
 function quitForReal(): void {
   quitting = true
+  setQuitReason('tray: Quit Nova')
   app.quit()
 }
 
@@ -168,13 +179,36 @@ export function initBehavior(window: BrowserWindow, settings: Settings): void {
   applySettings(settings)
 }
 
-export function appInfo(): AppInfo {
+let windowsClock: Promise<boolean | null> | null = null
+
+/**
+ * Whether Windows' own short time format (Settings → Time & language) is 24-hour, so the clock's "Auto" can match it
+ * (Chromium only knows the language, e.g. en-US = 12-hour). Read once, read-only: `reg query` of sShortTime.
+ */
+function windows24h(): Promise<boolean | null> {
+  windowsClock ??= new Promise((resolve) => {
+    execFile(
+      'reg',
+      ['query', 'HKCU\\Control Panel\\International', '/v', 'sShortTime'],
+      { windowsHide: true, timeout: 5000 },
+      (err, out) => {
+        const format = /sShortTime\s+REG_SZ\s+(.+)/i.exec(String(out ?? ''))?.[1]?.trim()
+        // "HH:mm" / "H:mm" = 24-hour, "h:mm tt" = 12-hour (text in quotes is literal, not a pattern).
+        resolve(err || !format ? null : /H/.test(format.replace(/'[^']*'/g, '')))
+      }
+    )
+  })
+  return windowsClock
+}
+
+export async function appInfo(): Promise<AppInfo> {
   return {
     version: app.getVersion(),
     packaged: app.isPackaged,
     hotkey: registeredHotkey,
     hotkeyOk,
     loginItem: app.isPackaged ? app.getLoginItemSettings().openAtLogin : null,
-    dataPath: paths.root
+    dataPath: paths.root,
+    windows24h: await windows24h()
   }
 }

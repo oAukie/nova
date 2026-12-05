@@ -5,7 +5,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Copy, FolderSearch, Images, Play, SquareArrowOutUpRight } from 'lucide-react'
 import type { CaptureItem } from '@shared/types'
 import { iconUrl } from '../lib/visuals'
-import { todayKey } from '../lib/time'
+import { timeOfDay, todayKey } from '../lib/time'
+import { useClock } from '../state/clock'
 import { Card } from './Widgets'
 import { Modal } from './Modal'
 import { ContextMenu } from './ContextMenu'
@@ -68,8 +69,16 @@ function useCaptureMenu(): {
         y={menu.y}
         onClose={() => setMenu(null)}
         entries={[
-          { label: 'Open', icon: SquareArrowOutUpRight, onSelect: () => window.api.openCapture(menu.item.id) },
-          { label: 'Show in folder', icon: FolderSearch, onSelect: () => window.api.revealCapture(menu.item.id) },
+          {
+            label: 'Open',
+            icon: SquareArrowOutUpRight,
+            onSelect: () => window.api.openCapture(menu.item.id)
+          },
+          {
+            label: 'Show in folder',
+            icon: FolderSearch,
+            onSelect: () => window.api.revealCapture(menu.item.id)
+          },
           {
             label: copied ? 'Copied' : 'Copy image',
             icon: Copy,
@@ -95,8 +104,8 @@ export function CapturesWidget(): React.JSX.Element | null {
     return (
       <Card title="Screenshots & clips">
         <p className="text-[12.5px] leading-relaxed text-ink-faint">
-          Screenshots and clips from Steam, Game Bar (Win + Alt + PrtScn), NVIDIA, Medal and more show up here.
-          Add other folders in Settings → Widgets.
+          Screenshots and clips from Steam, Game Bar (Win + Alt + PrtScn), NVIDIA, Medal and more
+          show up here. Add other folders in Settings → Widgets.
         </p>
       </Card>
     )
@@ -107,7 +116,10 @@ export function CapturesWidget(): React.JSX.Element | null {
         title="Screenshots & clips"
         aside={
           items && items.length > 6 ? (
-            <button className="text-[11.5px] text-ink-faint hover:text-ink" onClick={() => setGalleryOpen(true)}>
+            <button
+              className="text-[11.5px] text-ink-faint hover:text-ink"
+              onClick={() => setGalleryOpen(true)}
+            >
               See all
             </button>
           ) : undefined
@@ -129,7 +141,16 @@ export function CapturesWidget(): React.JSX.Element | null {
   )
 }
 
-function Gallery({ open, items, onClose }: { open: boolean; items: CaptureItem[]; onClose: () => void }): React.JSX.Element {
+function Gallery({
+  open,
+  items,
+  onClose
+}: {
+  open: boolean
+  items: CaptureItem[]
+  onClose: () => void
+}): React.JSX.Element {
+  const { hourCycle } = useClock()
   const { open: openMenu, menu } = useCaptureMenu()
   const today = todayKey()
   const days = useMemo(() => {
@@ -146,16 +167,23 @@ function Gallery({ open, items, onClose }: { open: boolean; items: CaptureItem[]
         {days.map(([day, list]) => (
           <section key={day} className="mb-5">
             <h4 className="mb-2 text-[11.5px] font-semibold uppercase tracking-[0.14em] text-ink-dim">
-              {day === today ? 'Today' : new Date(`${day}T12:00:00`).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' })}
-              <span className="ml-2 font-normal normal-case tracking-normal text-ink-faint">{list.length}</span>
+              {day === today
+                ? 'Today'
+                : new Date(`${day}T12:00:00`).toLocaleDateString([], {
+                    weekday: 'long',
+                    month: 'short',
+                    day: 'numeric'
+                  })}
+              <span className="ml-2 font-normal normal-case tracking-normal text-ink-faint">
+                {list.length}
+              </span>
             </h4>
             <div className="grid grid-cols-4 gap-2">
               {list.map((i) => (
                 <div key={i.id} className="flex min-w-0 flex-col gap-1">
                   <Thumb item={i} big onMenu={openMenu} />
                   <span className="truncate text-[11px] text-ink-faint">
-                    {i.game ?? i.name} ·{' '}
-                    {new Date(i.takenAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    {i.game ?? i.name} · {timeOfDay(new Date(i.takenAt), hourCycle)}
                   </span>
                 </div>
               ))}
