@@ -17,6 +17,8 @@ export const newId = (): string => crypto.randomUUID()
 export interface NovaActions {
   addItems(sectionId: string, items: LaunchItem[]): void
   updateItem(id: string, patch: Partial<LaunchItem>): void
+  /** A tile was opened (here, from the dock, the Quick bar or its shortcut): count it for Jump back in. */
+  recordLaunch(id: string, newTarget?: string): void
   /** Several item updates in one save. */
   patchItems(patches: Record<string, Partial<LaunchItem>>): void
   /** Fills in cover art for pinned Steam/Epic games that don't have any yet. */
@@ -114,6 +116,19 @@ export function useNova(): {
         commit((c) =>
           mapItems(c, (list) => list.map((i) => (i.id === id ? { ...i, ...patch } : i)))
         ),
+
+      recordLaunch: (id, newTarget) => {
+        const at = Date.now()
+        commit((c) =>
+          mapItems(c, (list) =>
+            list.map((i) =>
+              i.id === id
+                ? { ...i, launchCount: (i.launchCount ?? 0) + 1, lastLaunchedAt: at, ...(newTarget ? { target: newTarget } : {}) }
+                : i
+            )
+          )
+        )
+      },
 
       patchItems: (patches) =>
         commit((c) =>

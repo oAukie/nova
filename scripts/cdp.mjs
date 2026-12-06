@@ -4,18 +4,19 @@
 //   node scripts/cdp.mjs eval "<js expression>"      evaluate in the page (awaits promises), print JSON
 //   node scripts/cdp.mjs click "<css selector>" [n]  real mouse click on the n-th match (default 0)
 //   node scripts/cdp.mjs rclick "<css selector>" [n] right-click
+//   node scripts/cdp.mjs hover "<css selector>" [n]  move the mouse over it (folder peek, tooltips)
 //   node scripts/cdp.mjs drag "<from sel>" "<to sel>" [fromN] [toN]   pointer drag (for dnd-kit)
 //   node scripts/cdp.mjs type "<text>"               insert text into the focused element
-//   node scripts/cdp.mjs key <Enter|Escape|ArrowDown|...>
+//   node scripts/cdp.mjs key <Enter|Escape|ArrowDown|...>   (also combos: Ctrl+E, Ctrl+Alt+G, Ctrl+Comma, F5)
 //   node scripts/cdp.mjs shot <file.png>             screenshot of the page content
-// NOVA_CDP_TARGET=dock drives the mini dock's page instead of the hub.
+// NOVA_CDP_TARGET=dock drives the mini dock's page instead of the hub; NOVA_CDP_TARGET=quick the Quick bar's.
 const port = process.env.NOVA_CDP_PORT || '9333'
 const [cmd, ...args] = process.argv.slice(2)
 
 const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-const wantDock = process.env.NOVA_CDP_TARGET === 'dock'
+const wantView = ['dock', 'quick'].includes(process.env.NOVA_CDP_TARGET ?? '') ? process.env.NOVA_CDP_TARGET : null
 const page = targets.find(
-  (t) => t.type === 'page' && !t.url.startsWith('devtools://') && t.url.includes('view=dock') === wantDock
+  (t) => t.type === 'page' && !t.url.startsWith('devtools://') && (wantView ? t.url.includes(`view=${wantView}`) : !/view=(dock|quick)/.test(t.url))
 )
 if (!page) throw new Error('No Nova page found on the debug port')
 
@@ -76,6 +77,10 @@ try {
     await mouse('mousePressed', x, y, button, buttons)
     await mouse('mouseReleased', x, y, button, 0)
     console.log(`${cmd} ${args[0]} at ${Math.round(x)},${Math.round(y)}`)
+  } else if (cmd === 'hover') {
+    const { x, y } = await center(args[0], Number(args[1] ?? 0))
+    await mouse('mouseMoved', x, y, 'none', 0)
+    console.log(`hover ${args[0]} at ${Math.round(x)},${Math.round(y)}`)
   } else if (cmd === 'drag') {
     const from = await center(args[0], Number(args[2] ?? 0))
     const to = await center(args[1], Number(args[3] ?? 0))
@@ -92,6 +97,24 @@ try {
   } else if (cmd === 'type') {
     await send('Input.insertText', { text: args[0] })
     console.log(`typed ${JSON.stringify(args[0])}`)
+  } else if (cmd === 'key' && /^((Ctrl|Alt|Shift)\+)+[^+]+$/.test(args[0])) {
+    // A combo: modifiers + one key (letter, digit, F-key, Comma, Escape…).
+    const parts = args[0].split('+')
+    const name = parts.pop()
+    const bits = { Alt: 1, Ctrl: 2, Shift: 8 }
+    const modifiers = parts.reduce((m, p) => m | bits[p], 0)
+    const named = { Comma: [',', 'Comma', 188], Escape: ['Escape', 'Escape', 27], Backspace: ['Backspace', 'Backspace', 8], Enter: ['Enter', 'Enter', 13] }
+    const [key, code, vk] =
+      named[name] ??
+      (/^F\d{1,2}$/.test(name)
+        ? [name, name, 111 + Number(name.slice(1))]
+        : /^\d$/.test(name)
+          ? [name, `Digit${name}`, name.charCodeAt(0)]
+          : [name.toLowerCase(), `Key${name.toUpperCase()}`, name.toUpperCase().charCodeAt(0)])
+    const base = { key, code, windowsVirtualKeyCode: vk, modifiers }
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
+    console.log(`key ${args[0]}`)
   } else if (cmd === 'key') {
     // A single character is a real key press (fires keydown + input), like a person typing.
     for (const key of args[0].length === 1 ? [...args[0]] : [args[0]]) {
@@ -109,7 +132,7 @@ try {
     writeFileSync(args[0], Buffer.from(data, 'base64'))
     console.log(`saved ${args[0]}`)
   } else {
-    console.log('Commands: eval, click, rclick, drag, type, key, shot')
+    console.log("Commands: eval, click, rclick, hover, drag, type, key, shot")
   }
 } finally {
   ws.close()

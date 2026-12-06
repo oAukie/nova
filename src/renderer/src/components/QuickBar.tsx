@@ -1,0 +1,329 @@
+// The Quick bar's page (?view=quick, 2.3): a floating search box opened by its own shortcut from anywhere. Same
+// search as the hub: pinned tiles, apps and games on the PC, math, conversions, commands, reminders, the web.
+// The window lives in src/main/quick.ts; this page reports its height (quickFit) so the window hugs it.
+//
+// It opens things itself (launch, timer, to-do, reminders all go straight to main). Anything that needs the hub's
+// screen (Settings, edit mode, screen time, the shortcut sheet) or its saved settings (a focus preset, Work Mode) is
+// passed to the hub with hubCommand.
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, CornerDownLeft, Search, TriangleAlert } from 'lucide-react'
+import type { LaunchItem, LibraryGame, NovaConfig, StartApp } from '@shared/types'
+import { withDefaults } from '@shared/settings'
+import { activeProfileOf, allItems } from '@shared/profiles'
+import { isDistraction, workModeReason, workSections } from '@shared/workMode'
+import { webTarget } from '@shared/search'
+import { ACCENTS } from '../lib/visuals'
+import { filterSections, findOnPc, foundKey } from '../lib/search'
+import { eventConfirmation, reminderNow, smartQuery, type SmartResult } from '../lib/smart'
+import { clockFormat } from '../lib/time'
+import { useTimerState } from '../state/timer'
+import { ItemIcon } from './ItemIcon'
+import { NovaLogo } from './TitleBar'
+import { SmartRow } from './SearchExtras'
+
+const MAX_ITEMS = 7
+
+type Row =
+  | { type: 'item'; item: LaunchItem; where: string }
+  | { type: 'smart'; result: SmartResult }
+  | { type: 'web' }
+
+type Status = { tone: 'ok' | 'error'; text: string } | null
+
+export function QuickBar(): React.JSX.Element {
+  const [config, setConfig] = useState<NovaConfig | null>(null)
+  const [query, setQuery] = useState('')
+  const [queryAt, setQueryAt] = useState(0)
+  const [sel, setSel] = useState(0)
+  const [status, setStatus] = useState<Status>(null)
+  const [pcApps, setPcApps] = useState<StartApp[] | null>(null)
+  const [library, setLibrary] = useState<LibraryGame[] | null>(null)
+  const [windows24h, setWindows24h] = useState<boolean | null>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  useEffect(() => {
+    window.api
+      .getConfig()
+      .then(setConfig)
+      .catch(() => {})
+    window.api
+      .getAppInfo()
+      .then((info) => setWindows24h(info.windows24h))
+      .catch(() => {})
+    return window.api.onConfigChanged(setConfig)
+  }, [])
+  const settings = withDefaults(config?.settings ?? {})
+  const accent = (config ? activeProfileOf(config)?.accent : undefined) ?? settings.accent
+  useEffect(() => {
+    const [a, b] = (ACCENTS[accent] ?? ACCENTS.nova).colors
+    document.documentElement.style.setProperty('--accent', a)
+    document.documentElement.style.setProperty('--accent-2', b)
+  }, [accent])
+
+  // Each time it opens: start fresh, focus the box, and refresh the app / game lists (main keeps them cached).
+  useEffect(() => {
+    const lists = (): void => {
+      window.api
+        .scanApps()
+        .then(setPcApps)
+        .catch(() => setPcApps((cur) => cur ?? []))
+      window.api
+        .scanGames()
+        .then(setLibrary)
+        .catch(() => setLibrary((cur) => cur ?? []))
+    }
+    lists()
+    return window.api.onQuickShown(() => {
+      clearTimeout(hideTimer.current)
+      setQuery('')
+      setSel(0)
+      setStatus(null)
+      input.current?.focus()
+      lists()
+    })
+  }, [])
+  useEffect(() => {
+    const onFocus = (): void => input.current?.focus()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
+
+  // The window follows the panel's height.
+  useEffect(() => {
+    const el = panel.current
+    if (!el) return
+    const ro = new ResizeObserver(() => window.api.quickFit(Math.ceil(el.getBoundingClientRect().height) + 28))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const timer = useTimerState()
+  const work = workModeReason(config, timer) !== null
+  const clock = clockFormat(settings.clockHours, settings.clockSeconds, windows24h)
+  const q = query.trim()
+
+  const rows = useMemo((): Row[] => {
+    if (!q || !config) return []
+    const sections = work ? workSections(config.sections) : config.sections
+    const pinned = filterSections(sections, q).flatMap((s) => s.items.map((item) => ({ item, where: s.title })))
+    const found = findOnPc(q, config.sections, pcApps ?? [], work ? [] : (library ?? []))
+      .filter((i) => !work || !isDistraction(i))
+      .map((item) => ({ item, where: item.kind === 'game' ? 'Game on this PC' : 'App on this PC' }))
+    const items: Row[] = [...pinned, ...found]
+      .slice(0, MAX_ITEMS)
+      .map((r) => ({ type: 'item', item: r.item, where: r.where }))
+    const smart = smartQuery(q, {
+      profiles: config.profiles,
+      activeProfile: config.activeProfile,
+      workMode: !!activeProfileOf(config).workMode,
+      groups: allItems(config).filter((i) => i.kind === 'group'),
+      hasDock: true,
+      hasScreenTime: settings.showScreenTime,
+      hasTimer: true,
+      now: queryAt,
+      hourCycle: clock.hourCycle
+    })
+    const out = smart?.top ? [{ type: 'smart', result: smart } as Row, ...items] : items
+    if (smart && !smart.top) out.push({ type: 'smart', result: smart })
+    if (webTarget(q, settings.searchEngine)) out.push({ type: 'web' })
+    return out
+  }, [q, config, work, pcApps, library, queryAt, settings.showScreenTime, settings.searchEngine, clock.hourCycle])
+
+  const selIdx = rows.length ? Math.min(sel, rows.length - 1) : 0
+  const web = q ? webTarget(q, settings.searchEngine) : null
+
+  /** Say what happened, then put the bar away (errors stay until the next key). */
+  const finish = (text: string | null, ms = 900): void => {
+    clearTimeout(hideTimer.current)
+    if (text) setStatus({ tone: 'ok', text })
+    hideTimer.current = setTimeout(
+      () => {
+        window.api.quickHide()
+        setQuery('')
+        setStatus(null)
+      },
+      text ? ms : 0
+    )
+  }
+  const fail = (text: string): void => setStatus({ tone: 'error', text })
+
+  const launch = (item: LaunchItem): void => {
+    const found = foundKey(item.id)
+    const run = found ? window.api.launchFound(found.kind, found.key) : window.api.launch(item.id)
+    run
+      .then((r) => (r.ok ? finish(null) : fail(`Couldn’t open ${item.name}. ${r.error ?? ''}`)))
+      .catch(() => fail(`Couldn’t open ${item.name}.`))
+  }
+
+  const runSmart = (result: SmartResult): void => {
+    if (result.kind !== 'action') {
+      navigator.clipboard
+        .writeText(result.copy)
+        .then(() => finish(`Copied ${result.copy}`, 700))
+        .catch(() => fail('Couldn’t copy that.'))
+      return
+    }
+    const a = result.action
+    switch (a.type) {
+      case 'event': {
+        const { event, at, now } = reminderNow(q, a)
+        window.api
+          .addEvent(event)
+          .then((ok) =>
+            ok ? finish(eventConfirmation(event, at, now, clock.hourCycle), 1400) : fail('Couldn’t add that (30 events at most).')
+          )
+          .catch(() => fail('Couldn’t add that.'))
+        break
+      }
+      case 'dock':
+        window.api.toggleDock()
+        finish(null)
+        break
+      case 'profile':
+        window.api
+          .switchProfile(a.id)
+          .then(() => finish(`Switched to ${a.name}`))
+          .catch(() => fail('Couldn’t switch profiles.'))
+        break
+      case 'timer':
+        window.api.timerControl(a.command)
+        finish(
+          { start: 'Focus timer started', pause: 'Focus timer paused', reset: 'Focus timer reset', skip: 'Skipped ahead' }[
+            a.command
+          ]
+        )
+        break
+      case 'todo':
+        window.api
+          .addTodo(a.text)
+          .then(() => finish(`Added to your to-do list: ${a.text}`, 1200))
+          .catch(() => fail('Couldn’t save that.'))
+        break
+      case 'note':
+        window.api
+          .appendNote(a.text)
+          .then(() => finish('Added to your notes'))
+          .catch(() => fail('Couldn’t save that.'))
+        break
+      case 'group': {
+        const group = config && allItems(config).find((i) => i.id === a.id)
+        if (group) launch(group)
+        break
+      }
+      case 'focus':
+        window.api.hubCommand(a)
+        finish(`Focusing for ${a.preset.split('/')[0]} minutes`)
+        break
+      case 'work-mode':
+        window.api.hubCommand(a)
+        finish(a.on ? 'Work Mode on' : 'Work Mode off')
+        break
+      default:
+        // Settings, edit mode, screen time, the shortcut sheet: open in the hub (main hides this bar).
+        window.api.hubCommand(a)
+        setQuery('')
+    }
+  }
+
+  const runWeb = (): void => {
+    window.api
+      .webSearch(q)
+      .then((ok) => (ok ? finish(null) : fail('Couldn’t open that.')))
+      .catch(() => fail('Couldn’t open that.'))
+  }
+
+  const run = (row: Row | undefined): void => {
+    if (!row) return
+    if (row.type === 'item') launch(row.item)
+    else if (row.type === 'smart') runSmart(row.result)
+    else runWeb()
+  }
+
+  const onKey = (e: React.KeyboardEvent): void => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      finish(null)
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (rows.length) setSel((selIdx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length)
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      run(rows[selIdx])
+    }
+  }
+
+  return (
+    <div className="quick-wrap">
+      <div ref={panel} className="quick-panel">
+        <div className="quick-input-row">
+          <span className="quick-logo">
+            <NovaLogo size={20} glow />
+          </span>
+          <input
+            ref={input}
+            className="quick-input"
+            value={query}
+            placeholder="Search apps, games, sites… or try “remind me in 20 min”"
+            spellCheck={false}
+            autoFocus
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setQueryAt(Date.now())
+              setSel(0)
+              setStatus(null)
+            }}
+            onKeyDown={onKey}
+          />
+          {!q && <Search size={17} className="mr-1 shrink-0 text-ink-faint" />}
+        </div>
+
+        {status ? (
+          <div className={`quick-status ${status.tone === 'error' ? 'quick-status-error' : ''}`}>
+            {status.tone === 'error' ? <TriangleAlert size={15} /> : <Check size={15} />}
+            <span className="min-w-0 flex-1 truncate">{status.text}</span>
+          </div>
+        ) : (
+          rows.length > 0 && (
+            <div className="quick-list">
+              {rows.map((row, i) =>
+                row.type === 'smart' ? (
+                  <div key="smart" className="quick-smart" onMouseMove={() => i !== selIdx && setSel(i)}>
+                    <SmartRow result={row.result} selected={i === selIdx} onRun={() => runSmart(row.result)} />
+                  </div>
+                ) : (
+                  <button
+                    key={row.type === 'item' ? row.item.id : 'web'}
+                    className="quick-row"
+                    data-match={i === selIdx}
+                    onMouseMove={() => i !== selIdx && setSel(i)}
+                    onClick={() => run(row)}
+                  >
+                    {row.type === 'item' ? (
+                      <>
+                        <ItemIcon item={row.item} size={30} />
+                        <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink">{row.item.name}</span>
+                        <span className="quick-where">{row.where}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-lg bg-white/[0.06] text-ink-dim">
+                          <Search size={15} />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink">{web?.label}</span>
+                      </>
+                    )}
+                    <span className={`kbd flex shrink-0 items-center gap-1 ${i === selIdx ? '' : 'opacity-0'}`}>
+                      <CornerDownLeft size={11} /> Enter
+                    </span>
+                  </button>
+                )
+              )}
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  )
+}

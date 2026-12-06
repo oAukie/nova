@@ -4,7 +4,7 @@
 // and every 6 hours (when Settings → "Update automatically" is on), downloads in the background, and installs on
 // quit or right away when the user clicks Restart. Unsigned builds update fine: electron-updater only verifies
 // signatures when the running app is signed.
-import { app, type BrowserWindow } from 'electron'
+import { app, powerMonitor, type BrowserWindow } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { UpdateStatus } from '@shared/types'
 import { log } from './log'
@@ -12,6 +12,10 @@ import { setQuitReason } from './health'
 
 const FIRST_CHECK_MS = 15_000
 const EVERY_MS = 6 * 60 * 60 * 1000
+/** After sleep or unlock: check again if the last check is older than this (2.3). */
+const STALE_MS = 60 * 60 * 1000
+/** …once the network is back up. */
+const WAKE_DELAY_MS = 30_000
 
 let win: BrowserWindow | null = null
 let status: UpdateStatus = { state: app.isPackaged ? 'idle' : 'disabled' }
@@ -19,6 +23,8 @@ let initialized = false
 let auto = true
 let firstTimer: ReturnType<typeof setTimeout> | null = null
 let repeatTimer: ReturnType<typeof setInterval> | null = null
+let wakeTimer: ReturnType<typeof setTimeout> | null = null
+let lastCheckAt = 0
 
 function set(next: UpdateStatus): void {
   status = next
@@ -33,6 +39,7 @@ export async function checkForUpdates(): Promise<void> {
   if (!initialized) return
   // Nothing to do while a download is running or an update is waiting to install.
   if (status.state === 'checking' || status.state === 'downloading' || status.state === 'ready') return
+  lastCheckAt = Date.now()
   try {
     await autoUpdater.checkForUpdates()
   } catch (err) {
@@ -107,4 +114,12 @@ export function initUpdater(window: BrowserWindow): void {
   })
   initialized = true
   schedule()
+  // A PC that sleeps more than it restarts would otherwise only check every 6 hours of being awake.
+  const woke = (): void => {
+    if (!auto || Date.now() - lastCheckAt < STALE_MS) return
+    if (wakeTimer) clearTimeout(wakeTimer)
+    wakeTimer = setTimeout(() => void checkForUpdates(), WAKE_DELAY_MS)
+  }
+  powerMonitor.on('resume', woke)
+  powerMonitor.on('unlock-screen', woke)
 }

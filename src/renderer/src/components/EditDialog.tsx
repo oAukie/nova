@@ -7,6 +7,8 @@ import { ItemIcon } from './ItemIcon'
 import { CoverArt } from './CoverArt'
 import { COLOR_PRESETS, GLYPHS, colorsFor, normalizeUrl } from '../lib/visuals'
 import { formatAgo, GameStatsContext, statsLine } from '../state/board'
+import { ShortcutRecorder } from './ShortcutRecorder'
+import type { ShortcutScope } from '../lib/shortcuts'
 
 interface Props {
   item: LaunchItem | null
@@ -14,6 +16,8 @@ interface Props {
   showCover: boolean
   /** The matching Steam/Epic library entry, if any, so its cover can be restored. */
   libraryGame?: LibraryGame
+  /** For the shortcut field: the other tiles' shortcuts and Nova's own. */
+  shortcuts: ShortcutScope
   onSave: (id: string, patch: Partial<LaunchItem>) => void
   onRemove: (item: LaunchItem) => void
   onClose: () => void
@@ -21,7 +25,7 @@ interface Props {
 
 type Draft = Pick<
   LaunchItem,
-  'name' | 'target' | 'icon' | 'glyph' | 'colors' | 'cover' | 'hero' | 'logo'
+  'name' | 'target' | 'icon' | 'glyph' | 'colors' | 'cover' | 'hero' | 'logo' | 'hotkey'
 >
 
 const isEditableTarget = (item: LaunchItem): boolean =>
@@ -67,6 +71,7 @@ export function EditDialog({
   item: liveItem,
   showCover,
   libraryGame,
+  shortcuts,
   onSave,
   onRemove,
   onClose
@@ -80,10 +85,10 @@ export function EditDialog({
   if (liveItem !== prevLive) {
     setPrevLive(liveItem)
     if (liveItem && liveItem.id !== prevLive?.id) {
-      const { name, target, icon, glyph, colors, cover, hero, logo } = liveItem
+      const { name, target, icon, glyph, colors, cover, hero, logo, hotkey } = liveItem
       setSession({
         item: liveItem,
-        draft: { name, target, icon, glyph, colors, cover, hero, logo }
+        draft: { name, target, icon, glyph, colors, cover, hero, logo, hotkey }
       })
     }
   }
@@ -255,6 +260,12 @@ export function EditDialog({
               </div>
             )}
           </label>
+          <ShortcutRecorder
+            value={draft.hotkey}
+            itemId={item.id}
+            scope={shortcuts}
+            onChange={(hotkey) => set({ hotkey })}
+          />
           {playtime && (
             <div className="flex items-center gap-2 text-[12px] text-ink-dim">
               <Clock3 size={13} className="text-ink-faint" /> {playtime}

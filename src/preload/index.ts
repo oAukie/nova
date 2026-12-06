@@ -109,7 +109,34 @@ const api: NovaApi = {
   onDockOpen: (callback) => listen('dock:open', callback),
   dockFit: (width) => ipcRenderer.send('dock:fit', width),
   dockMenu: (id) => ipcRenderer.send('dock:menu', id),
-  showMain: () => ipcRenderer.send('main:show')
+  showMain: () => ipcRenderer.send('main:show'),
+
+  quickHide: () => ipcRenderer.send('quick:hide'),
+  quickFit: (height) => ipcRenderer.send('quick:fit', height),
+  onQuickShown: (callback) => listen('quick:shown', () => callback()),
+  hubCommand: (command) => ipcRenderer.send('hub:command', command),
+  onHubCommand: (callback) => listen('hub:command', callback),
+  addEvent: (event) => ipcRenderer.invoke('events:add', event),
+  onItemLaunched: (callback) => listen('item:launched', callback),
+  testHotkey: (accelerator) => ipcRenderer.invoke('hotkey:test', accelerator),
+
+  peekFolder: (itemId) => ipcRenderer.invoke('files:peek', itemId),
+  recentFiles: () => ipcRenderer.invoke('files:recent'),
+  openFile: (id) => ipcRenderer.invoke('files:open', id),
+  revealFile: (id) => ipcRenderer.send('files:reveal', id),
+  dragFile: (id) => ipcRenderer.send('files:drag', id),
+
+  // Answering 'close:ask' right away tells main the page is alive (else it closes after 1.5 s).
+  onCloseAsk: (callback) =>
+    listen('close:ask', () => {
+      ipcRenderer.send('close:ack')
+      callback()
+    }),
+  closeChoice: (choice) => ipcRenderer.send('close:choice', choice),
+
+  listBackups: () => ipcRenderer.invoke('backup:list'),
+  chooseSnapshot: (file) => ipcRenderer.invoke('backup:choose-snapshot', file),
+  pickBackupFolder: () => ipcRenderer.invoke('backup:pick-folder')
 }
 
 /** Listen to a push from main. Returns an unsubscribe function. */

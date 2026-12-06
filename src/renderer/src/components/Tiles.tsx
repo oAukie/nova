@@ -40,6 +40,7 @@ import { useGroupProgress } from '../state/groups'
 import { CoverArt } from './CoverArt'
 import { TileIconSize } from '../state/tileSize'
 import { RunningIds, useAchievements, useStatsLine } from '../state/board'
+import { PeekContext } from '../state/peek'
 
 /* ---------------- tile faces (pure visuals) ---------------- */
 
@@ -169,6 +170,9 @@ function LaunchTile({
 }: TileProps): React.JSX.Element {
   const covers = layout === 'covers'
   const stats = useStatsLine(item)
+  // Folder tiles peek at their newest files when the mouse rests on them (main checks it really is a folder).
+  const peek = useContext(PeekContext)
+  const peekable = !!peek && item.kind === 'path'
   return (
     <motion.button
       layout
@@ -180,8 +184,14 @@ function LaunchTile({
       whileTap={{ scale: 0.94 }}
       className={`${covers ? 'cover text-left' : 'tile'} spot ${launching ? 'launching' : ''}`}
       data-match={selected}
+      data-nav=""
       title={stats ? `${item.name} · ${stats}` : item.name}
-      onClick={() => onLaunch(item)}
+      onMouseEnter={peekable ? (e) => peek.enter(item, e.currentTarget) : undefined}
+      onMouseLeave={peekable ? () => peek.leave() : undefined}
+      onClick={() => {
+        if (peekable) peek.leave()
+        onLaunch(item)
+      }}
       onContextMenu={(e) => {
         e.preventDefault()
         onContext(item, e.clientX, e.clientY)

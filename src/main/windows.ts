@@ -1,9 +1,9 @@
-// Nova's windows: the main hub and the mini dock. Modules that push live data (media, timer, running apps) or only
-// run a helper while someone is looking go through here, so both windows are served the same way.
+// Nova's windows: the main hub, the mini dock and the Quick bar. Modules that push live data (media, timer, running
+// apps) or only run a helper while someone is looking go through here, so every window is served the same way.
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 import { watchWindow } from './health'
 
-export type WindowRole = 'main' | 'dock'
+export type WindowRole = 'main' | 'dock' | 'quick'
 
 const windows = new Map<WindowRole, BrowserWindow>()
 /** webContents ids whose page reported itself hidden (minimized, fully covered). */
@@ -19,7 +19,7 @@ const live = (w: BrowserWindow | undefined): w is BrowserWindow => !!w && !w.isD
 
 export function registerWindow(role: WindowRole, win: BrowserWindow): void {
   windows.set(role, win)
-  watchWindow(win, role === 'main' ? 'window' : 'dock')
+  watchWindow(win, role === 'main' ? 'window' : role)
   const wcId = win.webContents.id
   for (const ev of ['show', 'hide', 'minimize', 'restore'] as const) win.on(ev as 'show', notify)
   // A reload drops the page's subscriptions without unsubscribing.

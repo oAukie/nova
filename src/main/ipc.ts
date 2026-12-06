@@ -3,9 +3,9 @@ import { app, BrowserWindow, dialog, ipcMain, shell, type OpenDialogOptions } fr
 import { promises as fs } from 'fs'
 import { basename, extname, join } from 'path'
 import { applyPendingRestore, exportBackup, readRestoreSource } from './backup'
-import type { LaunchResult, PickedPath } from '@shared/types'
+import type { HubCommand, LaunchResult, PickedPath } from '@shared/types'
 import { findItem, getConfig, paths, saveConfig } from './store'
-import { appInfo } from './behavior'
+import { appInfo, showWindow } from './behavior'
 import { launchItem, revealItem } from './launcher'
 import { iconsForPaths, scanStartApps } from './scanners/apps'
 import { scanGames } from './scanners/games'
@@ -14,7 +14,9 @@ import { steamPlaytime, steamWideArt } from './scanners/steam'
 import { achievementDetail, scanAchievements } from './scanners/achievements'
 import { epicWideArt } from './scanners/epic'
 import { switchProfile } from './profiles'
-import { broadcastOthers, isNovaSender } from './windows'
+import { broadcastOthers, getWindow, isNovaSender, senderRole } from './windows'
+import { reportLaunched } from './hotkeys'
+import { hideQuick } from './quick'
 import { execFile } from 'child_process'
 import { existsSync } from 'fs'
 import { addToNotes, loadNotes, saveNotes, saveNotesSync } from './notes'
@@ -24,6 +26,29 @@ import { withDefaults } from '@shared/settings'
 import { webTarget } from '@shared/search'
 
 const PROGRAM_EXTS = ['.exe', '.lnk', '.bat', '.cmd', '.url', '.appref-ms']
+const FOCUS_PRESETS = ['25/5', '50/10', '90/15']
+
+/** Only well-formed commands reach the hub. */
+function cleanCommand(raw: unknown): HubCommand | null {
+  const c = raw as Partial<HubCommand> | null
+  switch (c?.type) {
+    case 'settings':
+    case 'edit':
+    case 'screen-time':
+    case 'shortcuts':
+      return { type: c.type }
+    case 'work-mode':
+      return { type: 'work-mode', on: !!(c as { on?: unknown }).on }
+    case 'focus': {
+      const preset = (c as { preset?: unknown }).preset
+      return typeof preset === 'string' && FOCUS_PRESETS.includes(preset)
+        ? { type: 'focus', preset: preset as '25/5' }
+        : null
+    }
+    default:
+      return null
+  }
+}
 
 /**
  * The current desktop wallpaper file: the path Windows keeps in HKCU\Control Panel\Desktop (read-only query), else
@@ -108,14 +133,31 @@ export function registerIpc(): void {
   ipcMain.handle('update:check', () => checkForUpdates())
   ipcMain.on('update:install', () => installUpdate())
 
-  ipcMain.handle('item:launch', async (_e, id: string): Promise<LaunchResult> => {
+  ipcMain.handle('item:launch', async (e, id: string): Promise<LaunchResult> => {
     const item = findItem(id)
     if (!item) return { ok: false, error: 'That tile no longer exists.' }
     try {
-      return await launchItem(item)
+      const r = await launchItem(item)
+      // The hub counts its own launches; one from the dock or the Quick bar is passed on so "most used" follows.
+      if (r.ok && senderRole(e.sender) !== 'main') reportLaunched(item.id, r.newTarget)
+      return r
     } catch (err) {
       return { ok: false, error: (err as Error).message }
     }
+  })
+
+  // The Quick bar (or a jump list entry) asks the hub for something: bring it forward and pass the command on.
+  ipcMain.on('hub:command', (e, raw: unknown) => {
+    const command = isNovaSender(e.sender) ? cleanCommand(raw) : null
+    const main = getWindow('main')
+    if (!command || !main) return
+    // A focus round or Work Mode only changes settings (the Quick bar says so itself); the others open something in
+    // the hub, so the bar steps aside for it.
+    if (command.type !== 'focus' && command.type !== 'work-mode') {
+      if (senderRole(e.sender) === 'quick') hideQuick()
+      showWindow()
+    }
+    main.webContents.send('hub:command', command)
   })
 
   // Search results that aren't pinned. The renderer only names them; main checks they really are a Start

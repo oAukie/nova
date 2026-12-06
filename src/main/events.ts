@@ -1,11 +1,12 @@
 // Game events: a Windows notification when an event starts, and an optional heads-up before it (the Events widget
 // sets them up). Timing lives in main, so alerts come while Nova is hidden or in the tray. Notification only (the
 // user's choice): Windows' own notification sound, no chime. One-time events are removed an hour after they start.
-import { powerMonitor } from 'electron'
-import { alertsBetween, nextAlertAt, onceAt, ONCE_KEEP_MS } from '@shared/events'
+import { ipcMain, powerMonitor } from 'electron'
+import { randomBytes } from 'crypto'
+import { alertsBetween, EVENTS_MAX, keepAfterStart, nextAlertAt, onceAt } from '@shared/events'
 import type { GameEvent } from '@shared/types'
 import { getConfig, saveConfig } from './store'
-import { broadcast } from './windows'
+import { broadcast, isNovaSender } from './windows'
 import { showNotification } from './notify'
 import { FAST_EVENTS, QUIET } from './dev'
 import { log } from './log'
@@ -15,7 +16,7 @@ const MAX_WAIT_MS = 60_000
 /** After sleep, alerts are still sent if they're at most this late; older ones are skipped. */
 const LATE_OK_MS = 5 * 60_000
 const UNIT_MS = FAST_EVENTS ? 1000 : 60_000
-const KEEP_MS = FAST_EVENTS ? 60_000 : ONCE_KEEP_MS
+const keepMs = (e: GameEvent): number => (FAST_EVENTS ? 60_000 : keepAfterStart(e))
 
 /** Alerts due up to here were handled. Starts at launch, so Nova never sends alerts from before it started. */
 let lastCheck = Date.now()
@@ -28,10 +29,10 @@ function notify(event: GameEvent, body: string): void {
   if (!QUIET) showNotification(event.name, body, false)
 }
 
-/** Removes one-time events that started more than an hour ago. */
+/** Removes one-time events that started more than an hour ago (reminders and timers after 10 minutes). */
 function pruneFinished(now: number): void {
   const all = events()
-  const keep = all.filter((e) => e.when.kind !== 'once' || onceAt(e.when.at) + KEEP_MS > now)
+  const keep = all.filter((e) => e.when.kind !== 'once' || onceAt(e.when.at) + keepMs(e) > now)
   if (keep.length === all.length) return
   saveConfig({ ...getConfig(), events: keep }).catch((err) =>
     log('events: save failed', String(err))
@@ -45,7 +46,9 @@ export function checkEvents(): void {
   const now = Date.now()
   for (const a of alertsBetween(events(), Math.max(lastCheck, now - LATE_OK_MS), now, UNIT_MS)) {
     const mins = Math.round((a.start - a.at) / UNIT_MS)
-    notify(a.event, a.kind === 'start' ? 'Starting now' : `Starts in ${mins} min`)
+    const start =
+      a.event.reminder === 'timer' ? 'Time’s up' : a.event.reminder ? 'Reminder' : 'Starting now'
+    notify(a.event, a.kind === 'start' ? start : `Starts in ${mins} min`)
   }
   lastCheck = now
   pruneFinished(now)
@@ -61,7 +64,25 @@ export function planEvents(): void {
   timer = setTimeout(checkEvents, wait)
 }
 
+/**
+ * Adds an event from another window (the Quick bar's "remind me …" / "timer 5m"). The config's own checks decide
+ * whether it's valid; every window then gets the new list. False when it was refused or the list is full.
+ */
+async function addEvent(raw: unknown): Promise<boolean> {
+  if (!raw || typeof raw !== 'object') return false
+  const list = events()
+  if (list.length >= EVENTS_MAX) return false
+  const id = `ev-${randomBytes(6).toString('hex')}`
+  const saving = saveConfig({ ...getConfig(), events: [...list, { ...(raw as object), id }] })
+  broadcast('config:changed', getConfig())
+  await saving
+  const added = events().find((e) => e.id === id)
+  if (added) log('event added:', JSON.stringify(added.name), JSON.stringify(added.when))
+  return !!added
+}
+
 export function initEvents(): void {
+  ipcMain.handle('events:add', (e, event: unknown) => (isNovaSender(e.sender) ? addEvent(event) : false))
   lastCheck = Date.now()
   pruneFinished(lastCheck)
   planEvents()

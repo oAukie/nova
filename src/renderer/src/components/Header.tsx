@@ -116,7 +116,14 @@ function SearchBar({
             e.key === 'ArrowUp' ||
             e.key === 'ArrowLeft'
           ) {
-            if (!query) return
+            if (!query) {
+              // An empty box: ↓ goes down into the board (App moves focus to the first tile).
+              if (e.key === 'ArrowDown') {
+                e.preventDefault()
+                onMove(1)
+              }
+              return
+            }
             // Left/right only step through results when the caret is at the end of the text.
             if (
               (e.key === 'ArrowRight' || e.key === 'ArrowLeft') &&

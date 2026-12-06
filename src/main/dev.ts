@@ -5,7 +5,8 @@ const dev = !app.isPackaged
 
 /**
  * NOVA_QUIET=1: test without disturbing the user (e.g. while they play a fullscreen game): the window opens
- * without taking focus, and the focus timer logs instead of showing Windows notifications.
+ * without taking focus, the focus timer logs instead of showing Windows notifications, and the Quick bar opens on
+ * a monitor other than the main one (without focus).
  */
 export const QUIET = dev && process.env.NOVA_QUIET === '1'
 

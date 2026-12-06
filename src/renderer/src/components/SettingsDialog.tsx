@@ -17,6 +17,7 @@ import {
 } from 'lucide-react'
 import type {
   AppInfo,
+  BackupSnapshot,
   BackupSummary,
   CaptureSource,
   ProfileMeta,
@@ -28,6 +29,7 @@ import {
   DOCK_HOTKEY_CHOICES,
   GAME_LIMITS,
   HOTKEY_CHOICES,
+  QUICK_HOTKEY_CHOICES,
   TINT_RANGE,
   type FullSettings
 } from '@shared/settings'
@@ -555,7 +557,13 @@ const describeBackup = (s: BackupSummary): string =>
   (s.hasNotes ? ', notes' : '')
 
 /** Back up to a file, or restore from one (shows what's inside and asks before replacing anything). */
-function DataSection(): React.JSX.Element {
+function DataSection({
+  settings,
+  change
+}: {
+  settings: FullSettings
+  change: (patch: Partial<Settings>) => void
+}): React.JSX.Element {
   const [status, setStatus] = useState<string | null>(null)
   const [pending, setPending] = useState<BackupSummary | null>(null)
   const [busy, setBusy] = useState(false)
@@ -599,8 +607,92 @@ function DataSection(): React.JSX.Element {
     }
   }
 
+  // Automatic backups (2.3): the list is read each time Settings opens.
+  const [snapshots, setSnapshots] = useState<BackupSnapshot[]>([])
+  const [pick, setPick] = useState('')
+  useEffect(() => {
+    window.api
+      .listBackups()
+      .then(setSnapshots)
+      .catch(() => {})
+  }, [settings.autoBackup])
+  const chosen = pick || snapshots[0]?.file || ''
+  const restoreSnapshot = async (): Promise<void> => {
+    if (!chosen) return
+    setBusy(true)
+    setStatus(null)
+    try {
+      const s = await window.api.chooseSnapshot(chosen)
+      if (s) setPending(s)
+    } catch (e) {
+      setStatus(`Couldn’t read that backup: ${(e as Error).message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const pickFolder = async (): Promise<void> => {
+    const folder = await window.api.pickBackupFolder().catch(() => null)
+    if (folder) change({ backupFolder: folder })
+  }
+
   return (
     <Section title="Your data">
+      <Row
+        label="Automatic backups"
+        hint="Once a day, when something changed, Nova saves your layout, settings and notes in its data folder. The last 7 are kept."
+      >
+        <Switch
+          label="Automatic backups"
+          on={settings.autoBackup}
+          onChange={(autoBackup) => change({ autoBackup })}
+        />
+      </Row>
+      {settings.autoBackup && snapshots.length > 0 && (
+        <Row label="Go back to" hint="Restores the layout, settings and notes from that day. Today’s state is saved first.">
+          <div className="flex gap-2">
+            <select
+              className="input h-8 w-[170px] py-0"
+              aria-label="Automatic backup to restore"
+              value={chosen}
+              onChange={(e) => setPick(e.target.value)}
+            >
+              {snapshots.map((b) => (
+                <option key={b.file} value={b.file}>
+                  {new Date(b.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                </option>
+              ))}
+            </select>
+            <button className="btn" disabled={busy || !!pending} onClick={restoreSnapshot}>
+              <RotateCw size={14} /> Restore
+            </button>
+          </div>
+        </Row>
+      )}
+      {settings.autoBackup && (
+        <Row
+          label="Also copy to a folder"
+          hint={
+            settings.backupFolder ? (
+              <span className="break-all">
+                A full copy (icons too) goes to {settings.backupFolder}. The last 3 are kept.
+              </span>
+            ) : (
+              'A full copy in a folder you pick, e.g. in OneDrive, so it survives a new PC.'
+            )
+          }
+        >
+          <div className="flex gap-2">
+            {settings.backupFolder && (
+              <button className="btn" onClick={() => change({ backupFolder: '' })}>
+                Stop
+              </button>
+            )}
+            <button className="btn" onClick={pickFolder}>
+              <FolderOpen size={14} /> {settings.backupFolder ? 'Change…' : 'Choose…'}
+            </button>
+          </div>
+        </Row>
+      )}
       <Row
         label="Back up"
         hint={status ?? 'Saves your tiles, sections, settings, notes, and custom icons to a file.'}
@@ -777,12 +869,38 @@ export function SettingsDialog({
   const change = (patch: Partial<Settings>): void => {
     onChange(patch)
     // Main applies hotkey / login changes after the save; re-read their real state.
-    if ('hotkey' in patch || 'startAtLogin' in patch || 'closeToTray' in patch) refreshInfo(350)
+    if (
+      'hotkey' in patch ||
+      'quickHotkey' in patch ||
+      'startAtLogin' in patch ||
+      'closeToTray' in patch
+    )
+      refreshInfo(350)
   }
+
+  // Right after a change main hasn't reported back yet: say so instead of flashing "another app uses it".
+  const quickStatus =
+    info && settings.quickHotkey ? (
+      info.quickHotkey !== settings.quickHotkey ? (
+        'Checking…'
+      ) : info.quickHotkeyOk ? (
+        <span className="flex items-center gap-1 text-accent-2">
+          <Check size={12} /> Active. A small search bar opens over whatever you’re doing.
+        </span>
+      ) : (
+        <span className="flex items-center gap-1 text-[#ff8a94]">
+          <AlertCircle size={12} /> Another app already uses this shortcut. Pick a different one.
+        </span>
+      )
+    ) : (
+      'A small search bar over any app: open things, do math, set reminders.'
+    )
 
   const hotkeyStatus =
     info && settings.hotkey ? (
-      info.hotkeyOk && info.hotkey === settings.hotkey ? (
+      info.hotkey !== settings.hotkey ? (
+        'Checking…'
+      ) : info.hotkeyOk ? (
         <span className="flex items-center gap-1 text-accent-2">
           <Check size={12} /> Active. Press it anywhere to bring Nova forward or put it away.
         </span>
@@ -1037,6 +1155,18 @@ export function SettingsDialog({
               onChange={(showRecent) => change({ showRecent })}
             />
           </Row>
+          {settings.showRecent && (
+            <Row
+              label="Recent files"
+              hint="A second row with the documents you opened lately (Windows’ own Recent list). Drag one straight into another app."
+            >
+              <Switch
+                label="Show recent files"
+                on={settings.showRecentFiles}
+                onChange={(showRecentFiles) => change({ showRecentFiles })}
+              />
+            </Row>
+          )}
           <Row
             label="Game spotlight"
             hint="A banner on top of your games: the one you played last, or Surprise me for one you haven’t touched in a while."
@@ -1075,8 +1205,8 @@ export function SettingsDialog({
             />
           </Row>
           <Row
-            label="Game events"
-            hint="Countdowns to live events and weekly resets you add. Their notifications come even when this is off."
+            label="Events & reminders"
+            hint="Countdowns to live events, weekly resets, and reminders from search (“remind me in 20 min …”). Their notifications come even when this is off."
           >
             <Switch
               label="Show game events"
@@ -1191,7 +1321,29 @@ export function SettingsDialog({
               onChange={(e) => change({ hotkey: e.target.value })}
             >
               {HOTKEY_CHOICES.map((c) => (
-                <option key={c.value} value={c.value}>
+                <option
+                  key={c.value}
+                  value={c.value}
+                  disabled={!!c.value && (c.value === settings.quickHotkey || c.value === settings.dockHotkey)}
+                >
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </Row>
+          <Row label="Quick search" hint={quickStatus}>
+            <select
+              className="input w-[200px]"
+              aria-label="Shortcut for quick search"
+              value={settings.quickHotkey}
+              onChange={(e) => change({ quickHotkey: e.target.value })}
+            >
+              {QUICK_HOTKEY_CHOICES.map((c) => (
+                <option
+                  key={c.value}
+                  value={c.value}
+                  disabled={!!c.value && (c.value === settings.hotkey || c.value === settings.dockHotkey)}
+                >
                   {c.label}
                 </option>
               ))}
@@ -1220,7 +1372,7 @@ export function SettingsDialog({
           onAuto={(autoUpdate) => change({ autoUpdate })}
         />
 
-        <DataSection />
+        <DataSection settings={settings} change={change} />
 
         <div className="flex items-center justify-between pb-1 pt-3 text-[12px] text-ink-faint">
           <span>

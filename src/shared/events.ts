@@ -8,10 +8,16 @@ export const EVENT_HEADS_UP = [0, 5, 15, 30, 60]
 export const EVENTS_MAX = 30
 /** An event counts as "Now" this long after it starts (then a weekly one moves on to next week). */
 export const LIVE_MS = 10 * 60_000
-/** One-time events are removed this long after they start. */
+/** One-time events are removed this long after they start (reminders and timers sooner: REMINDER_KEEP_MS). */
 export const ONCE_KEEP_MS = 60 * 60_000
-/** A one-time event's local date and time. */
-export const EVENT_AT = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d$/
+export const REMINDER_KEEP_MS = LIVE_MS
+/** A one-time event's local date and time (seconds only for timers). */
+export const EVENT_AT = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/
+
+/** How long after its start a one-time event is kept (main removes it then). */
+export function keepAfterStart(ev: GameEvent): number {
+  return ev.reminder ? REMINDER_KEEP_MS : ONCE_KEEP_MS
+}
 
 const MINUTE = 60_000
 const DAY = 86_400_000
@@ -26,8 +32,8 @@ export function onceAt(at: string): number {
   if (!EVENT_AT.test(at)) return NaN
   const [date, time] = at.split('T')
   const [y, mo, d] = date.split('-').map(Number)
-  const [h, m] = hm(time)
-  const t = new Date(y, mo - 1, d, h, m)
+  const [h, m, s = 0] = time.split(':').map(Number)
+  const t = new Date(y, mo - 1, d, h, m, s)
   // new Date rolls Feb 30 over to March: that's not a real date.
   return t.getDate() === d ? t.getTime() : NaN
 }

@@ -13,7 +13,13 @@ import type {
   ProfileSchedule,
   Section
 } from '@shared/types'
-import { cleanSettings, GROUP_DELAYS, GROUP_MAX_STEPS, SCHEDULE_TIME } from '@shared/settings'
+import {
+  cleanHotkey,
+  cleanSettings,
+  GROUP_DELAYS,
+  GROUP_MAX_STEPS,
+  SCHEDULE_TIME
+} from '@shared/settings'
 import { EVENT_HEADS_UP, EVENTS_MAX, onceAt } from '@shared/events'
 import { allSections, MAIN_PROFILE, tidyProfiles } from '@shared/profiles'
 import { log } from './log'
@@ -105,6 +111,14 @@ function normalizeItem(raw: LaunchItem): LaunchItem {
     i = { ...i }
     delete i.workMode
   }
+  if ('hotkey' in i) {
+    const hotkey = cleanHotkey(i.hotkey)
+    if (hotkey !== i.hotkey) {
+      i = { ...i }
+      if (hotkey) i.hotkey = hotkey
+      else delete i.hotkey
+    }
+  }
   if (i.kind === 'group') return { ...i, steps: normalizeSteps(i.steps) }
   if (!('steps' in i)) return i
   const copy = { ...i }
@@ -152,7 +166,8 @@ function normalizeEvents(raw: unknown): GameEvent[] {
       headsUp: EVENT_HEADS_UP.includes(e.headsUp ?? 0) ? (e.headsUp ?? 0) : 0,
       ...(typeof e.itemId === 'string' && /^[\w:.-]{1,80}$/.test(e.itemId)
         ? { itemId: e.itemId }
-        : {})
+        : {}),
+      ...(e.reminder === 'note' || e.reminder === 'timer' ? { reminder: e.reminder } : {})
     })
   }
   return out.slice(0, EVENTS_MAX)
@@ -274,6 +289,11 @@ const saveHooks: SaveHook[] = []
 /** Runs after every config change, whoever made it (the UI, a profile switch, a restore). */
 export function onConfigSaved(hook: SaveHook): void {
   saveHooks.push(hook)
+}
+
+/** Resolves once every config write so far is on disk (before quitting). */
+export function configWritten(): Promise<void> {
+  return writeChain.catch(() => {})
 }
 
 /** Updates the in-memory copy immediately, then writes to disk atomically (writes are serialized). */

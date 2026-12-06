@@ -2,10 +2,17 @@
 //   math         "12*(3+4)", "2^10", "sqrt(81)", "15% of 80", "120 + 15%"
 //   conversions  "5 km in mi", "100f to c", "2.5 gb in mb", "90 min in h", "60 mph in km/h"
 //   actions      "settings", "edit", "dock", "screen time", "profile work", "timer start", "focus 50",
-//                "todo buy milk", "note call mom", "group work mode", "work mode" (on/off for this profile)
+//                "todo buy milk", "note call mom", "group work mode", "work mode" (on/off for this profile),
+//                "shortcuts"
+//   reminders    "remind me in 20 min to …", "timer 5m", "raid at 9pm", "every tue 8pm reset" (lib/reminders.ts)
 // Pure (no window.api): App runs the action it returns. Math is parsed by hand; nothing is ever eval'd.
+import type { GameEvent } from '@shared/types'
+import { daysLabel } from '@shared/schedule'
+import { parseReminder } from './reminders'
 
 export type SmartAction =
+  | { type: 'event'; event: Omit<GameEvent, 'id'>; at: number }
+  | { type: 'shortcuts' }
   | { type: 'settings' }
   | { type: 'edit' }
   | { type: 'dock' }
@@ -42,6 +49,103 @@ export interface SmartContext {
   hasDock: boolean
   hasScreenTime: boolean
   hasTimer: boolean
+  /** When the query was typed (reminders count from here). */
+  now: number
+  /** The clock's format, for the times reminders show (none = the language's own). */
+  hourCycle?: 'h12' | 'h23'
+}
+
+/** "3:42 PM" / "15:42" (with seconds for short timers). */
+function timeText(t: number, hourCycle: SmartContext['hourCycle'], seconds = false): string {
+  return new Date(t).toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(seconds ? { second: '2-digit' } : {}),
+    ...(hourCycle ? { hourCycle } : {})
+  })
+}
+
+/** "Today", "Tomorrow", "Sat", "Dec 12". */
+function dayText(t: number, now: number): string {
+  const days = Math.round(
+    (new Date(t).setHours(12, 0, 0, 0) - new Date(now).setHours(12, 0, 0, 0)) / 86_400_000
+  )
+  if (days === 0) return 'Today'
+  if (days === 1) return 'Tomorrow'
+  const d = new Date(t)
+  return days > 1 && days < 7
+    ? d.toLocaleDateString([], { weekday: 'short' })
+    : d.toLocaleDateString([], { month: 'short', day: 'numeric' })
+}
+
+function reminderResult(q: string, ctx: SmartContext): SmartResult | null {
+  const r = parseReminder(q, ctx.now)
+  if (!r) return null
+  const { event, at } = r
+  const action: SmartAction = { type: 'event', event, at }
+  const when = event.when
+  if (when.kind === 'weekly') {
+    const [h, m] = when.time.split(':').map(Number)
+    const time = timeText(new Date(2000, 0, 1, h, m).getTime(), ctx.hourCycle)
+    return {
+      kind: 'action',
+      action,
+      title: `Every ${daysLabel(when.days)} at ${time}: ${event.name}`,
+      detail: `${event.reminder ? 'Weekly reminder' : 'Weekly event'} · Next: ${dayText(at, ctx.now)} · Windows notification`,
+      top: r.sure
+    }
+  }
+  const soon = at - ctx.now < 10 * 60_000
+  const time = `${dayText(at, ctx.now)} · ${timeText(at, ctx.hourCycle, event.reminder === 'timer' && soon)}`
+  if (event.reminder === 'timer')
+    return {
+      kind: 'action',
+      action,
+      title: `Start a ${event.name}`,
+      detail: `Goes off ${time} · Windows notification`,
+      top: true
+    }
+  return {
+    kind: 'action',
+    action,
+    title: event.reminder ? `Remind me: ${event.name}` : `Add event: ${event.name}`,
+    detail: `${time} · Windows notification`,
+    top: r.sure
+  }
+}
+
+/**
+ * When Enter is pressed on a reminder: parse the query again from this moment ("in 20 min" counts from now, not from
+ * when it was typed). Falls back to what was shown.
+ */
+export function reminderNow(
+  query: string,
+  shown: { event: Omit<GameEvent, 'id'>; at: number }
+): { event: Omit<GameEvent, 'id'>; at: number; now: number } {
+  const now = Date.now()
+  const fresh = query.trim() ? parseReminder(query.trim(), now) : null
+  return { event: fresh?.event ?? shown.event, at: fresh?.at ?? shown.at, now }
+}
+
+/** The confirmation after a reminder / timer / event was added: "Timer set: goes off at 3:42:10 PM". */
+export function eventConfirmation(
+  event: Omit<GameEvent, 'id'>,
+  at: number,
+  now: number,
+  hourCycle?: SmartContext['hourCycle']
+): string {
+  const when = event.when
+  if (when.kind === 'weekly') {
+    const [h, m] = when.time.split(':').map(Number)
+    const time = timeText(new Date(2000, 0, 1, h, m).getTime(), hourCycle)
+    return `${event.reminder ? 'Weekly reminder' : 'Weekly event'} set: every ${daysLabel(when.days)} at ${time}`
+  }
+  const soon = at - now < 10 * 60_000
+  const day = dayText(at, now)
+  const time = timeText(at, hourCycle, event.reminder === 'timer' && soon)
+  if (event.reminder === 'timer') return `Timer set: goes off at ${time}`
+  const label = `${day === 'Today' ? '' : `${day} `}${time}`
+  return event.reminder ? `Reminder set for ${label}: ${event.name}` : `Added ${event.name}: ${label}`
 }
 
 // ---------------------------------------------------------------- numbers
@@ -458,6 +562,14 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
     }
   }
 
+  if (/^(keyboard )?shortcuts$|^hotkeys$/.test(n))
+    return act('Keyboard shortcuts', 'Every shortcut Nova knows', { type: 'shortcuts' }, false)
+
+  // Reminders before to-dos: "remind me to call mom at 6pm" is a reminder, "remind me to buy milk" a to-do. A loose
+  // one ("raid at 9pm") gives way to an explicit command ("note call mom at 6" is a note).
+  const reminder = reminderResult(q, ctx)
+  if (reminder?.top) return reminder
+
   const todo = /^(?:todo|to-do|task|remind me to)\s+(.+)$/i.exec(q.trim())
   if (todo)
     return act(`Add to-do: ${todo[1].trim()}`, 'To-do list', { type: 'todo', text: todo[1].trim() })
@@ -470,7 +582,7 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
     const g = byName(ctx.groups, grp[1])
     if (g) return act(`Open ${g.name}`, 'Launch group', { type: 'group', id: g.id, name: g.name })
   }
-  return null
+  return reminder
 }
 
 /** The smart result for a search, or null. Actions win over math (so "focus 50" isn't arithmetic). */

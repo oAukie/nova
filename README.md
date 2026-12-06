@@ -27,28 +27,36 @@ doesn't replace the Start menu, the taskbar, or your desktop.
   Steam hours played on each cover and a spotlight for the game you played last (or "Surprise me").
 - **Achievements:** Steam achievement progress on your covers, a gold trophy at 100%, and an "Almost 100%" shelf.
 - **Session recap:** after you play, see how long you played and the screenshots you took.
-- **Game events:** one-time or weekly reminders for raids, tournaments, and resets, with a Windows notification when
-  they start (plus an optional heads-up) and a Play button for the linked game.
+- **Events & reminders:** one-time or weekly reminders for raids, tournaments, and resets, with a Windows notification
+  when they start (plus an optional heads-up) and a Play button for the linked game. Or just type one:
+  `remind me in 20 min to stretch`, `timer 5m`, `raid at 9pm`, `every Tue 8pm weekly reset`.
 - **Game-time reminder:** an optional nudge once a day when your games pass a limit you pick.
 - **See what's open:** a glowing dot on tiles whose app or game is running.
 - **Type to launch anything:** start typing anywhere. Nova searches your tiles, every app and game on your PC, and
   falls back to a web search (Google, Bing, or DuckDuckGo). Press Enter to open the top match.
+- **Quick search:** press **Ctrl+Alt+K** in any app for a small search bar with the same search, without opening the
+  big window.
+- **A shortcut for any tile:** give a tile or launch group its own global shortcut (right-click → Edit → Shortcut).
+- **Keyboard everywhere:** arrow keys move across your tiles, Enter opens them, and **?** lists every shortcut.
 - **Smart search:** math (`15% of 80`), conversions (`5 km in mi`), and quick actions (`todo buy milk`, `focus 50`,
   `profile gaming`, `work mode on`) right in the search box.
 - **Mini dock:** a small floating bar with your favorite tiles, now playing, and the focus timer. It steps aside while
   a game or video is full screen.
 - **Now playing:** see and control what's playing in Spotify, YouTube, and other media apps. Drag the seek bar or
   scroll on the card to skip through a song; shuffle and repeat when the app supports them.
-- **Jump back in:** a row of the tiles you open most.
+- **Jump back in:** a row of the tiles you open most, and the documents you opened lately.
+- **Peek into folders:** hover a folder tile to see its newest files, and drag one straight into another app.
 - **Widgets:** clock and greeting (12- or 24-hour, with optional seconds), live CPU / memory / GPU / disk, a focus timer, to-do and notes, screen time
   (how long your apps and games are open), and your latest screenshots and clips from Steam, Xbox Game Bar, NVIDIA,
   Medal, Overwolf, and AMD Radeon.
 - **Quick setup:** the first launch walks you through pinning your apps, games, and sites.
 - **Updates itself** from this repo's releases.
-- **Opens when you sign in**, and **Ctrl+Alt+O** brings it forward from anywhere.
+- **Opens when you sign in**, and **Ctrl+Alt+O** brings it forward from anywhere. Right-click it on the taskbar for a
+  jump list of your most used tiles.
 - **Make it yours:** drag tiles between sections, rename anything, pick an accent color, tile size, and a solid,
   frosted-glass, or picture background.
-- **Back up and restore** your layout to a file.
+- **Back up and restore** your layout to a file, plus automatic daily backups (the last 7 are kept, optionally copied
+  to a folder like OneDrive).
 
 ## Install
 
@@ -66,7 +74,7 @@ you reinstall; delete that folder to remove it too.
 
 Nova runs on your PC and has no accounts or analytics. It only goes online to fetch a website's icon when you pin
 it, to download Epic Games cover art, and to check GitHub for Nova updates. A web search is only sent when you press
-Enter on it. Screen time, game sessions, achievements, and captures are read from your PC and stay on it.
+Enter on it. Screen time, game sessions, achievements, captures, and recent files are read from your PC and stay on it.
 
 ## Build from source
 

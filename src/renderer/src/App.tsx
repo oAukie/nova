@@ -11,12 +11,22 @@ import {
   Play,
   Trash2
 } from 'lucide-react'
+import { CloseAskDialog } from './components/CloseAsk'
+import { ShortcutSheet } from './components/ShortcutSheet'
+import { WhatsNewCard } from './components/WhatsNew'
+import { FolderPeekProvider } from './components/FolderPeek'
+import { WHATS_NEW } from './lib/whatsNew'
+import { ARROW_DIRECTIONS, moveFocus } from './lib/boardNav'
+import { useRecentFiles } from './state/files'
+import { reservedShortcuts } from './lib/shortcuts'
 import { useDockOpen } from './state/dock'
 import { Intro } from './components/Intro'
 import { useSpotlight } from './state/useSpotlight'
 import { clockFormat, greetingLine, markIntroPlayed, shouldPlayIntro } from './lib/time'
 import { ClockContext } from './state/clock'
 import type {
+  AppInfo,
+  FileEntry,
   GameEvent,
   LaunchItem,
   LibraryGame,
@@ -29,7 +39,7 @@ import { UpdateNotice } from './components/UpdateNotice'
 import { webTarget } from '@shared/search'
 import { filterSections, findOnPc, foundKey, recentItems } from './lib/search'
 import { RecentRow, SmartRow, WebSearchRow } from './components/SearchExtras'
-import { smartQuery } from './lib/smart'
+import { eventConfirmation, reminderNow, smartQuery, type SmartAction } from './lib/smart'
 import { gameKey } from '@shared/games'
 import { TitleBar } from './components/TitleBar'
 import { Header } from './components/Header'
@@ -93,19 +103,27 @@ function App(): React.JSX.Element {
   const groupMounted = useLatch(editItem?.kind === 'group')
   const [settingsFocus, setSettingsFocus] = useState<string | null>(null)
   const [newProfileOpen, setNewProfileOpen] = useState(false)
+  // 2.3: when the search was typed (reminders count from there), the close question, the shortcut sheet, and the
+  // right-click menu of a recent file.
+  const [queryAt, setQueryAt] = useState(0)
+  const [closeAsk, setCloseAsk] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [fileMenu, setFileMenu] = useState<{ file: FileEntry; x: number; y: number } | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const logoRef = useRef<HTMLSpanElement>(null)
 
   // Settings with defaults filled in; the look (accent, glass, tile size) is applied as CSS variables.
   const settings = useMemo(() => withDefaults(config?.settings), [config?.settings])
-  // Clock: "Auto" follows Windows' own 12/24-hour format, which main reads once.
-  const [windows24h, setWindows24h] = useState<boolean | null>(null)
+  // Version, shortcut status, and Windows' own 12/24-hour format (the clock's "Auto"), read once from main. Read
+  // again when the shortcut sheet opens, so "another app has it" is current.
+  const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   useEffect(() => {
     window.api
       .getAppInfo()
-      .then((info) => setWindows24h(info.windows24h))
+      .then(setAppInfo)
       .catch(() => {})
-  }, [])
+  }, [shortcutsOpen])
+  const windows24h = appInfo?.windows24h ?? null
   const clock = useMemo(
     () => clockFormat(settings.clockHours, settings.clockSeconds, windows24h),
     [settings.clockHours, settings.clockSeconds, windows24h]
@@ -261,10 +279,12 @@ function App(): React.JSX.Element {
             groups: allItems(config).filter((i) => i.kind === 'group'),
             hasDock: true,
             hasScreenTime: settings.showScreenTime,
-            hasTimer: true
+            hasTimer: true,
+            now: queryAt,
+            hourCycle: clock.hourCycle
           })
         : null,
-    [searching, query, config, settings.showScreenTime]
+    [searching, query, config, settings.showScreenTime, queryAt, clock.hourCycle]
   )
   const smartAt = smart ? (smart.top ? 0 : results.length) : -1
   const resultCount = results.length + (smart ? 1 : 0) + (web ? 1 : 0)
@@ -279,6 +299,7 @@ function App(): React.JSX.Element {
     () => (settings.showRecent ? recentItems(shownSections) : []),
     [shownSections, settings.showRecent]
   )
+  const recentFiles = useRecentFiles(loaded && settings.showRecent && settings.showRecentFiles)
 
   const runWebSearch = (): void => {
     if (!web) return
@@ -310,12 +331,35 @@ function App(): React.JSX.Element {
         .catch(() => show({ message: 'Couldn’t copy that.', tone: 'error' }, 3000))
       return
     }
-    const a = smart.action
+    runAction(smart.action)
+  }
+
+  /** A smart search command, or one from the Quick bar / a jump list entry (every HubCommand is a SmartAction). */
+  const runAction = (a: SmartAction): void => {
     const done = (message: string): void => {
       show({ message, tone: 'success' }, 1800)
       setQuery('')
     }
     switch (a.type) {
+      case 'shortcuts':
+        setQuery('')
+        setShortcutsOpen(true)
+        break
+      case 'event': {
+        const r = reminderNow(query, a)
+        const event: GameEvent = { ...r.event, id: newId() }
+        actions.saveEvent(event)
+        show(
+          {
+            message: eventConfirmation(event, r.at, r.now, clock.hourCycle),
+            tone: 'success',
+            action: { label: 'Undo', run: () => void actions.removeEvent(event.id) }
+          },
+          4500
+        )
+        setQuery('')
+        break
+      }
       case 'settings':
         setQuery('')
         openSettings()
@@ -384,6 +428,7 @@ function App(): React.JSX.Element {
 
   const changeQuery = (q: string): void => {
     setQuery(q)
+    setQueryAt(Date.now())
     setSelIndex(0)
   }
 
@@ -404,12 +449,7 @@ function App(): React.JSX.Element {
         ? await window.api.launchFound(found.kind, found.key)
         : await window.api.launch(item.id)
       if (r.ok) {
-        if (!found)
-          actions.updateItem(item.id, {
-            launchCount: (item.launchCount ?? 0) + 1,
-            lastLaunchedAt: Date.now(),
-            ...(r.newTarget ? { target: r.newTarget } : {})
-          })
+        if (!found) actions.recordLaunch(item.id, r.newTarget)
         if (item.kind === 'group') groupNames.current.set(item.id, item.name)
         const count = item.kind === 'group' ? ` (${item.steps?.length ?? 0})` : ''
         show({ message: `Opening ${item.name}${count}…`, tone: 'success' }, 1600)
@@ -442,7 +482,38 @@ function App(): React.JSX.Element {
     [show]
   )
 
+  // The Quick bar or a jump list entry asks the hub for something (main has already brought Nova forward).
+  const runActionRef = useRef<(a: SmartAction) => void>(() => {})
+  useEffect(() => {
+    runActionRef.current = runAction
+  })
+  useEffect(() => window.api.onHubCommand((c) => runActionRef.current(c)), [])
+  // A tile opened from the dock, the Quick bar, its own shortcut or the jump list counts for Jump back in too.
+  useEffect(() => window.api.onItemLaunched((l) => actions.recordLaunch(l.id, l.newTarget)), [actions])
+  // The close button while Nova has background work to do: ask once (src/main/behavior.ts).
+  useEffect(() => window.api.onCloseAsk(() => setCloseAsk(true)), [])
+  const answerClose = (choice: 'tray' | 'quit'): void => {
+    setCloseAsk(false)
+    // Saved first (IPC keeps the order), so main already knows the answer when it hides or closes.
+    actions.updateSettings({ closeAsked: true, closeToTray: choice === 'tray' })
+    window.api.closeChoice(choice)
+    if (choice === 'tray')
+      show({ message: 'Nova is in the tray now: reminders keep working', tone: 'success' }, 3000)
+  }
+
+  // What's new, once per update. A fresh install (still on the welcome) and versions without notes are marked
+  // as seen quietly.
+  const version = appInfo?.version ?? ''
+  const whatsNew = version && settings.seenVersion !== version ? WHATS_NEW[version] : undefined
+  const freshInstall =
+    !settings.welcomed && sections.every((s) => s.items.every((i) => i.kind === 'path'))
+  const quietlySeen = !!version && settings.seenVersion !== version && (!whatsNew || freshInstall)
+  useEffect(() => {
+    if (quietlySeen && config) actions.updateSettings({ seenVersion: version })
+  }, [quietlySeen, version, config, actions])
+
   const tiles = useMemo(() => (config ? allItems(config) : []), [config])
+  const shortcutScope = useMemo(() => ({ tiles, reserved: reservedShortcuts(settings) }), [tiles, settings])
   const dockOpen = useDockOpen()
   const inDock = (id: string): boolean => settings.dockItems.includes(id)
   const toggleInDock = (item: LaunchItem): void => {
@@ -574,25 +645,53 @@ function App(): React.JSX.Element {
     boot !== 'ready' ||
     previewKey > 0
 
-  // Type anywhere to search; Ctrl+K focuses the search box.
+  // Keyboard: type anywhere to search, Ctrl+K focuses the search box, arrows move across the tiles, Ctrl+E edit
+  // mode, Ctrl+, Settings, ? the shortcut sheet.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (anyDialogOpen || editing) return
+      if (anyDialogOpen || shortcutsOpen || closeAsk) return
       const target = e.target as HTMLElement
-      const typing = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      const typing =
+        target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable
+      const ctrl = e.ctrlKey || e.metaKey
+      // (Not while typing a note: only from the board or the search box.)
+      if (ctrl && !e.altKey && e.key.toLowerCase() === 'e' && (!typing || target === searchRef.current)) {
+        e.preventDefault()
+        setEditing((on) => !on)
+        setQuery('')
+        return
+      }
+      if (ctrl && !e.altKey && e.key === ',') {
+        e.preventDefault()
+        setSettingsFocus(null)
+        setSettingsOpen(true)
+        return
+      }
+      if (editing) return
+      if (ctrl && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         searchRef.current?.focus()
         searchRef.current?.select()
         return
       }
-      if (!typing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1 && e.key !== ' ') {
-        searchRef.current?.focus()
+      if (typing || ctrl || e.altKey) return
+      if (e.key === '?') {
+        e.preventDefault()
+        setShortcutsOpen(true)
+        return
       }
+      const dir = ARROW_DIRECTIONS[e.key]
+      if (dir) {
+        e.preventDefault()
+        // Up from the top row goes back to the search box.
+        if (!moveFocus(dir) && dir === 'up') searchRef.current?.focus()
+        return
+      }
+      if (e.key.length === 1 && e.key !== ' ') searchRef.current?.focus()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [anyDialogOpen, editing])
+  }, [anyDialogOpen, editing, shortcutsOpen, closeAsk])
 
   const totalItems = sections.reduce((n, s) => n + s.items.length, 0)
 
@@ -713,9 +812,14 @@ function App(): React.JSX.Element {
                         ? launch(selected)
                         : webSelected && runWebSearch()
                   }
-                  onMove={(d) =>
+                  onMove={(d) => {
+                    // ↓ in an empty search box steps down into the board.
+                    if (!searching) {
+                      if (d > 0) moveFocus('down')
+                      return
+                    }
                     setSelIndex(() => (resultCount ? (selIdx + d + resultCount) % resultCount : 0))
-                  }
+                  }}
                   topMatch={
                     smartSelected
                       ? smart?.title
@@ -727,21 +831,39 @@ function App(): React.JSX.Element {
                 <div className="flex min-h-0 flex-1 gap-7 pb-6 pl-10 pr-8">
                   <main className="scroll-area min-w-0 flex-1 pr-3">
                     <AnimatePresence initial={false}>
-                      {config && !editing && !searching && recent.length > 0 && (
-                        <RecentRow
-                          key="recent"
-                          items={recent}
-                          launchingId={launchingId}
-                          onLaunch={launch}
-                          onContext={(item, x, y) => setMenu({ item, x, y })}
+                      {config && !editing && !searching && whatsNew && !freshInstall && (
+                        <WhatsNewCard
+                          key="whats-new"
+                          notes={whatsNew}
+                          onTry={(q) => {
+                            actions.updateSettings({ seenVersion: version })
+                            changeQuery(q)
+                            searchRef.current?.focus()
+                          }}
+                          onDismiss={() => actions.updateSettings({ seenVersion: version })}
                         />
                       )}
+                      {config &&
+                        !editing &&
+                        !searching &&
+                        (recent.length > 0 || recentFiles.length > 0) && (
+                          <RecentRow
+                            key="recent"
+                            items={recent}
+                            files={recentFiles}
+                            launchingId={launchingId}
+                            onLaunch={launch}
+                            onContext={(item, x, y) => setMenu({ item, x, y })}
+                            onFileContext={(file, x, y) => setFileMenu({ file, x, y })}
+                          />
+                        )}
                     </AnimatePresence>
                     {smart?.top && (
                       <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />
                     )}
                     {config && (
                       <TileIconSize.Provider value={TILE_ICON_SIZE[settings.tileSize]}>
+                        <FolderPeekProvider onOpenFolder={launch}>
                         <Board
                           sections={visible}
                           editing={editing}
@@ -790,6 +912,7 @@ function App(): React.JSX.Element {
                             )
                           }
                         />
+                        </FolderPeekProvider>
                       </TileIconSize.Provider>
                     )}
                     {smart && !smart.top && (
@@ -827,9 +950,10 @@ function App(): React.JSX.Element {
                           onSettings={actions.updateSettings}
                         />
                       )}
-                      {settings.showEvents && !work && (
+                      {settings.showEvents && (
                         <EventsWidget
                           events={config?.events ?? []}
+                          work={work}
                           games={pinnedGames}
                           onSave={actions.saveEvent}
                           onRemove={removeEventWithUndo}
@@ -925,6 +1049,31 @@ function App(): React.JSX.Element {
               />
             )}
 
+            {fileMenu && (
+              <ContextMenu
+                x={fileMenu.x}
+                y={fileMenu.y}
+                onClose={() => setFileMenu(null)}
+                entries={[
+                  { label: 'Open', icon: Play, onSelect: () => void window.api.openFile(fileMenu.file.id) },
+                  {
+                    label: 'Show in folder',
+                    icon: FolderSearch,
+                    onSelect: () => window.api.revealFile(fileMenu.file.id)
+                  }
+                ]}
+              />
+            )}
+
+            <CloseAskDialog open={closeAsk} onChoose={answerClose} onCancel={() => setCloseAsk(false)} />
+            <ShortcutSheet
+              open={shortcutsOpen}
+              onClose={() => setShortcutsOpen(false)}
+              settings={settings}
+              info={appInfo}
+              tiles={tiles}
+            />
+
             {addMounted && (
               <Suspense fallback={null}>
                 <AddDialog
@@ -957,12 +1106,14 @@ function App(): React.JSX.Element {
                 <GroupDialog
                   item={editItem?.kind === 'group' ? editItem : null}
                   tiles={tiles}
+                  shortcuts={shortcutScope}
                   onSave={(id, d) =>
                     actions.updateItem(id, {
                       name: d.name,
                       glyph: d.glyph,
                       colors: d.colors,
-                      steps: d.steps
+                      steps: d.steps,
+                      hotkey: d.hotkey
                     })
                   }
                   onClose={() => setEditItem(null)}
@@ -984,6 +1135,7 @@ function App(): React.JSX.Element {
                   libraryGame={
                     editItem ? library.find((g) => g.key === gameKey(editItem.target)) : undefined
                   }
+                  shortcuts={shortcutScope}
                   onSave={actions.updateItem}
                   onRemove={removeWithUndo}
                   onClose={() => setEditItem(null)}

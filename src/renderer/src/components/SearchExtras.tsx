@@ -1,13 +1,16 @@
 import { useContext } from 'react'
 import { motion } from 'motion/react'
 import {
+  AlarmClock,
   ArrowRightLeft,
   Briefcase,
   Calculator,
   Copy,
   CornerDownLeft,
+  FileText,
   Globe,
   Hourglass,
+  Keyboard,
   Layers,
   LayoutGrid,
   ListTodo,
@@ -18,7 +21,7 @@ import {
   Timer,
   type LucideIcon
 } from 'lucide-react'
-import type { LaunchItem } from '@shared/types'
+import type { FileEntry, LaunchItem } from '@shared/types'
 import type { WebTarget } from '@shared/search'
 import { ItemIcon } from './ItemIcon'
 import { RunningIds } from '../state/board'
@@ -63,17 +66,24 @@ export function WebSearchRow({
   )
 }
 
-/** "Jump back in": the tiles you open most, as a row of chips above the board. */
+/**
+ * "Jump back in": the tiles you open most, as a row of chips above the board, and (2.3) a second row with the
+ * documents you opened lately (click opens, drag drops the file into another app, right-click for more).
+ */
 export function RecentRow({
   items,
+  files = [],
   launchingId,
   onLaunch,
-  onContext
+  onContext,
+  onFileContext
 }: {
   items: LaunchItem[]
+  files?: FileEntry[]
   launchingId?: string | null
   onLaunch: (item: LaunchItem) => void
   onContext: (item: LaunchItem, x: number, y: number) => void
+  onFileContext?: (file: FileEntry, x: number, y: number) => void
 }): React.JSX.Element {
   const running = useContext(RunningIds)
   return (
@@ -102,6 +112,7 @@ export function RecentRow({
             transition={{ duration: 0.25, delay: Math.min(i, 8) * 0.03, ease: [0.2, 0.8, 0.2, 1] }}
             whileTap={{ scale: 0.95 }}
             className={`recent-chip spot ${item.id === launchingId ? 'launching' : ''}`}
+            data-nav=""
             title={item.name}
             onClick={() => onLaunch(item)}
             onContextMenu={(e) => {
@@ -117,11 +128,46 @@ export function RecentRow({
           </motion.button>
         ))}
       </div>
+      {files.length > 0 && (
+        <div className={`-m-1 flex max-h-[46px] flex-wrap gap-2 overflow-hidden p-1 ${items.length ? 'mt-1.5' : ''}`}>
+          {files.map((f, i) => (
+            <motion.button
+              key={f.id}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.25, delay: Math.min(i, 8) * 0.03 + 0.1, ease: [0.2, 0.8, 0.2, 1] }}
+              className="recent-chip recent-file spot"
+              data-nav=""
+              draggable
+              title={`${f.name}\nOpened ${new Date(f.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} · drag into another app`}
+              onDragStart={(e) => {
+                // Windows takes over: a real file drag that Discord, browsers and Explorer accept.
+                e.preventDefault()
+                window.api.dragFile(f.id)
+              }}
+              onClick={() => void window.api.openFile(f.id)}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                onFileContext?.(f, e.clientX, e.clientY)
+              }}
+            >
+              {f.icon ? (
+                <img src={f.icon} alt="" className="h-5 w-5 shrink-0" draggable={false} />
+              ) : (
+                <FileText size={17} className="shrink-0 text-ink-dim" />
+              )}
+              <span className="max-w-[180px] truncate">{f.name}</span>
+            </motion.button>
+          ))}
+        </div>
+      )}
     </motion.section>
   )
 }
 
 const SMART_ICONS: Record<SmartAction['type'], LucideIcon> = {
+  event: AlarmClock,
+  shortcuts: Keyboard,
   settings: Settings,
   edit: LayoutGrid,
   dock: PanelBottom,

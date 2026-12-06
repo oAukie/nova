@@ -1,7 +1,7 @@
 // Game events widget: countdowns to moments in games you don't want to miss (a live event, a weekly reset), and the
 // dialog that adds or edits them. Main sends the Windows notifications (src/main/events.ts); this shows and edits.
 import { useEffect, useMemo, useState } from 'react'
-import { BellRing, CalendarClock, Pencil, Play, Plus, Repeat, Trash2 } from 'lucide-react'
+import { AlarmClock, BellRing, CalendarClock, Pencil, Play, Plus, Repeat, Timer, Trash2 } from 'lucide-react'
 import type { GameEvent, LaunchItem } from '@shared/types'
 import { countdownLabel, EVENT_HEADS_UP, nextStart, onceAt } from '@shared/events'
 import { daysLabel } from '@shared/schedule'
@@ -43,6 +43,10 @@ interface Draft {
   days: number[]
   headsUp: number
   itemId: string
+  /** A reminder or timer from search (2.3) stays one when edited. */
+  reminder?: GameEvent['reminder']
+  /** The saved start, seconds included (timers): kept when the date and time aren't changed. */
+  origAt?: string
 }
 
 function newDraft(now: number): Draft {
@@ -70,10 +74,11 @@ function draftOf(ev: GameEvent, now: number): Draft {
     name: ev.name,
     kind: ev.when.kind,
     ...(ev.when.kind === 'once'
-      ? { date: ev.when.at.slice(0, 10), time: ev.when.at.slice(11) }
+      ? { date: ev.when.at.slice(0, 10), time: ev.when.at.slice(11, 16), origAt: ev.when.at }
       : { days: ev.when.days, time: ev.when.time.padStart(5, '0') }),
     headsUp: ev.headsUp,
-    itemId: ev.itemId ?? ''
+    itemId: ev.itemId ?? '',
+    reminder: ev.reminder
   }
 }
 
@@ -85,13 +90,15 @@ function eventOf(d: Draft, now: number): GameEvent | string {
     id: d.id,
     name: d.name.trim().slice(0, 60),
     headsUp: d.headsUp,
-    ...(d.itemId ? { itemId: d.itemId } : {})
+    ...(d.itemId ? { itemId: d.itemId } : {}),
+    ...(d.reminder ? { reminder: d.reminder } : {})
   }
   if (d.kind === 'weekly') {
     if (!d.days.length) return 'Pick at least one day.'
     return { ...base, when: { kind: 'weekly', days: d.days, time: d.time } }
   }
-  const at = `${d.date}T${d.time}`
+  const typed = `${d.date}T${d.time}`
+  const at = d.origAt?.startsWith(typed) ? d.origAt : typed
   const t = onceAt(at)
   if (!Number.isFinite(t)) return 'Pick a date.'
   if (t <= now) return 'That time has already passed.'
@@ -126,6 +133,8 @@ function whenText(
 
 interface Props {
   events: GameEvent[]
+  /** Work Mode: only reminders and timers stay (game events step aside, like the games). */
+  work?: boolean
   /** Pinned game tiles (every profile): the picker, the covers, and Play. */
   games: LaunchItem[]
   onSave: (event: GameEvent) => void
@@ -134,12 +143,14 @@ interface Props {
 }
 
 export function EventsWidget({
-  events,
+  events: allEvents,
+  work = false,
   games,
   onSave,
   onRemove,
   onPlay
-}: Props): React.JSX.Element {
+}: Props): React.JSX.Element | null {
+  const events = useMemo(() => (work ? allEvents.filter((e) => e.reminder) : allEvents), [allEvents, work])
   const now = useNow()
   const { hourCycle } = useClock()
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -168,14 +179,18 @@ export function EventsWidget({
     </button>
   )
 
+  // In Work Mode the widget only shows up for reminders.
+  if (work && !events.length && !draft) return null
+
   return (
     <div id="widget-events">
-      <Card title="Game events" aside={add}>
+      <Card title="Events & reminders" aside={add}>
         {rows.length === 0 ? (
           <div className="flex flex-col items-start gap-3">
             <p className="text-[12.5px] leading-relaxed text-ink-faint">
               Count down to a live event or a weekly reset. Nova sends a Windows notification when
-              it starts, and a heads-up before if you like.
+              it starts, and a heads-up before if you like. Or type “remind me in 20 min to …” or
+              “timer 5m” in search.
             </p>
             <button className="btn" onClick={() => setDraft(newDraft(now))}>
               <Plus size={14} /> Add event
@@ -206,7 +221,13 @@ export function EventsWidget({
                     <ItemIcon item={game} size={30} />
                   ) : (
                     <span className="event-glyph">
-                      <CalendarClock size={15} />
+                      {ev.reminder === 'timer' ? (
+                        <Timer size={15} />
+                      ) : ev.reminder ? (
+                        <AlarmClock size={15} />
+                      ) : (
+                        <CalendarClock size={15} />
+                      )}
                     </span>
                   )}
                   <div className="min-w-0 flex-1">
@@ -320,7 +341,15 @@ function EventDialog({
   return (
     <Modal
       open={!!draft}
-      title={d?.isNew === false ? 'Edit game event' : 'New game event'}
+      title={
+        d?.isNew === false
+          ? d.reminder === 'timer'
+            ? 'Edit timer'
+            : d.reminder
+              ? 'Edit reminder'
+              : 'Edit game event'
+          : 'New game event'
+      }
       onClose={onClose}
       width={460}
       footer={

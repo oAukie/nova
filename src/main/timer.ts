@@ -39,6 +39,12 @@ const fmt = (ms: number): string => {
 }
 
 let onConfigChange: (() => void) | null = null
+let runningNow = false
+
+/** A focus or break period is counting down (closing Nova would lose its notification). */
+export function timerRunning(): boolean {
+  return runningNow
+}
 
 /** After a config save: an idle timer picks up a new preset right away (a running one keeps its period). */
 export function refreshTimer(): void {
@@ -61,6 +67,7 @@ export function initTimer(): void {
     state.running && state.endsAt ? state.endsAt - Date.now() : state.remainingMs
 
   const push = (finished?: TimerState['finished']): void => {
+    runningNow = state.running
     broadcast('timer:update', finished ? { ...state, finished } : state)
     const label = state.phase === 'focus' ? 'Focus' : state.phase === 'idle' ? '' : 'Break'
     setTrayStatus(label ? `${label} ${fmt(left())}${state.running ? '' : ' (paused)'}` : null)

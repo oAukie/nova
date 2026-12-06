@@ -7,6 +7,7 @@ import {
   app,
   BrowserWindow,
   globalShortcut,
+  ipcMain,
   Menu,
   nativeImage,
   Tray,
@@ -15,11 +16,17 @@ import {
 import { execFile } from 'child_process'
 import type { AppInfo, Settings } from '@shared/types'
 import { SOLID_BG, withDefaults, type FullSettings } from '@shared/settings'
-import { getConfig, paths } from './store'
+import { configWritten, getConfig, paths } from './store'
 import { switchProfile } from './profiles'
 import { setAutoUpdate } from './updater'
 import { setMediaSource } from './media'
 import { setQuitReason } from './health'
+import { timerRunning } from './timer'
+import { quickHotkeyState } from './quick'
+import { tileHotkeysTaken } from './hotkeys'
+import { isNovaSender } from './windows'
+import { QUIET } from './dev'
+import { log } from './log'
 import trayIcon from '../../resources/tray.png?asset'
 
 let win: BrowserWindow | null = null
@@ -28,10 +35,20 @@ let tray: Tray | null = null
 let registeredHotkey = ''
 let hotkeyOk = true
 let quitting = false
+/** Windows is signing out / shutting down: never hold the window open then. */
+let sessionEnding = false
+/** The close-ask was answered with "quit": let the next close through. */
+let closeForReal = false
+let askFallback: ReturnType<typeof setTimeout> | undefined
 
 /** Bring Nova to the front, restoring it from minimized or the tray. */
 export function showWindow(): void {
   if (!win || win.isDestroyed()) return
+  if (QUIET) {
+    // Dev testing while the user plays: bring it up without taking focus.
+    if (win.isMinimized() || !win.isVisible()) win.showInactive()
+    return
+  }
   if (win.isMinimized()) win.restore()
   if (!win.isVisible()) win.show()
   win.focus()
@@ -111,7 +128,10 @@ function ensureTray(on: boolean): void {
     tray.destroy()
     tray = null
     // Without a tray there'd be no way back to a hidden window.
-    if (win && !win.isDestroyed() && !win.isVisible()) win.show()
+    if (win && !win.isDestroyed() && !win.isVisible()) {
+      if (QUIET) win.showInactive()
+      else win.show()
+    }
   }
 }
 
@@ -163,17 +183,73 @@ export function applySettings(settings: Settings): void {
   setMediaSource(current.mediaSource)
 }
 
+/**
+ * Something only works while Nova is running: game events / reminders, the game-time reminder, the gaming profile
+ * switch, a profile schedule, or a focus timer that's counting down. Closing the window would quietly stop it.
+ */
+function backgroundDuties(): string[] {
+  const config = getConfig()
+  const duties: string[] = []
+  if (config.events?.length) duties.push('events')
+  if (current.gameLimitMin > 0) duties.push('game-time reminder')
+  if (current.gamingProfile) duties.push('gaming profile')
+  if (config.profiles.some((p) => p.schedule?.on)) duties.push('schedule')
+  if (timerRunning()) duties.push('focus timer')
+  return duties
+}
+
 export function initBehavior(window: BrowserWindow, settings: Settings): void {
   win = window
   app.on('before-quit', () => {
     quitting = true
   })
   app.on('will-quit', () => globalShortcut.unregisterAll())
+  win.on('query-session-end', () => {
+    sessionEnding = true
+  })
+  win.on('session-end', () => {
+    sessionEnding = true
+  })
   // Close-to-tray: the window's ✕ hides Nova; "Quit Nova" in the tray menu really quits.
+  // Without it, the first close while Nova has background work asks once (2.3): keep it in the tray, or quit.
   win.on('close', (e) => {
-    if (current.closeToTray && !quitting) {
+    if (quitting || sessionEnding || closeForReal) return
+    if (current.closeToTray) {
       e.preventDefault()
       win?.hide()
+      return
+    }
+    if (current.closeAsked) return
+    const duties = backgroundDuties()
+    if (!duties.length) return
+    e.preventDefault()
+    log('close: asking about the tray, because of', duties.join(', '))
+    if (win?.isMinimized()) win.restore()
+    win?.webContents.send('close:ask')
+    // A page that can't answer (crashed, still starting) must not trap the window open.
+    clearTimeout(askFallback)
+    askFallback = setTimeout(() => {
+      log('close: the page did not answer, closing')
+      closeForReal = true
+      win?.close()
+    }, 1500)
+  })
+  ipcMain.on('close:ack', (e) => {
+    if (isNovaSender(e.sender)) clearTimeout(askFallback)
+  })
+  // The page saved the answer in Settings (closeAsked + closeToTray) before sending it here.
+  ipcMain.on('close:choice', (e, choice: unknown) => {
+    if (!isNovaSender(e.sender) || !win || win.isDestroyed()) return
+    clearTimeout(askFallback)
+    if (choice === 'tray') {
+      ensureTray(true)
+      win.hide()
+    } else if (choice === 'quit') {
+      // Let the answer reach the disk first, so Nova doesn't ask again next time.
+      void configWritten().then(() => {
+        closeForReal = true
+        if (win && !win.isDestroyed()) win.close()
+      })
     }
   })
   applySettings(settings)
@@ -207,6 +283,8 @@ export async function appInfo(): Promise<AppInfo> {
     packaged: app.isPackaged,
     hotkey: registeredHotkey,
     hotkeyOk,
+    ...quickHotkeyState(),
+    tileHotkeysTaken: tileHotkeysTaken(),
     loginItem: app.isPackaged ? app.getLoginItemSettings().openAtLogin : null,
     dataPath: paths.root,
     windows24h: await windows24h()

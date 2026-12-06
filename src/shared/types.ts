@@ -53,6 +53,8 @@ export interface LaunchItem {
   steps?: GroupStep[]
   /** The user's own Work Mode choice for this tile; unset = Nova decides (src/shared/workMode.ts). */
   workMode?: 'show' | 'hide'
+  /** A global shortcut that opens this tile from anywhere (Electron accelerator, e.g. 'Control+Alt+1'). */
+  hotkey?: string
 }
 
 export interface Section {
@@ -149,9 +151,24 @@ export interface Settings {
   showEvents?: boolean
   /** Remind once a day when today's game time passes this many minutes (0 = off). See GAME_LIMITS. */
   gameLimitMin?: number
+  /** Global shortcut for the Quick bar (a small search that opens anywhere); '' = off. See QUICK_HOTKEY_CHOICES. */
+  quickHotkey?: string
+  /** "Jump back in" also lists the files you opened lately (Windows' own Recent list, read-only). */
+  showRecentFiles?: boolean
+  /** A small snapshot of the layout and notes once a day (backups folder, newest 7 kept). */
+  autoBackup?: boolean
+  /** Also keep a full backup (with icons) in this folder, e.g. one OneDrive syncs; '' = off. Newest 3 kept. */
+  backupFolder?: string
+  /** The one-time "keep Nova in the tray so reminders still go off?" question was answered. */
+  closeAsked?: boolean
+  /** The newest version whose "What's new" card was shown (or skipped on a fresh install). */
+  seenVersion?: string
 }
 
-/** When a game event happens: once (local 'YYYY-MM-DDTHH:MM'), or every week on some days (0 = Sunday) at 'HH:MM'. */
+/**
+ * When a game event happens: once (local 'YYYY-MM-DDTHH:MM', or 'YYYY-MM-DDTHH:MM:SS' for timers), or every week on
+ * some days (0 = Sunday) at 'HH:MM'.
+ */
 export type EventWhen =
   { kind: 'once'; at: string } | { kind: 'weekly'; days: number[]; time: string }
 
@@ -164,6 +181,38 @@ export interface GameEvent {
   headsUp: number
   /** A pinned game tile (any profile): its cover in the widget, and Play. */
   itemId?: string
+  /**
+   * Made from search ("remind me in 20 min to …", "timer 5m"): the notification says "Reminder" / "Time's up" instead
+   * of "Starting now", it stays visible in Work Mode, and it's removed soon after it goes off.
+   */
+  reminder?: 'note' | 'timer'
+}
+
+/** Things the Quick bar (or another window) asks the hub to do: open a screen, or change something it owns. */
+export type HubCommand =
+  | { type: 'settings' }
+  | { type: 'edit' }
+  | { type: 'screen-time' }
+  | { type: 'shortcuts' }
+  | { type: 'work-mode'; on: boolean }
+  | { type: 'focus'; preset: '25/5' | '50/10' | '90/15' }
+
+/** A file or folder Nova shows (a folder tile's peek, recent files). Main keeps the path; the page gets an id. */
+export interface FileEntry {
+  id: string
+  name: string
+  isDir: boolean
+  /** Last changed (peek) or last opened (recent files), epoch ms. */
+  at: number
+  /** Windows' icon for it, as a data: URL. */
+  icon?: string
+}
+
+/** One automatic backup in Nova's backups folder. */
+export interface BackupSnapshot {
+  file: string
+  /** When it was written (epoch ms). */
+  at: number
 }
 
 /** A layout profile (e.g. Work, Gaming). */
@@ -241,6 +290,11 @@ export interface AppInfo {
   dataPath: string
   /** Windows' own time format (Settings → Time & language) is 24-hour; null when it couldn't be read. */
   windows24h: boolean | null
+  /** The Quick bar's shortcut as registered ('' if none), and false when another app already uses it. */
+  quickHotkey: string
+  quickHotkeyOk: boolean
+  /** Tile shortcuts that couldn't be registered (another app, or another Nova shortcut, uses them). */
+  tileHotkeysTaken: string[]
 }
 
 export interface NovaConfig {
@@ -572,4 +626,39 @@ export interface NovaApi {
   dockMenu(id?: string): void
   /** Dock page only: bring the main Nova window forward. */
   showMain(): void
+
+  /** Quick bar page only: hide the bar (Esc, after opening something). */
+  quickHide(): void
+  /** Quick bar page only: its content height, so the window fits it. */
+  quickFit(height: number): void
+  /** Quick bar page only: the bar was just shown (start fresh, focus the box). Returns an unsubscribe. */
+  onQuickShown(callback: () => void): () => void
+  /** Ask the hub to do something (main shows the hub and passes it on). */
+  hubCommand(command: HubCommand): void
+  /** Hub page only: commands from the Quick bar or a jump list entry. Returns an unsubscribe. */
+  onHubCommand(callback: (command: HubCommand) => void): () => void
+  /** Adds a game event / reminder (main saves it and tells every window). */
+  addEvent(event: Omit<GameEvent, 'id'>): Promise<boolean>
+  /** Hub page only: a tile was opened somewhere else (dock, Quick bar, its shortcut), so its counts can go up. */
+  onItemLaunched(callback: (launch: { id: string; newTarget?: string }) => void): () => void
+  /** Whether a shortcut could be used: 'ok', 'taken' (another app has it), or 'invalid'. Registers nothing. */
+  testHotkey(accelerator: string): Promise<'ok' | 'taken' | 'invalid'>
+  /** A folder tile's newest files and folders (null when the tile isn't a folder). */
+  peekFolder(itemId: string): Promise<FileEntry[] | null>
+  /** Files opened lately (Windows' Recent list), newest first. */
+  recentFiles(): Promise<FileEntry[]>
+  openFile(id: string): Promise<boolean>
+  revealFile(id: string): void
+  /** Start dragging the file out of Nova (into another app). Call from a dragstart handler. */
+  dragFile(id: string): void
+  /** Hub page only: the window's close button was pressed and Nova would stop reminders: ask once. */
+  onCloseAsk(callback: () => void): () => void
+  /** The answer: keep Nova in the tray, or quit (both are remembered). */
+  closeChoice(choice: 'tray' | 'quit'): void
+  /** Automatic backups, newest first. */
+  listBackups(): Promise<BackupSnapshot[]>
+  /** Read an automatic backup for restoring (then backupApplyRestore). */
+  chooseSnapshot(file: string): Promise<BackupSummary | null>
+  /** Pick the folder for the extra full backup copy. */
+  pickBackupFolder(): Promise<string | null>
 }

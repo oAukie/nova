@@ -4,9 +4,10 @@
 #   -Secondary  first moves the window onto the non-primary monitor (keeps tests off the user's main screen)
 #   -Activate   focuses the window first (only needed for the Glass background; it briefly steals focus)
 #   -Installed  targets the installed Nova instead. Avoid: it's the user's own window.
+#   -ProcessId  picks one Nova when several dev/test copies run (the [pid] in its logs/main.log lines).
 # -WaitMs: how long the window stays on top before the grab. A window that was covered needs a few seconds before
 # Chromium notices it's visible again and repaints (until then the grab shows its last frame).
-param([string]$Out, [string]$Title = 'Nova', [switch]$Activate, [switch]$Secondary, [switch]$Installed, [int]$WaitMs = 1200)
+param([string]$Out, [string]$Title = 'Nova', [switch]$Activate, [switch]$Secondary, [switch]$Installed, [int]$WaitMs = 1200, [int]$ProcessId = 0)
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System;
@@ -50,7 +51,7 @@ public static class W {
 '@
 [W]::SetProcessDpiAwarenessContext([IntPtr](-4)) | Out-Null   # per-monitor aware: real pixels on every screen
 $names = if ($Installed) { @('Nova') } else { @('electron') }
-$p = Get-Process | Where-Object { $_.MainWindowTitle -eq $Title -and $_.ProcessName -in $names } | Select-Object -First 1
+$p = Get-Process | Where-Object { $_.MainWindowTitle -eq $Title -and $_.ProcessName -in $names -and ($ProcessId -eq 0 -or $_.Id -eq $ProcessId) } | Select-Object -First 1
 if (-not $p) { throw "No $($names -join '/') window titled $Title" }
 $h = $p.MainWindowHandle
 [W]::ShowWindow($h, 9) | Out-Null   # restore if minimized/maximized

@@ -46,7 +46,46 @@ export const DEFAULT_SETTINGS: FullSettings = {
   clockHours: 'auto',
   clockSeconds: false,
   showEvents: true,
-  gameLimitMin: 0
+  gameLimitMin: 0,
+  quickHotkey: 'Control+Alt+K',
+  showRecentFiles: true,
+  autoBackup: true,
+  backupFolder: '',
+  closeAsked: false,
+  seenVersion: ''
+}
+
+/** Shortcuts offered for the Quick bar (Electron accelerators). '' = off. */
+export const QUICK_HOTKEY_CHOICES: { label: string; value: string }[] = [
+  { label: 'Off', value: '' },
+  { label: 'Ctrl + Alt + K', value: 'Control+Alt+K' },
+  { label: 'Ctrl + Alt + Space', value: 'Control+Alt+Space' },
+  { label: 'Alt + Shift + Space', value: 'Alt+Shift+Space' },
+  { label: 'Ctrl + Shift + Space', value: 'Control+Shift+Space' },
+  { label: 'Ctrl + Alt + F', value: 'Control+Alt+F' }
+]
+
+const HOTKEY_KEY = /^(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4]))$/
+
+/**
+ * A tile's own shortcut: Ctrl and/or Alt (plus Shift if you like) and a letter, digit or F-key, written as an
+ * Electron accelerator ('Control+Alt+1'). Anything else (a bare key, the Windows key, odd spellings) is refused, so a
+ * tile can never take over normal typing. Returns the tidy form or undefined.
+ */
+export function cleanHotkey(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.length > 40) return undefined
+  const parts = raw.split('+')
+  const key = parts.pop() ?? ''
+  const mods = new Set(parts)
+  if (mods.size !== parts.length || !HOTKEY_KEY.test(key)) return undefined
+  if (![...mods].every((m) => m === 'Control' || m === 'Alt' || m === 'Shift')) return undefined
+  if (!mods.has('Control') && !mods.has('Alt')) return undefined
+  return [...['Control', 'Alt', 'Shift'].filter((m) => mods.has(m)), key].join('+')
+}
+
+/** "Control+Alt+1" → "Ctrl + Alt + 1". */
+export function hotkeyLabel(accelerator: string): string {
+  return accelerator.replace(/Control/g, 'Ctrl').split('+').join(' + ')
 }
 
 /** Game-time reminder choices, in minutes (0 = off). */
@@ -135,7 +174,10 @@ export function cleanSettings(raw: unknown): Settings {
     'dockWhenMinimized',
     'workDuringFocus',
     'clockSeconds',
-    'showEvents'
+    'showEvents',
+    'showRecentFiles',
+    'autoBackup',
+    'closeAsked'
   ] as const) {
     if (typeof s[key] === 'boolean') out[key] = s[key] as boolean
   }
@@ -165,6 +207,12 @@ export function cleanSettings(raw: unknown): Settings {
     out.searchEngine = s.searchEngine
   if (typeof s.dockHotkey === 'string' && DOCK_HOTKEY_CHOICES.some((c) => c.value === s.dockHotkey))
     out.dockHotkey = s.dockHotkey
+  if (typeof s.quickHotkey === 'string' && QUICK_HOTKEY_CHOICES.some((c) => c.value === s.quickHotkey))
+    out.quickHotkey = s.quickHotkey
+  if (typeof s.seenVersion === 'string' && /^(\d{1,4}\.\d{1,4}\.\d{1,4})?$/.test(s.seenVersion))
+    out.seenVersion = s.seenVersion
+  if (typeof s.backupFolder === 'string' && (s.backupFolder === '' || ABS_PATH.test(s.backupFolder)))
+    out.backupFolder = s.backupFolder
   if (typeof s.gamingProfile === 'string' && (s.gamingProfile === '' || ID.test(s.gamingProfile)))
     out.gamingProfile = s.gamingProfile
   const ids = (v: unknown, max: number): string[] | undefined =>

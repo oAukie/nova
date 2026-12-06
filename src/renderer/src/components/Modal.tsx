@@ -13,16 +13,19 @@ interface ModalProps {
 
 /** Glass dialog centered over a dimmed backdrop. Esc or a backdrop click closes it. */
 export function Modal({ open, title, onClose, width = 560, children, footer }: ModalProps): React.JSX.Element {
-  // While the backdrop fades out it must not swallow clicks meant for the app underneath.
+  // While the backdrop fades out it must not swallow clicks meant for the app underneath. Reopened before the fade
+  // ends, the same element comes back, so it has to take clicks again.
   const backdrop = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!open && backdrop.current) backdrop.current.style.pointerEvents = 'none'
+    if (backdrop.current) backdrop.current.style.pointerEvents = open ? '' : 'none'
   }, [open])
 
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
+      // A field that is recording a shortcut uses Esc itself (to cancel).
+      const capturing = (e.target as HTMLElement | null)?.closest?.('[data-keycapture="true"]')
+      if (e.key === 'Escape' && !capturing) {
         e.stopPropagation()
         onClose()
       }

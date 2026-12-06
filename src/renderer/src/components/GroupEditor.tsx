@@ -10,6 +10,8 @@ import { GROUP_DELAYS, GROUP_MAX_STEPS } from '@shared/settings'
 import { COLOR_PRESETS, GLYPHS, colorsFor, nameFromUrl, normalizeUrl } from '../lib/visuals'
 import { newId } from '../state/useNova'
 import { ItemIcon } from './ItemIcon'
+import { ShortcutRecorder } from './ShortcutRecorder'
+import type { ShortcutScope } from '../lib/shortcuts'
 import { Modal } from './Modal'
 
 export interface GroupDraft {
@@ -17,6 +19,8 @@ export interface GroupDraft {
   glyph?: string
   colors?: [string, string]
   steps: GroupStep[]
+  /** Its own global shortcut (2.3). */
+  hotkey?: string
 }
 
 type StepSource = Pick<LaunchItem, 'name' | 'kind' | 'target' | 'icon' | 'glyph' | 'colors' | 'cover' | 'startMenuName'>
@@ -47,6 +51,7 @@ export function GroupEditor({
   initial,
   tiles,
   saveLabel,
+  shortcut,
   onSave,
   onCancel
 }: {
@@ -54,6 +59,8 @@ export function GroupEditor({
   /** Every tile the user has (all profiles), offered as steps. */
   tiles: LaunchItem[]
   saveLabel: string
+  /** Editing a saved group: its shortcut field (the group's id, and what's taken already). */
+  shortcut?: { itemId: string; scope: ShortcutScope }
   onSave: (draft: GroupDraft) => void
   onCancel: () => void
 }): React.JSX.Element {
@@ -103,6 +110,17 @@ export function GroupEditor({
           />
         </label>
       </div>
+
+      {shortcut && (
+        <div className="mt-3">
+          <ShortcutRecorder
+            value={draft.hotkey}
+            itemId={shortcut.itemId}
+            scope={shortcut.scope}
+            onChange={(hotkey) => set({ hotkey })}
+          />
+        </div>
+      )}
 
       {iconOpen && (
         <div className="mt-3 rounded-xl bg-white/[0.04] p-2.5">
@@ -385,11 +403,13 @@ function StepPicker({
 export function GroupDialog({
   item,
   tiles,
+  shortcuts,
   onSave,
   onClose
 }: {
   item: LaunchItem | null
   tiles: LaunchItem[]
+  shortcuts: ShortcutScope
   onSave: (id: string, draft: GroupDraft) => void
   onClose: () => void
 }): React.JSX.Element {
@@ -402,9 +422,16 @@ export function GroupDialog({
       {shown && (
         <GroupEditor
           key={shown.id}
-          initial={{ name: shown.name, glyph: shown.glyph, colors: shown.colors, steps: shown.steps ?? [] }}
+          initial={{
+            name: shown.name,
+            glyph: shown.glyph,
+            colors: shown.colors,
+            steps: shown.steps ?? [],
+            hotkey: shown.hotkey
+          }}
           tiles={tiles}
           saveLabel="Save"
+          shortcut={{ itemId: shown.id, scope: shortcuts }}
           onSave={(draft) => {
             onSave(shown.id, draft)
             onClose()

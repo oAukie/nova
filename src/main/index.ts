@@ -5,6 +5,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { getConfig, loadConfig, onConfigSaved } from './store'
 import { SOLID_BG, withDefaults } from '@shared/settings'
+import type { Settings } from '@shared/types'
 import { handleIconProtocol, pruneBackgrounds, registerIconScheme } from './icons'
 import { registerIpc } from './ipc'
 import { scanStartApps } from './scanners/apps'
@@ -23,6 +24,17 @@ import { initTimer, refreshTimer } from './timer'
 import { QUIET } from './dev'
 import { log } from './log'
 import { initHealth, setQuitReason } from './health'
+import { applyQuickSettings, destroyQuick, initQuick } from './quick'
+import { applyTileHotkeys, initHotkeys } from './hotkeys'
+import { initFiles } from './files'
+import { backupSoon, initAutoBackup } from './backup'
+import { handleArgs, refreshJumpList } from './jumplist'
+
+/** Nova's own shortcuts (hub, dock, Quick bar): a tile can't take one of these. */
+const reservedHotkeys = (settings: Settings | undefined): string[] => {
+  const s = withDefaults(settings ?? {})
+  return [s.hotkey, s.dockHotkey, s.quickHotkey].filter(Boolean)
+}
 
 // Data folder: %APPDATA%\Nova for the installed app, %APPDATA%\Nova Dev when running from source.
 // Keeping them apart lets `npm run dev` run next to the installed Nova (each gets its own one-instance
@@ -67,7 +79,10 @@ if (!isPrimary) {
   app.quit()
 } else {
   initHealth()
-  app.on('second-instance', () => showWindow())
+  // A jump list entry (--launch=<id>, --quick, --dock) does its thing; a plain second launch shows Nova.
+  app.on('second-instance', (_e, argv) => {
+    if (!handleArgs(argv)) showWindow()
+  })
   registerIconScheme()
 }
 
@@ -121,6 +136,8 @@ function createWindow(): BrowserWindow {
     mainWindow.show()
   })
 
+  // Nova's other windows (dock, Quick bar) mustn't keep it running once the hub is really closed.
+  mainWindow.on('closed', destroyQuick)
   trackWindowState(mainWindow)
   registerWindow('main', mainWindow)
   setupStats(mainWindow)
@@ -160,11 +177,27 @@ if (isPrimary) {
     initCaptures()
     initSchedule()
     initEvents()
+    initQuick()
+    initHotkeys()
+    initFiles()
+    initAutoBackup()
+    applyTileHotkeys(reservedHotkeys(getConfig().settings))
+    refreshJumpList()
+    // Started from a jump list entry while Nova wasn't running: do that too.
+    handleArgs(process.argv)
 
     // Every config change (the UI, a profile switch, a restore) re-applies what depends on it.
     onConfigSaved((prev, next) => {
+      const reserved = reservedHotkeys(next.settings)
+      applyTileHotkeys(reserved) // first let go of a tile shortcut Nova itself now wants…
       applySettings(next.settings) // hotkeys / tray / start-at-login follow the settings
       applyDockSettings(withDefaults(next.settings)) // the dock's shortcut
+      applyQuickSettings(withDefaults(next.settings)) // the Quick bar's shortcut
+      applyTileHotkeys(reserved) // …then claim the ones Nova just let go of
+      refreshJumpList() // most used tiles, names
+      const backups = (c: typeof next | null): string =>
+        JSON.stringify([c?.settings?.autoBackup, c?.settings?.backupFolder])
+      if (prev && backups(prev) !== backups(next)) backupSoon() // switched on, or a new folder picked
       refreshActivity() // re-match tiles (a new one may already be running), tracking on/off
       refreshTimer() // an idle timer shows a new preset's length
       checkSchedule() // a schedule that was just set may already cover the current time
