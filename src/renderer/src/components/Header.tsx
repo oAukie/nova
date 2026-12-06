@@ -45,7 +45,13 @@ function useNow(everySecond: boolean): Date {
   return now
 }
 
-function Clock({ name }: { name?: string }): React.JSX.Element {
+function Clock({
+  name,
+  onMenu
+}: {
+  name?: string
+  onMenu?: (x: number, y: number) => void
+}): React.JSX.Element {
   const format = useClock()
   const now = useNow(format.seconds)
   const { time, seconds, period } = clockParts(now, format)
@@ -57,8 +63,14 @@ function Clock({ name }: { name?: string }): React.JSX.Element {
   const greeting = greetingFor(now.getHours())
 
   return (
-    <div>
-      <div className="flex items-baseline gap-2 font-display">
+    <div
+      onContextMenu={(e) => {
+        if (!onMenu) return
+        e.preventDefault()
+        onMenu(e.clientX, e.clientY)
+      }}
+    >
+      <div className="flex items-baseline gap-2 font-display" title="Right-click for clock options">
         <span className="text-[68px] font-light leading-none tracking-tight tabular-nums">
           <RollingText text={time} />
         </span>
@@ -155,14 +167,16 @@ function SearchBar({
 
 interface HeaderProps extends SearchProps {
   name?: string
+  /** Right-click on the clock (seconds, 12/24-hour). */
+  onClockMenu?: (x: number, y: number) => void
   /** The now-playing card above the search box. */
   media: NowPlayingPrefs
 }
 
-export function Header({ name, media, ...search }: HeaderProps): React.JSX.Element {
+export function Header({ name, media, onClockMenu, ...search }: HeaderProps): React.JSX.Element {
   return (
     <header className="flex shrink-0 items-end justify-between gap-8 px-10 pb-7 pt-3">
-      <Clock name={name} />
+      <Clock name={name} onMenu={onClockMenu} />
       <div className="flex w-[440px] max-w-full flex-col items-end gap-3">
         <NowPlaying prefs={media} />
         <SearchBar {...search} />

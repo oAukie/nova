@@ -118,6 +118,7 @@ export function QuickBar(): React.JSX.Element {
       profiles: config.profiles,
       activeProfile: config.activeProfile,
       workMode: !!activeProfileOf(config).workMode,
+      clockSeconds: settings.clockSeconds,
       groups: allItems(config).filter((i) => i.kind === 'group'),
       hasDock: true,
       hasScreenTime: settings.showScreenTime,
@@ -219,6 +220,10 @@ export function QuickBar(): React.JSX.Element {
       case 'work-mode':
         window.api.hubCommand(a)
         finish(a.on ? 'Work Mode on' : 'Work Mode off')
+        break
+      case 'clock-seconds':
+        window.api.hubCommand(a)
+        finish(a.on ? 'The clock shows seconds' : 'Seconds hidden')
         break
       default:
         // Settings, edit mode, screen time, the shortcut sheet: open in the hub (main hides this bar).

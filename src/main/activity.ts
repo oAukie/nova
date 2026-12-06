@@ -23,7 +23,7 @@ import type {
   SessionRecap,
   StartApp
 } from '@shared/types'
-import { gameKey } from '@shared/games'
+import { gameKey, libraryKeyOf } from '@shared/games'
 import { withDefaults } from '@shared/settings'
 import { allItems } from '@shared/profiles'
 import { getConfig, paths } from './store'
@@ -99,6 +99,10 @@ function matcherFor(
   const direct = /\.exe$/i.test(item.target) ? exeMatcher(item.target) : null
   if (direct) return direct
   if (item.kind === 'path') return null // folders and documents
+  // An Xbox / Riot game pinned from the Start menu: any process in its install folder.
+  const linked = libraryKeyOf(item.target, [...games.values()])
+  const linkedDir = linked ? games.get(linked)?.installDir : undefined
+  if (linkedDir) return folderMatcher(linkedDir)
   const a = apps.get(lower(item.target))
   if (a?.exe) return exeMatcher(a.exe)
   return packageMatcher(item.target)
@@ -228,6 +232,11 @@ const sameFullscreen = (a: Fullscreen, b: Fullscreen): boolean =>
 const fullscreenHooks = new Set<(fs: Fullscreen) => void>()
 
 /** After a config save: re-match tiles and maybe change how often the helper looks. */
+/** One game's play sessions, newest first (the game page's chart). */
+export function sessionsOf(key: string): { start: number; end: number }[] {
+  return data.sessions.filter((s) => s.key === key).map((s) => ({ start: s.start, end: s.end }))
+}
+
 export function refreshActivity(): void {
   refresh?.()
 }

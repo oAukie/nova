@@ -6,6 +6,7 @@ import { randomUUID } from 'crypto'
 import type {
   EventWhen,
   GameEvent,
+  GameMeta,
   GroupStep,
   LaunchItem,
   NovaConfig,
@@ -217,6 +218,24 @@ function normalizeProfiles(raw: unknown): ProfileMeta[] {
   return out.slice(0, 12)
 }
 
+const BACKLOG = new Set(['playing', 'next', 'finished', 'dropped'])
+const GAMES_MAX = 2000
+
+/** Per-game backlog status (2.4): known statuses and plausible keys only. */
+function normalizeGames(raw: unknown): Record<string, GameMeta> {
+  const out: Record<string, GameMeta> = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [key, v] of Object.entries(raw as Record<string, Partial<GameMeta>>).slice(0, GAMES_MAX)) {
+    if (!/^(steam|epic|xbox|riot):[\w.!-]{1,200}$/.test(key) || !v || typeof v !== 'object') continue
+    if (typeof v.status !== 'string' || !BACKLOG.has(v.status)) continue
+    out[key] = {
+      status: v.status,
+      ...(typeof v.statusAt === 'number' && Number.isFinite(v.statusAt) ? { statusAt: v.statusAt } : {})
+    }
+  }
+  return out
+}
+
 /** Accepts anything shaped roughly right (including the version 1 format); drops broken entries instead of failing. */
 export function normalizeConfig(raw: unknown): NovaConfig {
   const obj = (raw ?? {}) as Partial<NovaConfig>
@@ -227,13 +246,15 @@ export function normalizeConfig(raw: unknown): NovaConfig {
       ? obj.activeProfile
       : profiles[0].id
   const events = normalizeEvents(obj.events)
+  const games = normalizeGames(obj.games)
   return {
     version: 2,
     sections: normalizeSections(obj.sections),
     settings: cleanSettings(obj.settings),
     profiles: tidyProfiles(profiles, active),
     activeProfile: active,
-    ...(events.length ? { events } : {})
+    ...(events.length ? { events } : {}),
+    ...(Object.keys(games).length ? { games } : {})
   }
 }
 

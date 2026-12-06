@@ -32,14 +32,17 @@ import {
   Plus,
   Trash2,
   Trophy,
-  EyeOff
+  EyeOff,
+  Download
 } from 'lucide-react'
 import type { LaunchItem, Section } from '@shared/types'
+import { downloadLabel, SOURCE_NAMES } from '@shared/games'
 import { ItemIcon } from './ItemIcon'
 import { useGroupProgress } from '../state/groups'
 import { CoverArt } from './CoverArt'
 import { TileIconSize } from '../state/tileSize'
-import { RunningIds, useAchievements, useStatsLine } from '../state/board'
+import { RunningIds, useAchievements, useStatsLine, useTileGame } from '../state/board'
+import { backlogLabel } from '../lib/library'
 import { PeekContext } from '../state/peek'
 
 /* ---------------- tile faces (pure visuals) ---------------- */
@@ -88,7 +91,8 @@ function TileFace({ item }: { item: LaunchItem }): React.JSX.Element {
   )
 }
 
-const sourceLabel = { steam: 'Steam', epic: 'Epic', manual: 'PC' } as const
+const sourceLabel = (s: NonNullable<LaunchItem['source']>): string =>
+  s === 'manual' ? 'PC' : SOURCE_NAMES[s]
 
 function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
   // Real cover art already shows the title, so its label only appears on hover / when selected.
@@ -96,6 +100,7 @@ function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
   const running = useContext(RunningIds).has(item.id)
   const stats = useStatsLine(item)
   const ach = useAchievements(item)
+  const { download, status } = useTileGame(item)
   const complete = !!ach && ach.done >= ach.total
   return (
     <>
@@ -103,17 +108,28 @@ function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
       <div
         className={`${hasArt ? 'cover-reveal h-1/3 from-black/80 via-black/25' : 'h-2/3 from-black/85 via-black/30'} absolute inset-x-0 bottom-0 bg-gradient-to-t to-transparent`}
       />
-      {item.source && (
-        <span
-          className={`${hasArt ? 'cover-reveal' : ''} absolute left-2.5 top-2.5 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white/85 backdrop-blur-sm`}
-        >
-          {sourceLabel[item.source]}
+      {(item.source || status) && (
+        <span className={`${hasArt ? 'cover-reveal' : ''} absolute left-2.5 top-2.5 flex gap-1`}>
+          {item.source && <span className="cover-chip">{sourceLabel(item.source)}</span>}
+          {status && <span className="cover-chip cover-chip-status">{backlogLabel(status)}</span>}
         </span>
       )}
-      {running && (
+      {running ? (
         <span className="run-pill absolute right-2.5 top-2.5">
           <i /> Running
         </span>
+      ) : (
+        download && (
+          <span
+            className="dl-pill absolute right-2.5 top-2.5"
+            title="Steam isn’t done with this game yet"
+          >
+            <Download size={10} strokeWidth={2.6} /> {downloadLabel(download)}
+          </span>
+        )
+      )}
+      {download?.progress !== undefined && download.state !== 'queued' && (
+        <span className="dl-bar" style={{ ['--p' as string]: download.progress }} />
       )}
       <div
         className={`absolute inset-x-3 bottom-2.5 text-white drop-shadow ${hasArt ? 'cover-reveal' : ''}`}

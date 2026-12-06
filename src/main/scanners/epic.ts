@@ -22,6 +22,7 @@ interface EpicManifest {
   InstallLocation?: string
   bIsApplication?: boolean
   bIsIncompleteInstall?: boolean
+  InstallSize?: number
 }
 
 interface CatalogItem {
@@ -131,7 +132,8 @@ export async function scanEpic(): Promise<LibraryGame[]> {
         target: `com.epicgames.launcher://apps/${id}?action=launch&silent=true`,
         cover,
         icon: icons.get(join(m.InstallLocation, m.LaunchExecutable)),
-        installDir: m.InstallLocation
+        installDir: m.InstallLocation,
+        sizeBytes: typeof m.InstallSize === 'number' && m.InstallSize > 0 ? m.InstallSize : undefined
       }
     })
   )

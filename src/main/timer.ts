@@ -66,11 +66,17 @@ export function initTimer(): void {
   const left = (): number =>
     state.running && state.endsAt ? state.endsAt - Date.now() : state.remainingMs
 
+  const trayStatus = (): void => {
+    const label = state.phase === 'focus' ? 'Focus' : state.phase === 'idle' ? '' : 'Break'
+    setTrayStatus(label ? `${label} ${fmt(left())}${state.running ? '' : ' (paused)'}` : null)
+  }
+
+  /** A real change (start, pause, a new phase…). Pages count down from endsAt themselves, so the 1 s tick below only
+   *  refreshes the tray tooltip: broadcasting the same state every second re-rendered every window for nothing. */
   const push = (finished?: TimerState['finished']): void => {
     runningNow = state.running
     broadcast('timer:update', finished ? { ...state, finished } : state)
-    const label = state.phase === 'focus' ? 'Focus' : state.phase === 'idle' ? '' : 'Break'
-    setTrayStatus(label ? `${label} ${fmt(left())}${state.running ? '' : ' (paused)'}` : null)
+    trayStatus()
   }
 
   const notify = (title: string, body: string): void => {
@@ -82,7 +88,7 @@ export function initTimer(): void {
     if (state.running && !tick) {
       tick = setInterval(() => {
         if (state.running && state.endsAt && Date.now() >= state.endsAt) finish(true)
-        else push()
+        else trayStatus()
       }, 1000)
     } else if (!state.running && tick) {
       clearInterval(tick)

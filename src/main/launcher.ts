@@ -6,6 +6,9 @@ import { isAbsolute } from 'path'
 import type { GroupProgress, GroupStep, LaunchItem, LaunchResult } from '@shared/types'
 import { GROUP_MAX_STEPS } from '@shared/settings'
 import { scanStartApps } from './scanners/apps'
+import { scanGames } from './scanners/games'
+import { riotClient, riotLaunchArgs } from './scanners/riot'
+import { gameKey, parseNovaGame } from '@shared/games'
 import { DRY_LAUNCH } from './dev'
 import { broadcast } from './windows'
 import { log } from './log'
@@ -26,9 +29,37 @@ async function relink(item: LaunchItem): Promise<string | undefined> {
   return apps.find((a) => a.name === item.startMenuName)?.appId
 }
 
+/**
+ * Nova's own game targets (Xbox app, Riot Client games; see shared/games.ts). Only games main itself found in its
+ * library scan are opened, the way their own shortcuts open them.
+ */
+async function openNovaGame(target: string): Promise<LaunchResult> {
+  const parsed = parseNovaGame(target)
+  const key = gameKey(target)
+  const game = parsed && key ? (await scanGames()).find((g) => g.key === key) : undefined
+  if (!parsed || !game) return { ok: false, error: 'That game isn’t installed anymore.' }
+  if (DRY_LAUNCH) {
+    log('launch (dry): game', target)
+    return { ok: true }
+  }
+  if (parsed.source === 'xbox') {
+    // The scan's own AppID (PFN!AppId), never the text from the tile.
+    const appId = game.appIds?.find((a) => a.startsWith(`${game.key.slice(5)}!`))
+    if (!appId) return { ok: false, error: 'That game isn’t installed anymore.' }
+    openAppsFolderItem(appId)
+    return { ok: true }
+  }
+  const exe = await riotClient()
+  const args = riotLaunchArgs(parsed.id)
+  if (!exe || !args) return { ok: false, error: 'Riot Client isn’t installed.' }
+  spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false }).unref()
+  return { ok: true }
+}
+
 async function openTarget(target: string, kind: LaunchItem['kind']): Promise<LaunchResult> {
   if (kind === 'group') return { ok: false, error: 'A group can’t be opened as one target.' }
   if (BLOCKED_SCHEMES.test(target)) return { ok: false, error: 'That link type isn’t allowed.' }
+  if (/^nova-game:/i.test(target)) return openNovaGame(target)
   if (DRY_LAUNCH) {
     // Dev test mode: say what would open, open nothing.
     log('launch (dry):', kind, target)

@@ -17,6 +17,7 @@ import { initMedia } from './media'
 import { applyDockSettings, initDock } from './dock'
 import { initCaptures, refreshCaptures } from './captures'
 import { initActivity, refreshActivity } from './activity'
+import { initLibrary } from './library'
 import { checkSchedule, initSchedule } from './schedule'
 import { initEvents, planEvents } from './events'
 import { registerWindow } from './windows'
@@ -173,6 +174,7 @@ if (isPrimary) {
     initBehavior(win, getConfig().settings)
     initUpdater(win)
     initActivity()
+    initLibrary()
     initDock(win)
     initCaptures()
     initSchedule()

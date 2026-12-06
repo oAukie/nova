@@ -27,3 +27,9 @@ export const FAKE_GAME_DIR = dev ? (process.env.NOVA_FAKE_GAME ?? '') : ''
 
 /** NOVA_DRY_LAUNCH=1: tiles, groups and the dock log what they would open instead of opening it. */
 export const DRY_LAUNCH = dev && process.env.NOVA_DRY_LAUNCH === '1'
+
+/**
+ * NOVA_FAKE_DOWNLOADS=1: four Steam games (pinned ones first) pretend Steam is busy with them: "Update waiting", paused
+ * at 40%, downloading (moving), installing. Only what Nova shows changes; Steam's files are never touched.
+ */
+export const FAKE_DOWNLOADS = dev && process.env.NOVA_FAKE_DOWNLOADS === '1'

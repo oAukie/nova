@@ -99,6 +99,13 @@ const api: NovaApi = {
 
   achievements: () => ipcRenderer.invoke('games:achievements'),
   achievementDetail: (key) => ipcRenderer.invoke('games:achievement-detail', key),
+  onGamesChanged: (callback) => listen('games:changed', callback),
+  onDownloads: (callback) => feed('downloads', callback),
+  gameDetail: (key) => ipcRenderer.invoke('games:detail', key),
+  gameSize: (key) => ipcRenderer.invoke('games:size', key),
+  gameSizes: () => ipcRenderer.invoke('games:sizes'),
+  openGameFolder: (key) => ipcRenderer.invoke('games:open-folder', key),
+  uninstallGame: (key) => ipcRenderer.invoke('games:uninstall', key),
 
   onNotesChanged: (callback) => listen('notes:changed', callback),
   addTodo: (text) => ipcRenderer.invoke('notes:add-todo', text),

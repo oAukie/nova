@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react'
 import { Clock3, ImagePlus, RefreshCw, Trash2, Trophy } from 'lucide-react'
 import type { AchievementDetail, LaunchItem, LibraryGame } from '@shared/types'
-import { gameKey } from '@shared/games'
+import { gameKey, SOURCE_NAMES } from '@shared/games'
 import { Modal } from './Modal'
 import { ItemIcon } from './ItemIcon'
 import { CoverArt } from './CoverArt'
@@ -129,7 +129,7 @@ export function EditDialog({
   const libraryHasArt = !!(libraryGame && (libraryGame.cover || libraryGame.hero))
   const usingLibraryArt =
     libraryHasArt && draft.cover === libraryGame?.cover && draft.hero === libraryGame?.hero
-  const libraryName = libraryGame?.source === 'epic' ? 'Epic' : 'Steam'
+  const libraryName = SOURCE_NAMES[libraryGame?.source ?? 'steam']
   const playtime = statsLine(item, gameStats)
 
   const refetchSiteIcon = async (): Promise<void> => {

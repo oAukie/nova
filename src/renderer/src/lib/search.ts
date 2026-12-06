@@ -1,6 +1,6 @@
 // Search box matching, "On this PC" results, and the "Jump back in" row.
 import type { LaunchItem, LibraryGame, Section, StartApp } from '@shared/types'
-import { gameKey } from '@shared/games'
+import { gameKey, libraryKeyOf } from '@shared/games'
 
 const WORDS = /[\s\-_.:&+/()]+/
 
@@ -100,11 +100,13 @@ export function findOnPc(
     for (const i of s.items) {
       pinnedTargets.add(i.target.toLowerCase())
       if (i.startMenuName) pinnedNames.add(i.startMenuName.toLowerCase())
-      const k = gameKey(i.target)
+      const k = libraryKeyOf(i.target, library)
       if (k) pinnedGames.add(k)
     }
   }
   const libraryKeys = new Set(library.map((g) => g.key))
+  // Start menu entries of Xbox / Riot games: the library entry (with art) stands for them.
+  const linkedApps = new Set(library.flatMap((g) => g.appIds ?? []).map((id) => id.toLowerCase()))
   const hits: { item: LaunchItem; score: number }[] = []
 
   for (const g of library) {
@@ -115,6 +117,7 @@ export function findOnPc(
   }
   for (const a of apps) {
     if (pinnedTargets.has(a.appId.toLowerCase()) || pinnedNames.has(a.name.toLowerCase())) continue
+    if (linkedApps.has(a.appId.toLowerCase())) continue
     const k = gameKey(a.appId)
     if (k && (libraryKeys.has(k) || pinnedGames.has(k))) continue // the library entry (with art) covers it
     if (/^uninstall/i.test(a.name) && !q.startsWith('uninst')) continue

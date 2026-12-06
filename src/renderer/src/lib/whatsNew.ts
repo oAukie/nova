@@ -9,6 +9,18 @@ export interface WhatsNew {
 }
 
 export const WHATS_NEW: Record<string, WhatsNew> = {
+  '2.4.0': {
+    title: 'Nova 2.4: Every game, every detail',
+    points: [
+      'Games from the Xbox app and Riot Client now show up next to Steam and Epic.',
+      'Right-click a game → Details… for its hours, a 14-day chart, achievements, screenshots and size.',
+      'Covers show Steam updates: “Update waiting”, “Updating 42%”, “Installing”.',
+      'Tag games Playing / Up next / Finished / Dropped; the Up next shelf and Surprise me use them.',
+      'Settings → Game storage lists your games by size and by when you last played them.',
+      'Right-click the clock to show seconds or switch 12/24-hour time.'
+    ],
+    tryThis: 'storage'
+  },
   '2.3.0': {
     title: 'Nova 2.3: Nova anywhere',
     points: [

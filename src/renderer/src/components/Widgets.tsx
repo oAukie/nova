@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { memo, useEffect, useId, useRef, useState } from 'react'
 import { motion, AnimatePresence } from 'motion/react'
 import {
   Bell,
@@ -407,6 +407,105 @@ const PHASE_LABEL: Record<TimerState['phase'], string> = {
 
 const RING = 50 // radius; the ring is 116px across
 
+/**
+ * The ring and the time left. It ticks by itself (4x a second while running), so the rest of the widget, with its
+ * buttons, only re-renders when the timer really changes: React re-assigns a click trap on every re-render of an
+ * element with onClick, and re-rendering the whole widget 4x a second left piles of throw-away listener objects
+ * (2.3 soak test).
+ */
+const FocusFace = memo(function FocusFace({
+  state,
+  preset
+}: {
+  state: TimerState | null
+  preset: FullSettings['timerPreset']
+}): React.JSX.Element {
+  const [now, setNow] = useState(0)
+  const gradient = useId()
+  // The countdown runs here (from endsAt); main only sends real changes (start, pause, a new phase).
+  const running = !!state?.running
+  useEffect(() => {
+    if (!running) return
+    const tick = (): void => setNow(Date.now())
+    tick()
+    const id = setInterval(tick, 250)
+    // A hidden page's timers are throttled (down to once a minute); catch up the moment Nova is seen again.
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [running])
+
+  const left = state
+    ? state.running && state.endsAt
+      ? Math.max(0, state.endsAt - now)
+      : state.remainingMs
+    : 0
+  const progress = state && state.durationMs > 0 ? left / state.durationMs : 1
+  const phase = state?.phase ?? 'idle'
+  const onBreak = phase === 'break' || phase === 'long'
+  const started = !!state && state.remainingMs < state.durationMs
+  const circumference = 2 * Math.PI * RING
+  return (
+    <div
+      className={`focus-ring relative grid h-[116px] w-[116px] shrink-0 place-items-center ${running ? 'is-running' : ''}`}
+    >
+      <svg viewBox="0 0 116 116" className="absolute inset-0 -rotate-90" aria-hidden>
+        <defs>
+          <linearGradient id={gradient} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor={onBreak ? 'var(--accent-2)' : 'var(--accent)'} />
+            <stop
+              offset="100%"
+              stopColor={
+                onBreak ? 'color-mix(in srgb, var(--accent-2) 60%, white)' : 'var(--accent-2)'
+              }
+            />
+          </linearGradient>
+        </defs>
+        <circle
+          cx="58"
+          cy="58"
+          r={RING}
+          fill="none"
+          stroke="rgb(255 255 255 / 0.07)"
+          strokeWidth="7"
+        />
+        <circle
+          cx="58"
+          cy="58"
+          r={RING}
+          fill="none"
+          stroke={`url(#${gradient})`}
+          strokeWidth="7"
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={circumference * (1 - Math.min(1, Math.max(0, progress)))}
+          style={{
+            transition: running ? 'stroke-dashoffset 260ms linear' : 'stroke-dashoffset 400ms ease'
+          }}
+        />
+      </svg>
+      <div className="relative text-center">
+        <div className="font-display text-[26px] font-semibold leading-none tabular-nums">
+          {clock(left)}
+        </div>
+        <div className="mt-1.5 text-[10.5px] uppercase tracking-wider text-ink-faint">
+          {phase === 'idle'
+            ? `${TIMER_PRESETS[preset].focus} min`
+            : running
+              ? onBreak
+                ? 'Break'
+                : 'Focus'
+              : started
+                ? 'Paused'
+                : 'Ready'}
+        </div>
+      </div>
+    </div>
+  )
+})
+
 export function FocusWidget({
   preset,
   sound,
@@ -420,9 +519,7 @@ export function FocusWidget({
   onSettings: (patch: Partial<Settings>) => void
 }): React.JSX.Element {
   const [state, setState] = useState<TimerState | null>(null)
-  const [now, setNow] = useState(0)
   const soundOn = useRef(sound)
-  const gradient = useId()
 
   useEffect(() => {
     soundOn.current = sound
@@ -431,7 +528,6 @@ export function FocusWidget({
   useEffect(() => {
     const take = (s: TimerState): void => {
       setState(s)
-      setNow(Date.now())
       if (s.finished && soundOn.current) chime(s.finished)
     }
     window.api
@@ -441,24 +537,10 @@ export function FocusWidget({
     return window.api.onTimer(take)
   }, [])
 
-  // Smooth countdown between the main process's once-a-second updates.
   const running = !!state?.running
-  useEffect(() => {
-    if (!running) return
-    const id = setInterval(() => setNow(Date.now()), 250)
-    return () => clearInterval(id)
-  }, [running])
-
-  const left = state
-    ? state.running && state.endsAt
-      ? Math.max(0, state.endsAt - now)
-      : state.remainingMs
-    : 0
-  const progress = state && state.durationMs > 0 ? left / state.durationMs : 1
   const phase = state?.phase ?? 'idle'
   const onBreak = phase === 'break' || phase === 'long'
   const started = !!state && state.remainingMs < state.durationMs
-  const circumference = 2 * Math.PI * RING
 
   const primary = running
     ? { label: 'Pause', Icon: Pause, cmd: 'pause' as const }
@@ -479,63 +561,7 @@ export function FocusWidget({
       }
     >
       <div className="flex items-center gap-4">
-        <div
-          className={`focus-ring relative grid h-[116px] w-[116px] shrink-0 place-items-center ${running ? 'is-running' : ''}`}
-        >
-          <svg viewBox="0 0 116 116" className="absolute inset-0 -rotate-90" aria-hidden>
-            <defs>
-              <linearGradient id={gradient} x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stopColor={onBreak ? 'var(--accent-2)' : 'var(--accent)'} />
-                <stop
-                  offset="100%"
-                  stopColor={
-                    onBreak ? 'color-mix(in srgb, var(--accent-2) 60%, white)' : 'var(--accent-2)'
-                  }
-                />
-              </linearGradient>
-            </defs>
-            <circle
-              cx="58"
-              cy="58"
-              r={RING}
-              fill="none"
-              stroke="rgb(255 255 255 / 0.07)"
-              strokeWidth="7"
-            />
-            <circle
-              cx="58"
-              cy="58"
-              r={RING}
-              fill="none"
-              stroke={`url(#${gradient})`}
-              strokeWidth="7"
-              strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={circumference * (1 - Math.min(1, Math.max(0, progress)))}
-              style={{
-                transition: running
-                  ? 'stroke-dashoffset 260ms linear'
-                  : 'stroke-dashoffset 400ms ease'
-              }}
-            />
-          </svg>
-          <div className="relative text-center">
-            <div className="font-display text-[26px] font-semibold leading-none tabular-nums">
-              {clock(left)}
-            </div>
-            <div className="mt-1.5 text-[10.5px] uppercase tracking-wider text-ink-faint">
-              {phase === 'idle'
-                ? `${TIMER_PRESETS[preset].focus} min`
-                : running
-                  ? onBreak
-                    ? 'Break'
-                    : 'Focus'
-                  : started
-                    ? 'Paused'
-                    : 'Ready'}
-            </div>
-          </div>
-        </div>
+        <FocusFace state={state} preset={preset} />
 
         <div className="flex min-w-0 flex-1 flex-col gap-2.5">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">

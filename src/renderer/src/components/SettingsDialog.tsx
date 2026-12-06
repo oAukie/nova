@@ -37,6 +37,7 @@ import { DEFAULT_SCHEDULE, scheduleLabel } from '@shared/schedule'
 import { useDockOpen } from '../state/dock'
 import { Modal } from './Modal'
 import { DayChips } from './DayChips'
+import { GameStorage } from './Storage'
 import { ACCENTS, iconUrl } from '../lib/visuals'
 
 export interface ProfileControls {
@@ -419,14 +420,17 @@ function DockSection({
 function Row({
   label,
   hint,
+  id,
   children
 }: {
   label: string
   hint?: React.ReactNode
+  /** Lets openSettings('<id>') scroll here (the element gets id="settings-<id>"). */
+  id?: string
   children: React.ReactNode
 }): React.JSX.Element {
   return (
-    <div className="flex items-center gap-4">
+    <div className="flex items-center gap-4" id={id ? `settings-${id}` : undefined}>
       <div className="min-w-0 flex-1">
         <div className="text-[13.5px] text-ink">{label}</div>
         {hint && <div className="mt-0.5 text-[12px] leading-snug text-ink-faint">{hint}</div>}
@@ -1024,6 +1028,7 @@ export function SettingsDialog({
           </Row>
           <Row
             label="Clock"
+            id="clock"
             hint={
               settings.clockHours === 'auto'
                 ? info?.windows24h === true
@@ -1254,7 +1259,7 @@ export function SettingsDialog({
           </Row>
           <Row
             label="Session recap"
-            hint="After you play a game from your Steam or Epic library, a card shows how long you played and the screenshots you took."
+            hint="After you play a game from your library (Steam, Epic, Xbox, Riot), a card shows how long you played and the screenshots you took."
           >
             <Switch
               label="Show session recaps"
@@ -1272,6 +1277,16 @@ export function SettingsDialog({
               onChange={(showAchievements) => change({ showAchievements })}
             />
           </Row>
+          <Row
+            label="Up next"
+            hint="A shelf of the games you tagged Playing or Up next (right-click a cover, or open its details). Surprise me picks from Up next first."
+          >
+            <Switch
+              label="Show the Up next shelf"
+              on={settings.showUpNext}
+              onChange={(showUpNext) => change({ showUpNext })}
+            />
+          </Row>
           <Row label="Screen time history" hint="Removes the saved screen time and game sessions.">
             <ClearHistory />
           </Row>
@@ -1286,6 +1301,10 @@ export function SettingsDialog({
             />
           </Row>
           {settings.showCaptures && <CaptureFolders settings={settings} change={change} />}
+        </Section>
+
+        <Section title="Game storage" id="settings-storage">
+          <GameStorage />
         </Section>
 
         <Section title="Behavior">

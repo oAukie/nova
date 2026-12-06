@@ -1,4 +1,5 @@
 // Types shared by the main process, preload, and renderer.
+import type { GameSource } from './games'
 
 /** What a tile opens. */
 export type ItemKind = 'app' | 'game' | 'web' | 'path' | 'group'
@@ -44,7 +45,7 @@ export interface LaunchItem {
   hero?: string
   logo?: string
   /** Where a game came from, shown as a badge. */
-  source?: 'steam' | 'epic' | 'manual'
+  source?: GameSource | 'manual'
   /** Original Start menu name, used to re-find the app if its path changes after an update. */
   startMenuName?: string
   launchCount?: number
@@ -133,6 +134,8 @@ export interface Settings {
   showRecap?: boolean
   /** Steam achievement progress on covers, and the "Almost 100%" shelf. */
   showAchievements?: boolean
+  /** The "Up next" shelf: games tagged Playing / Up next (2.4). */
+  showUpNext?: boolean
   /** Global shortcut that shows/hides the mini dock (Electron accelerator); '' = off. */
   dockHotkey?: string
   /** Show the mini dock while Nova's window is minimized. */
@@ -191,11 +194,13 @@ export interface GameEvent {
 /** Things the Quick bar (or another window) asks the hub to do: open a screen, or change something it owns. */
 export type HubCommand =
   | { type: 'settings' }
+  | { type: 'storage' }
   | { type: 'edit' }
   | { type: 'screen-time' }
   | { type: 'shortcuts' }
   | { type: 'work-mode'; on: boolean }
   | { type: 'focus'; preset: '25/5' | '50/10' | '90/15' }
+  | { type: 'clock-seconds'; on: boolean }
 
 /** A file or folder Nova shows (a folder tile's peek, recent files). Main keeps the path; the page gets an id. */
 export interface FileEntry {
@@ -307,6 +312,17 @@ export interface NovaConfig {
   activeProfile: string
   /** Game events (shared by every profile). Left out when there are none. */
   events?: GameEvent[]
+  /** Per game (gameKey): backlog status (2.4). Shared by every profile. Left out when empty. */
+  games?: Record<string, GameMeta>
+}
+
+/** Backlog status of a game: Playing / Up next / Finished / Dropped. */
+export type BacklogStatus = 'playing' | 'next' | 'finished' | 'dropped'
+
+export interface GameMeta {
+  status?: BacklogStatus
+  /** When the status was set (epoch ms); shelves list the newest first. */
+  statusAt?: number
 }
 
 /** A Start menu entry found by the scanner. */
@@ -315,18 +331,18 @@ export interface StartApp {
   appId: string
   icon?: string
   isGame: boolean
-  source?: 'steam' | 'epic'
+  source?: GameSource
   /** The program it starts, when Windows knows it (used to tell whether it's running). */
   exe?: string
 }
 
-/** An installed game found in a launcher's library (Steam, Epic). */
+/** An installed game found in a launcher's library (Steam, Epic, the Xbox app, Riot Client). */
 export interface LibraryGame {
-  /** 'steam:<appid>' or 'epic:<AppName>' — see gameKey() in shared/games.ts. */
+  /** 'steam:<appid>', 'epic:<AppName>', 'xbox:<PackageFamilyName>', 'riot:<product>.<patchline>' (shared/games.ts). */
   key: string
   name: string
-  source: 'steam' | 'epic'
-  /** Launch URI. */
+  source: GameSource
+  /** Launch URI (Xbox and Riot games use Nova's own nova-game:// form, see shared/games.ts). */
   target: string
   cover?: string
   hero?: string
@@ -334,6 +350,53 @@ export interface LibraryGame {
   icon?: string
   /** Where the game is installed (a process inside it means the game is running). */
   installDir?: string
+  /** Size on disk in bytes, when the launcher records it (Steam, Epic); the others are measured on request. */
+  sizeBytes?: number
+  /** Start menu AppIDs that open this same game, so search lists it once. */
+  appIds?: string[]
+}
+
+/**
+ * A game that isn't ready to play (2.4): Steam has an update (or the first install) waiting, paused, downloading or
+ * being installed. Keyed by gameKey in GameDownloads; games that are ready aren't listed.
+ */
+export interface GameDownload {
+  state: 'queued' | 'paused' | 'downloading' | 'installing'
+  /** 0-1 while downloading / installing, when Steam says how far it is. */
+  progress?: number
+  /** Bytes still to download (or install). */
+  bytesLeft?: number
+}
+
+export type GameDownloads = Record<string, GameDownload>
+
+/** Everything the game page shows that the library entry doesn't carry (2.4). */
+export interface GameDetail {
+  key: string
+  /** Size on disk in bytes (measured when the launcher doesn't record it), or undefined while unknown. */
+  sizeBytes?: number
+  installDir?: string
+  /** Nova's own play sessions of this game (newest first, ≤ 200 kept by Nova overall). */
+  sessions: { start: number; end: number }[]
+  /** Steam achievements, locked ones included (locked hidden ones carry no description). */
+  achievements?: AchievementList
+  /** Screenshots and clips of this game, newest first (≤ 12), and how many in all. */
+  captures: CaptureItem[]
+  captureCount: number
+  /** Whether the launcher has its own uninstall dialog Nova can open (Steam), else Windows' Installed apps. */
+  uninstall: 'launcher' | 'windows' | null
+}
+
+export interface AchievementList extends AchievementInfo {
+  list: { name: string; desc?: string; at: number; hidden?: boolean }[]
+}
+
+/** Installed games by size for Settings → Storage (2.4). */
+export interface GameSize {
+  key: string
+  sizeBytes: number
+  /** Measured (true) or recorded by the launcher (false). */
+  measured?: boolean
 }
 
 /** Hours played and last played, per gameKey. Steam only (Epic keeps no local playtime). */
@@ -610,6 +673,20 @@ export interface NovaApi {
 
   achievements(): Promise<Achievements>
   achievementDetail(key: string): Promise<AchievementDetail | null>
+  /** The library changed (a fresh scan found games installed or removed). Returns an unsubscribe. */
+  onGamesChanged(callback: (games: LibraryGame[]) => void): () => void
+  /** Steam games with an update waiting / paused / downloading (live while a window is on screen). */
+  onDownloads(callback: (downloads: GameDownloads) => void): () => void
+  /** The game page: sessions, achievements (locked too), captures, size when the launcher records it. */
+  gameDetail(key: string): Promise<GameDetail | null>
+  /** A game's size on disk, measured if needed (can take a few seconds). */
+  gameSize(key: string): Promise<number | null>
+  /** Every installed game's size, biggest first (Settings → Storage). */
+  gameSizes(): Promise<GameSize[]>
+  /** Opens the game's install folder in Explorer. */
+  openGameFolder(key: string): Promise<boolean>
+  /** Opens Steam's own uninstall dialog, or Windows' Installed apps page for other launchers. Deletes nothing. */
+  uninstallGame(key: string): Promise<boolean>
 
   /** Something was added outside the Notes widget (smart search "todo …" / "note …"); the widget applies it. */
   onNotesChanged(callback: (change: NotesChange) => void): () => void

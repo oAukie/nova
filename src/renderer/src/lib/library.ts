@@ -1,0 +1,68 @@
+// Backlog tags (2.4) and small helpers for the game page, the Up next shelf and Settings → Storage.
+import type { BacklogStatus, GameMeta, LaunchItem, LibraryGame, Section } from '@shared/types'
+import { libraryKeyOf } from '@shared/games'
+
+export const BACKLOG: { id: BacklogStatus; label: string; hint: string }[] = [
+  { id: 'playing', label: 'Playing', hint: 'You’re in the middle of it' },
+  {
+    id: 'next',
+    label: 'Up next',
+    hint: 'Shown on the Up next shelf; Surprise me picks these first'
+  },
+  { id: 'finished', label: 'Finished', hint: 'Done with it' },
+  { id: 'dropped', label: 'Dropped', hint: 'Not for you right now' }
+]
+
+export const backlogLabel = (s: BacklogStatus | undefined): string =>
+  BACKLOG.find((b) => b.id === s)?.label ?? ''
+
+/** Pinned tiles by library key (first tile wins), so Play goes through the tile and its launch count stays right. */
+export function pinnedByKey(sections: Section[], library: LibraryGame[]): Map<string, LaunchItem> {
+  const map = new Map<string, LaunchItem>()
+  for (const s of sections)
+    for (const i of s.items) {
+      const k = libraryKeyOf(i.target, library)
+      if (k && !map.has(k)) map.set(k, i)
+    }
+  return map
+}
+
+/** Installed games with a backlog status: Playing first, then Up next, oldest tag first (a queue). */
+export function backlogGames(
+  games: Record<string, GameMeta> | undefined,
+  library: LibraryGame[],
+  statuses: BacklogStatus[]
+): LibraryGame[] {
+  if (!games) return []
+  const rank = (g: LibraryGame): number => statuses.indexOf(games[g.key]?.status as BacklogStatus)
+  return library
+    .filter((g) => rank(g) >= 0)
+    .sort(
+      (a, b) => rank(a) - rank(b) || (games[a.key]?.statusAt ?? 0) - (games[b.key]?.statusAt ?? 0)
+    )
+}
+
+/** Minutes played per day for the last `days` days (oldest first), from Nova's own sessions. */
+export function minutesPerDay(
+  sessions: { start: number; end: number }[],
+  days: number,
+  now: number
+): { day: number; minutes: number }[] {
+  const today = new Date(now)
+  today.setHours(0, 0, 0, 0)
+  const out: { day: number; end: number; minutes: number }[] = []
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(today)
+    d.setDate(today.getDate() - i)
+    const e = new Date(d)
+    e.setDate(d.getDate() + 1) // the next local midnight (a DST day is 23 or 25 hours)
+    out.push({ day: d.getTime(), end: e.getTime(), minutes: 0 })
+  }
+  // A session past midnight counts on each day it touched.
+  for (const s of sessions)
+    for (const d of out) {
+      const overlap = Math.min(s.end, d.end) - Math.max(s.start, d.day)
+      if (overlap > 0) d.minutes += overlap / 60_000
+    }
+  return out.map((d) => ({ day: d.day, minutes: Math.round(d.minutes) }))
+}

@@ -2,9 +2,9 @@
 // Shown under the game spotlight; Play opens the game (through its tile when it's pinned).
 import { useContext, useMemo } from 'react'
 import type { LaunchItem, LibraryGame, Section } from '@shared/types'
-import { gameKey } from '@shared/games'
 import { GameStatsContext } from '../state/board'
 import { libraryItem } from '../lib/search'
+import { pinnedByKey } from '../lib/library'
 import { iconUrl } from '../lib/visuals'
 
 const MIN_SHARE = 0.7
@@ -22,16 +22,20 @@ export function AlmostDone({
 }): React.JSX.Element | null {
   const { achievements } = useContext(GameStatsContext)
   const games = useMemo(() => {
-    const pinned = new Map<string, LaunchItem>()
-    for (const s of sections)
-      for (const i of s.items) {
-        const k = gameKey(i.target)
-        if (k && !pinned.has(k)) pinned.set(k, i)
-      }
+    const pinned = pinnedByKey(sections, library)
     return library
       .map((g) => ({ game: g, ach: achievements[g.key], tile: pinned.get(g.key) }))
-      .filter(({ ach }) => !!ach && ach.total >= MIN_TOTAL && ach.done < ach.total && ach.done / ach.total >= MIN_SHARE)
-      .sort((a, b) => b.ach!.done / b.ach!.total - a.ach!.done / a.ach!.total || b.ach!.lastAt - a.ach!.lastAt)
+      .filter(
+        ({ ach }) =>
+          !!ach &&
+          ach.total >= MIN_TOTAL &&
+          ach.done < ach.total &&
+          ach.done / ach.total >= MIN_SHARE
+      )
+      .sort(
+        (a, b) =>
+          b.ach!.done / b.ach!.total - a.ach!.done / a.ach!.total || b.ach!.lastAt - a.ach!.lastAt
+      )
       .slice(0, SHOW)
   }, [library, sections, achievements])
 
@@ -39,7 +43,9 @@ export function AlmostDone({
   return (
     <div className="mb-4">
       <div className="mb-2 flex items-baseline gap-2">
-        <h3 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-dim">Almost 100%</h3>
+        <h3 className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-dim">
+          Almost 100%
+        </h3>
         <span className="text-[11px] text-ink-faint">achievements left to unlock</span>
       </div>
       <div className="flex flex-wrap gap-2">

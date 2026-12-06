@@ -3,7 +3,7 @@
 //   conversions  "5 km in mi", "100f to c", "2.5 gb in mb", "90 min in h", "60 mph in km/h"
 //   actions      "settings", "edit", "dock", "screen time", "profile work", "timer start", "focus 50",
 //                "todo buy milk", "note call mom", "group work mode", "work mode" (on/off for this profile),
-//                "shortcuts"
+//                "shortcuts", "seconds" / "show seconds" / "hide seconds" (the big clock)
 //   reminders    "remind me in 20 min to …", "timer 5m", "raid at 9pm", "every tue 8pm reset" (lib/reminders.ts)
 // Pure (no window.api): App runs the action it returns. Math is parsed by hand; nothing is ever eval'd.
 import type { GameEvent } from '@shared/types'
@@ -14,6 +14,7 @@ export type SmartAction =
   | { type: 'event'; event: Omit<GameEvent, 'id'>; at: number }
   | { type: 'shortcuts' }
   | { type: 'settings' }
+  | { type: 'storage' }
   | { type: 'edit' }
   | { type: 'dock' }
   | { type: 'screen-time' }
@@ -24,6 +25,7 @@ export type SmartAction =
   | { type: 'note'; text: string }
   | { type: 'group'; id: string; name: string }
   | { type: 'work-mode'; on: boolean }
+  | { type: 'clock-seconds'; on: boolean }
 
 export type SmartResult = (
   | { kind: 'calc'; copy: string }
@@ -44,6 +46,8 @@ export interface SmartContext {
   activeProfile: string
   /** The current profile has Work Mode on. */
   workMode: boolean
+  /** The big clock shows seconds (Settings → Look). */
+  clockSeconds?: boolean
   groups: { id: string; name: string }[]
   /** Commands that only make sense when that feature is on. */
   hasDock: boolean
@@ -494,6 +498,8 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
 
   if (/^(open )?settings$/.test(n))
     return act('Open Nova Settings', 'Command', { type: 'settings' }, n !== 'settings')
+  if (/^(game )?(storage|sizes)$|^(disk|drive) space$|^what takes (up )?space$/.test(n))
+    return act('Game storage', 'Installed games by size · Settings', { type: 'storage' }, false)
   if (/^edit( layout)?$/.test(n))
     return act(
       'Edit layout',
@@ -560,6 +566,18 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
         !!focus[1]
       )
     }
+  }
+
+  const secs = /^(?:(show|hide) )?(?:the )?(?:clock )?seconds(?: on the clock)?(?: (on|off))?$/.exec(n)
+  if (secs) {
+    const on = secs[1] ? secs[1] === 'show' : secs[2] ? secs[2] === 'on' : !ctx.clockSeconds
+    return act(
+      on ? 'Show seconds on the clock' : 'Hide the clock’s seconds',
+      'Clock · Settings → Look',
+      { type: 'clock-seconds', on },
+      // Bare "seconds" comes after your tiles.
+      n !== 'seconds'
+    )
   }
 
   if (/^(keyboard )?shortcuts$|^hotkeys$/.test(n))

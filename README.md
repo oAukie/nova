@@ -23,8 +23,14 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 - **Work Mode:** a profile switch that hides games, launchers, chat apps, and entertainment sites so you can focus on
   work or school. Music stays. It also turns on by itself during focus timer rounds.
 - **Launch groups:** one tile that opens several apps and sites in order, with an optional wait between them.
-- **Your games, with real covers:** finds installed Steam and Epic Games titles and uses their library art, with
-  Steam hours played on each cover and a spotlight for the game you played last (or "Surprise me").
+- **Your games, with real covers:** finds installed Steam, Epic Games, Xbox app and Riot Client games and uses their
+  library art, with Steam hours played on each cover and a spotlight for the game you played last (or "Surprise me").
+- **A page for every game:** hours played, a 14-day chart, every achievement (locked ones with descriptions),
+  screenshots, events, size on disk and its folder.
+- **Is it ready?** Covers show Steam's update state ("Update waiting", "Updating 42%", "Installing").
+- **Backlog:** tag games Playing / Up next / Finished / Dropped; an Up next shelf, and Surprise me picks from it.
+- **Game storage:** installed games by size and by when you last played them. Uninstall only opens the launcher's
+  own uninstall (Nova never deletes game files).
 - **Achievements:** Steam achievement progress on your covers, a gold trophy at 100%, and an "Almost 100%" shelf.
 - **Session recap:** after you play, see how long you played and the screenshots you took.
 - **Events & reminders:** one-time or weekly reminders for raids, tournaments, and resets, with a Windows notification

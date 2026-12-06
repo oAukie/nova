@@ -7,7 +7,8 @@ import { execFile } from 'child_process'
 import { existsSync, promises as fs } from 'fs'
 import { join, normalize } from 'path'
 import { promisify } from 'util'
-import type { GameStats, LibraryGame } from '@shared/types'
+import type { GameDownloads, GameStats, LibraryGame } from '@shared/types'
+import { steamDownloadState } from '@shared/games'
 import { paths } from '../store'
 
 const execFileP = promisify(execFile)
@@ -117,6 +118,7 @@ export async function scanSteam(): Promise<LibraryGame[]> {
       const hero = cover ? undefined : await importArt(art.hero, `steam-${appid}-hero.jpg`)
       const logo = cover ? undefined : await importArt(art.logo, `steam-${appid}-logo.png`)
       const installdir = vdfValues(text, 'installdir')[0]
+      const size = Number(vdfValues(text, 'SizeOnDisk')[0])
       games.push({
         key: `steam:${appid}`,
         name,
@@ -125,11 +127,35 @@ export async function scanSteam(): Promise<LibraryGame[]> {
         cover,
         hero,
         logo,
-        installDir: installdir ? join(steamapps, 'common', installdir) : undefined
+        installDir: installdir ? join(steamapps, 'common', installdir) : undefined,
+        sizeBytes: size > 0 ? size : undefined
       })
     }
   }
   return games
+}
+
+/**
+ * Steam games that aren't ready to play (an update waiting, paused, downloading or installing), read from each
+ * library's appmanifest_*.acf (read-only). Steam rewrites these every few seconds while it downloads.
+ */
+export async function steamDownloads(): Promise<GameDownloads> {
+  const root = await steamRoot()
+  const out: GameDownloads = {}
+  if (!root) return out
+  for (const lib of await libraryFolders(root)) {
+    const steamapps = join(lib, 'steamapps')
+    const files = (await fs.readdir(steamapps).catch(() => [] as string[])).filter((f) => /^appmanifest_\d+\.acf$/i.test(f))
+    for (const file of files) {
+      const text = await fs.readFile(join(steamapps, file), 'utf8').catch(() => '')
+      const appid = vdfValues(text, 'appid')[0]
+      if (!appid || NOT_GAME_IDS.has(appid)) continue
+      const n = (k: string): number => Number(vdfValues(text, k)[0]) || 0
+      const d = steamDownloadState(n('StateFlags'), n('BytesToDownload'), n('BytesDownloaded'), n('BytesToStage'), n('BytesStaged'))
+      if (d) out[`steam:${appid}`] = d
+    }
+  }
+  return out
 }
 
 /** Wide hero art + logo for one Steam game, copied from Steam's cache when the spotlight shows it. */

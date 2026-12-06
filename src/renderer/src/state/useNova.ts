@@ -1,6 +1,7 @@
 // The renderer owns the layout state; every change is saved to disk through window.api.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
+  BacklogStatus,
   GameEvent,
   LaunchItem,
   LibraryGame,
@@ -9,7 +10,7 @@ import type {
   Section,
   Settings
 } from '@shared/types'
-import { gameKey } from '@shared/games'
+import { libraryKeyOf } from '@shared/games'
 import { withActiveProfile } from '@shared/profiles'
 
 export const newId = (): string => crypto.randomUUID()
@@ -47,6 +48,8 @@ export interface NovaActions {
   /** Removes an event and returns where it was (for Undo). */
   removeEvent(id: string): { event: GameEvent; index: number } | null
   restoreEvent(index: number, event: GameEvent): void
+  /** Backlog tag of a library game (gameKey); null clears it. */
+  setGameStatus(key: string, status: BacklogStatus | null): void
 }
 
 /** A copy of a layout with fresh ids (tile ids must stay unique across profiles). */
@@ -143,7 +146,7 @@ export function useNova(): {
             list.map((i) => {
               // cover === '' means the user removed it on purpose; hero means art is already attached.
               if (i.cover !== undefined || i.hero) return i
-              const key = gameKey(i.target)
+              const key = libraryKeyOf(i.target, library)
               const g = key ? byKey.get(key) : undefined
               if (!g || (!g.cover && !g.hero)) return i
               changed = true
@@ -270,7 +273,23 @@ export function useNova(): {
         commit((c) => {
           const list = (c.events ?? []).filter((e) => e.id !== event.id)
           return { ...c, events: [...list.slice(0, index), event, ...list.slice(index)] }
+        }),
+
+      setGameStatus: (key, status) => {
+        const at = Date.now()
+        commit((c) => {
+          const games = { ...c.games }
+          if (status) games[key] = { ...games[key], status, statusAt: at }
+          else if (games[key]) {
+            const rest = { ...games[key] }
+            delete rest.status
+            delete rest.statusAt
+            if (Object.keys(rest).length) games[key] = rest
+            else delete games[key]
+          } else return c
+          return { ...c, games }
         })
+      }
     }),
     [commit]
   )

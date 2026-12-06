@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { Music2, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForward } from 'lucide-react'
 import type { MediaCommand, MediaState } from '@shared/types'
@@ -92,7 +92,10 @@ function useNowPlaying(
         case 'repeat':
           return m.repeat === null
             ? m
-            : { ...m, repeat: m.repeat === 'none' ? 'list' : m.repeat === 'list' ? 'track' : 'none' }
+            : {
+                ...m,
+                repeat: m.repeat === 'none' ? 'list' : m.repeat === 'list' ? 'track' : 'none'
+              }
         default:
           return m
       }
@@ -155,7 +158,9 @@ function ControlButton({
       } ${active ? 'text-accent-2' : 'text-ink-dim hover:text-ink'}`}
     >
       {children}
-      {active && <span className="absolute -bottom-[1px] h-[3px] w-[3px] rounded-full bg-accent-2" />}
+      {active && (
+        <span className="absolute -bottom-[1px] h-[3px] w-[3px] rounded-full bg-accent-2" />
+      )}
     </button>
   )
 }
@@ -232,7 +237,9 @@ function SeekTrack({
       </div>
       <div
         className={`pointer-events-none absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow-[0_0_10px_rgba(0,0,0,0.5)] transition-opacity ${
-          scrubbing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
+          scrubbing
+            ? 'opacity-100'
+            : 'opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100'
         }`}
         style={{ left: `${pct}%` }}
       />
@@ -250,6 +257,19 @@ function Card({
   control: Control
 }): React.JSX.Element {
   const now = useTicker(media.playing)
+  // Stable click handlers: the card re-renders 4x a second while playing, and a new function each time makes React
+  // re-assign a click trap on every button (thousands of throw-away listener objects an hour, 2.3 soak test).
+  const on = useMemo(
+    () => ({
+      open: () => control('open'),
+      prev: () => control('prev'),
+      toggle: () => control('toggle'),
+      next: () => control('next'),
+      shuffle: () => control('shuffle'),
+      repeat: () => control('repeat')
+    }),
+    [control]
+  )
   // Where the user is pointing while dragging the seek bar or scrolling the wheel (sent on release / after a
   // short pause). Tied to the track, so a song change drops it.
   const [scrub, setScrub] = useState<{ ms: number; track: string } | null>(null)
@@ -281,7 +301,7 @@ function Card({
   const art = (
     <button
       type="button"
-      onClick={() => media.canOpen && control('open')}
+      onClick={media.canOpen ? on.open : undefined}
       title={media.canOpen ? `Open ${media.app}` : undefined}
       tabIndex={media.canOpen ? 0 : -1}
       className={`relative grid shrink-0 place-items-center overflow-hidden bg-white/[0.06] shadow-[0_4px_14px_rgba(0,0,0,0.35)] ${
@@ -298,14 +318,14 @@ function Card({
 
   const transport = (
     <div className="flex shrink-0 items-center gap-0.5">
-      <ControlButton label="Previous" disabled={!media.canPrev} onClick={() => control('prev')}>
+      <ControlButton label="Previous" disabled={!media.canPrev} onClick={on.prev}>
         <SkipBack size={14} fill="currentColor" />
       </ControlButton>
       <button
         aria-label={media.playing ? 'Pause' : 'Play'}
         title={media.playing ? 'Pause' : 'Play'}
         disabled={!media.canToggle}
-        onClick={() => control('toggle')}
+        onClick={on.toggle}
         className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-accent to-accent-2 text-[#0b0d18] shadow-[0_4px_16px_color-mix(in_srgb,var(--accent)_45%,transparent)] transition-transform hover:scale-105 active:scale-95 disabled:opacity-40"
       >
         {media.playing ? (
@@ -314,7 +334,7 @@ function Card({
           <Play size={14} fill="currentColor" className="translate-x-[1px]" />
         )}
       </button>
-      <ControlButton label="Next" disabled={!media.canNext} onClick={() => control('next')}>
+      <ControlButton label="Next" disabled={!media.canNext} onClick={on.next}>
         <SkipForward size={14} fill="currentColor" />
       </ControlButton>
     </div>
@@ -372,7 +392,7 @@ function Card({
                   size="sm"
                   label={media.shuffle ? 'Shuffle is on' : 'Shuffle'}
                   active={media.shuffle}
-                  onClick={() => control('shuffle')}
+                  onClick={on.shuffle}
                 >
                   <Shuffle size={12} />
                 </ControlButton>
@@ -398,10 +418,14 @@ function Card({
                 <ControlButton
                   size="sm"
                   label={
-                    media.repeat === 'none' ? 'Repeat' : media.repeat === 'list' ? 'Repeat all' : 'Repeat one'
+                    media.repeat === 'none'
+                      ? 'Repeat'
+                      : media.repeat === 'list'
+                        ? 'Repeat all'
+                        : 'Repeat one'
                   }
                   active={media.repeat !== 'none'}
-                  onClick={() => control('repeat')}
+                  onClick={on.repeat}
                 >
                   <RepeatIcon size={12} />
                 </ControlButton>

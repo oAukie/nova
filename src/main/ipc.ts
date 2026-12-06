@@ -33,12 +33,14 @@ function cleanCommand(raw: unknown): HubCommand | null {
   const c = raw as Partial<HubCommand> | null
   switch (c?.type) {
     case 'settings':
+    case 'storage':
     case 'edit':
     case 'screen-time':
     case 'shortcuts':
       return { type: c.type }
     case 'work-mode':
-      return { type: 'work-mode', on: !!(c as { on?: unknown }).on }
+    case 'clock-seconds':
+      return { type: c.type, on: !!(c as { on?: unknown }).on }
     case 'focus': {
       const preset = (c as { preset?: unknown }).preset
       return typeof preset === 'string' && FOCUS_PRESETS.includes(preset)
@@ -151,9 +153,9 @@ export function registerIpc(): void {
     const command = isNovaSender(e.sender) ? cleanCommand(raw) : null
     const main = getWindow('main')
     if (!command || !main) return
-    // A focus round or Work Mode only changes settings (the Quick bar says so itself); the others open something in
-    // the hub, so the bar steps aside for it.
-    if (command.type !== 'focus' && command.type !== 'work-mode') {
+    // A focus round, Work Mode or the clock's seconds only change settings (the Quick bar says so itself); the others
+    // open something in the hub, so the bar steps aside for it.
+    if (command.type !== 'focus' && command.type !== 'work-mode' && command.type !== 'clock-seconds') {
       if (senderRole(e.sender) === 'quick') hideQuick()
       showWindow()
     }
@@ -281,7 +283,9 @@ export function registerIpc(): void {
     if (steam) return steamWideArt(steam[1]).catch(() => null)
     const epic = /^epic:([\w.-]+)$/.exec(key)
     if (epic) return epicWideArt(epic[1]).catch(() => null)
-    return null
+    // Others: whatever wide art the library entry carries.
+    const g = (await scanGames()).find((x) => x.key === key)
+    return g?.hero ? { hero: g.hero, logo: g.logo } : null
   })
 
   // Steam achievement progress (read from Steam's local stats files).

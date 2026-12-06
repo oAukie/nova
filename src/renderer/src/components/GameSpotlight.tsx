@@ -3,11 +3,12 @@
 // "Surprise me" flicks through covers for a moment and lands on an installed game you haven't touched in a month.
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Dices, Play, Undo2 } from 'lucide-react'
+import { Dices, Info, Play, Undo2 } from 'lucide-react'
 import type { LaunchItem, LibraryGame, Section } from '@shared/types'
-import { gameKey } from '@shared/games'
+import { SOURCE_NAMES } from '@shared/games'
 import { formatAgo, formatPlaytime, GameStatsContext, RunningIds } from '../state/board'
 import { libraryItem } from '../lib/search'
+import { pinnedByKey } from '../lib/library'
 import { iconUrl } from '../lib/visuals'
 import { CoverArt } from './CoverArt'
 
@@ -27,27 +28,25 @@ interface Props {
   sections: Section[]
   launchingId?: string | null
   onLaunch: (item: LaunchItem) => void
+  /** Games tagged Up next (keys): Surprise me picks from these first. */
+  upNext: string[]
+  /** Opens the game page. */
+  onDetails: (key: string) => void
 }
 
 export function GameSpotlight({
   library,
   sections,
   launchingId,
-  onLaunch
+  onLaunch,
+  upNext,
+  onDetails
 }: Props): React.JSX.Element | null {
   const { stats, achievements, at } = useContext(GameStatsContext)
   const running = useContext(RunningIds)
 
   // Pinned tiles by game key: Play goes through the tile so its launch count and "Jump back in" stay right.
-  const pinned = useMemo(() => {
-    const map = new Map<string, LaunchItem>()
-    for (const s of sections)
-      for (const i of s.items) {
-        const k = gameKey(i.target)
-        if (k && !map.has(k)) map.set(k, i)
-      }
-    return map
-  }, [sections])
+  const pinned = useMemo(() => pinnedByKey(sections, library), [sections, library])
 
   const games = useMemo(() => library.filter((g) => !NOT_A_GAME.test(g.name)), [library])
 
@@ -125,13 +124,18 @@ export function GameSpotlight({
     line = [hours, ago && `last played ${ago}`, trophies].filter(Boolean).join(' · ')
   else if (ago) line = [`Last played ${ago}`, hours, trophies].filter(Boolean).join(' · ')
   else
-    line = game.source === 'steam' ? 'Never played. Fresh start?' : 'Waiting in your Epic library'
+    line =
+      game.source === 'steam'
+        ? 'Never played. Fresh start?'
+        : `Waiting in your ${SOURCE_NAMES[game.source]} library`
 
   const eyebrow =
     mode === 'spin'
       ? 'Rolling the dice…'
       : mode === 'surprise'
-        ? 'How about…'
+        ? upNext.includes(settled.key)
+          ? 'From your Up next'
+          : 'How about…'
         : isRunning
           ? 'Playing now'
           : 'Continue playing'
@@ -141,10 +145,12 @@ export function GameSpotlight({
     timers.current = []
     const now = Date.now()
     const avoid = new Set([settledKey, recent?.key])
+    // Up next first (2.4), then games untouched for a month, then anything else.
+    const next = games.filter((g) => !avoid.has(g.key) && upNext.includes(g.key))
     const stale = games.filter(
       (g) => !avoid.has(g.key) && now - lastPlayed(g.key) > STALE_DAYS * DAY
     )
-    const pool = stale.length ? stale : games.filter((g) => !avoid.has(g.key))
+    const pool = next.length ? next : stale.length ? stale : games.filter((g) => !avoid.has(g.key))
     if (!pool.length) return
     const pick = pool[Math.floor(Math.random() * pool.length)]
     if (matchMedia('(prefers-reduced-motion: reduce)').matches || games.length < 3) {
@@ -188,7 +194,7 @@ export function GameSpotlight({
             <img
               src={iconUrl(hero)}
               alt=""
-              className="h-full w-full object-cover object-[50%_30%]"
+              className={`h-full w-full ${'object-cover object-[50%_30%]'}`}
               draggable={false}
             />
           ) : settled.cover ? (
@@ -244,6 +250,15 @@ export function GameSpotlight({
               onClick={surpriseMe}
             >
               <Dices size={15} /> {mode === 'surprise' ? 'Another' : 'Surprise me'}
+            </button>
+            <button
+              className="btn spotlight-btn !h-[34px] !px-2.5"
+              disabled={mode === 'spin'}
+              onClick={() => onDetails(game.key)}
+              title={`${game.name}: details`}
+              aria-label="Game details"
+            >
+              <Info size={15} />
             </button>
             {mode === 'surprise' && recent && (
               <button

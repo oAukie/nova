@@ -1,8 +1,16 @@
-// "Steam & Epic" tab of the Add dialog, plus the form for games from any other launcher.
+// "Games" tab of the Add dialog (Steam, Epic, Xbox app, Riot Client), plus the form for games from any other launcher.
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowLeft, Check, ImagePlus, Loader2, RefreshCw, Search, SquareMousePointer } from 'lucide-react'
+import {
+  ArrowLeft,
+  Check,
+  ImagePlus,
+  Loader2,
+  RefreshCw,
+  Search,
+  SquareMousePointer
+} from 'lucide-react'
 import type { LaunchItem, LibraryGame, PickedPath, Section } from '@shared/types'
-import { gameKey } from '@shared/games'
+import { libraryKeyOf, SOURCE_NAMES, type GameSource } from '@shared/games'
 import { CoverArt } from './CoverArt'
 import { newId } from '../state/useNova'
 
@@ -12,9 +20,14 @@ interface Common {
   onClose: () => void
 }
 
-type SourceFilter = 'all' | 'steam' | 'epic'
+type SourceFilter = 'all' | GameSource
 
-export function LibraryTab({ section, onAdd, onError, onClose }: Common & { section: Section }): React.JSX.Element {
+export function LibraryTab({
+  section,
+  onAdd,
+  onError,
+  onClose
+}: Common & { section: Section }): React.JSX.Element {
   const [games, setGames] = useState<LibraryGame[] | null>(null)
   const [loading, setLoading] = useState(true)
   const [query, setQuery] = useState('')
@@ -33,15 +46,23 @@ export function LibraryTab({ section, onAdd, onError, onClose }: Common & { sect
     fetchGames(false)
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Games already in this section (matched by launch URI, so ones added from the Start menu count too).
+  // Games already in this section (matched by launch URI or linked Start menu entry, so ones added from the Start
+  // menu count too).
   const added = useMemo(
-    () => new Set(section.items.map((i) => gameKey(i.target)).filter((k): k is string => !!k)),
-    [section]
+    () =>
+      new Set(
+        section.items
+          .map((i) => libraryKeyOf(i.target, games ?? []))
+          .filter((k): k is string => !!k)
+      ),
+    [section, games]
   )
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return (games ?? []).filter((g) => (source === 'all' || g.source === source) && (!q || g.name.toLowerCase().includes(q)))
+    return (games ?? []).filter(
+      (g) => (source === 'all' || g.source === source) && (!q || g.name.toLowerCase().includes(q))
+    )
   }, [games, query, source])
 
   const toggle = (key: string): void =>
@@ -56,31 +77,39 @@ export function LibraryTab({ section, onAdd, onError, onClose }: Common & { sect
     onAdd(
       (games ?? [])
         .filter((g) => picked.has(g.key))
-        .map(
-          (g): LaunchItem => ({
-            id: newId(),
-            kind: 'game',
-            name: g.name,
-            target: g.target,
-            cover: g.cover,
-            hero: g.hero,
-            logo: g.logo,
-            icon: g.icon,
-            source: g.source
-          })
-        )
+        .map((g): LaunchItem => ({
+          id: newId(),
+          kind: 'game',
+          name: g.name,
+          target: g.target,
+          cover: g.cover,
+          hero: g.hero,
+          logo: g.logo,
+          icon: g.icon,
+          source: g.source
+        }))
     )
     onClose()
   }
 
-  if (manual) return <ManualGame onBack={() => setManual(false)} onAdd={onAdd} onError={onError} onClose={onClose} />
+  if (manual)
+    return (
+      <ManualGame
+        onBack={() => setManual(false)}
+        onAdd={onAdd}
+        onError={onError}
+        onClose={onClose}
+      />
+    )
 
-  const counts = { steam: 0, epic: 0 }
+  // A filter per launcher that has games on this PC (Steam and Epic always, as before).
+  const counts: Record<GameSource, number> = { steam: 0, epic: 0, xbox: 0, riot: 0 }
   for (const g of games ?? []) counts[g.source]++
   const filters: { id: SourceFilter; label: string }[] = [
     { id: 'all', label: 'All' },
-    { id: 'steam', label: `Steam ${counts.steam}` },
-    { id: 'epic', label: `Epic ${counts.epic}` }
+    ...(Object.keys(SOURCE_NAMES) as GameSource[])
+      .filter((s) => counts[s] > 0 || s === 'steam' || s === 'epic')
+      .map((s) => ({ id: s, label: `${SOURCE_NAMES[s]} ${counts[s]}` }))
   ]
 
   return (
@@ -109,7 +138,7 @@ export function LibraryTab({ section, onAdd, onError, onClose }: Common & { sect
         </div>
         <button
           className="icon-btn"
-          title="Rescan Steam and Epic"
+          title="Look for games again"
           disabled={loading}
           onClick={() => {
             setLoading(true)
@@ -124,13 +153,13 @@ export function LibraryTab({ section, onAdd, onError, onClose }: Common & { sect
         {!games ? (
           <div className="grid h-full place-items-center text-[13px] text-ink-faint">
             <span className="flex items-center gap-2">
-              <Loader2 size={16} className="animate-spin" /> Reading your Steam and Epic libraries…
+              <Loader2 size={16} className="animate-spin" /> Reading your game libraries…
             </span>
           </div>
         ) : visible.length === 0 ? (
           <div className="grid h-full place-items-center px-8 text-center text-[13px] text-ink-faint">
             {games.length === 0
-              ? 'No installed Steam or Epic games found. Use “Add a game that isn’t listed” for other launchers.'
+              ? 'No installed games found in Steam, Epic, the Xbox app or Riot Client. Use “Add a game that isn’t listed” for other launchers.'
               : 'No games match.'}
           </div>
         ) : (
@@ -143,15 +172,20 @@ export function LibraryTab({ section, onAdd, onError, onClose }: Common & { sect
                   key={g.key}
                   disabled={isAdded}
                   onClick={() => toggle(g.key)}
-                  className={`lib-cell spot ${on ? "picker-on" : ""}`}
+                  className={`lib-cell spot ${on ? 'picker-on' : ''}`}
                   title={isAdded ? `${g.name} (already here)` : g.name}
                 >
                   <div className="lib-art">
                     <CoverArt item={g} compact />
                   </div>
-                  <span className="w-full truncate px-0.5 text-[11.5px] text-ink-dim">{g.name}</span>
+                  <span className="w-full truncate px-0.5 text-[11.5px] text-ink-dim">
+                    {g.name}
+                  </span>
                   {(on || isAdded) && (
-                    <span className={`picker-check ${isAdded ? 'opacity-60' : ''}`} style={{ top: 10, right: 10 }}>
+                    <span
+                      className={`picker-check ${isAdded ? 'opacity-60' : ''}`}
+                      style={{ top: 10, right: 10 }}
+                    >
                       <Check size={11} strokeWidth={3} />
                     </span>
                   )}
@@ -179,7 +213,12 @@ export function LibraryTab({ section, onAdd, onError, onClose }: Common & { sect
 }
 
 /** A game from any other launcher or a standalone .exe, with an optional cover image. */
-function ManualGame({ onBack, onAdd, onError, onClose }: Common & { onBack: () => void }): React.JSX.Element {
+function ManualGame({
+  onBack,
+  onAdd,
+  onError,
+  onClose
+}: Common & { onBack: () => void }): React.JSX.Element {
   const [program, setProgram] = useState<PickedPath | null>(null)
   const [name, setName] = useState('')
   const [cover, setCover] = useState<string | null>(null)
@@ -231,8 +270,9 @@ function ManualGame({ onBack, onAdd, onError, onClose }: Common & { onBack: () =
         </button>
         <div className="flex min-w-0 flex-1 flex-col gap-3">
           <p className="text-[12.5px] leading-relaxed text-ink-faint">
-            For games from other launchers (Riot, EA, Battle.net, itch.io…) or standalone games. Pick the game’s .exe or a
-            shortcut to it, then optionally a cover image (portrait works best).
+            For games from other launchers (EA app, Battle.net, Ubisoft, itch.io…) or standalone
+            games. Pick the game’s .exe or a shortcut to it, then optionally a cover image (portrait
+            works best).
           </p>
           <label className="flex flex-col gap-1.5">
             <span className="text-[12px] text-ink-faint">Program</span>

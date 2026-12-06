@@ -61,7 +61,7 @@ export function AddDialog({ section: liveSection, tiles, onAdd, onUpdateItem, on
 
   const tabs: { id: Tab; label: string; icon: typeof Globe }[] = [
     { id: 'apps', label: 'Apps', icon: AppWindow },
-    { id: 'library', label: 'Steam & Epic', icon: Gamepad2 },
+    { id: 'library', label: 'Games', icon: Gamepad2 },
     { id: 'web', label: 'Website', icon: Globe },
     { id: 'files', label: 'Folder or file', icon: FolderOpen },
     { id: 'group', label: 'Launch group', icon: Layers }

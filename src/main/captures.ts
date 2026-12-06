@@ -258,6 +258,18 @@ export async function capturesBetween(start: number, end: number): Promise<Captu
   return hits
 }
 
+/** One game's screenshots and clips (the game page), newest first, with thumbnails for the first `n`. */
+export async function capturesOf(key: string, name: string, n = 12): Promise<{ items: CaptureItem[]; count: number }> {
+  await refresh()
+  const lower = name.toLowerCase()
+  const hits = items.filter((i) => i.gameKey === key || (!i.gameKey && i.game?.toLowerCase() === lower))
+  for (const i of hits.slice(0, n)) {
+    const p = byId.get(i.id)
+    if (!i.thumb && p && (await makeThumb({ path: p, item: i }))) i.thumb = thumbName(i.id)
+  }
+  return { items: hits.slice(0, n), count: hits.length }
+}
+
 let wanted: (() => boolean) | null = null
 
 export function initCaptures(): void {

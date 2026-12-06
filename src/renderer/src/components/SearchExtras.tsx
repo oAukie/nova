@@ -8,8 +8,10 @@ import {
   Copy,
   CornerDownLeft,
   FileText,
+  Clock3,
   Globe,
   Hourglass,
+  HardDrive,
   Keyboard,
   Layers,
   LayoutGrid,
@@ -169,6 +171,7 @@ const SMART_ICONS: Record<SmartAction['type'], LucideIcon> = {
   event: AlarmClock,
   shortcuts: Keyboard,
   settings: Settings,
+  storage: HardDrive,
   edit: LayoutGrid,
   dock: PanelBottom,
   'screen-time': Hourglass,
@@ -178,7 +181,8 @@ const SMART_ICONS: Record<SmartAction['type'], LucideIcon> = {
   todo: ListTodo,
   note: StickyNote,
   group: Layers,
-  'work-mode': Briefcase
+  'work-mode': Briefcase,
+  'clock-seconds': Clock3
 }
 
 /** Smart search's answer (math, a conversion) or command, shown first or after the tiles (see SmartResult.top). */
