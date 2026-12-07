@@ -59,19 +59,27 @@ export function useDownloads(enabled: boolean): GameDownloads {
   return enabled ? value : NO_DOWNLOADS
 }
 
-/** A tile's game: its library key, update state and backlog status. */
+/** A tile's game: its library key, update state, backlog status and "where I left off" line. */
 export function useTileGame(item: Pick<LaunchItem, 'target'>): {
   key: string | null
   download?: GameDownload
   status?: GameMeta['status']
+  leftOff?: string
 } {
   const { keyOf, downloads, meta } = useContext(LibraryContext)
   const key = keyOf(item.target)
   return {
     key,
     download: key ? downloads[key] : undefined,
-    status: key ? meta[key]?.status : undefined
+    status: key ? meta[key]?.status : undefined,
+    leftOff: key ? meta[key]?.leftOff?.text : undefined
   }
+}
+
+/** The "where I left off" line of a library game. */
+export function useLeftOff(key: string | null | undefined): GameMeta['leftOff'] {
+  const { meta } = useContext(LibraryContext)
+  return key ? meta[key]?.leftOff : undefined
 }
 
 /** Ids of tiles whose app or game is running. */
@@ -136,7 +144,22 @@ export function useGameStats(enabled: boolean, achievements: boolean): GameStats
       if (!document.hidden) load()
     }
     document.addEventListener('visibilitychange', onVisibility)
-    return () => document.removeEventListener('visibilitychange', onVisibility)
+    // An unlock while Nova is on screen (2.5): its toast has the new count, so the cover shows it too.
+    const offUnlocked = achievements
+      ? window.api.onUnlocked((n) =>
+          setValue((v) => ({
+            ...v,
+            achievements: {
+              ...v.achievements,
+              [n.key]: { done: n.done, total: n.total, lastAt: Math.max(v.achievements[n.key]?.lastAt ?? 0, n.lastAt) }
+            }
+          }))
+        )
+      : undefined
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      offUnlocked?.()
+    }
   }, [enabled, achievements])
   return useMemo(
     () => (achievements ? value : { ...value, achievements: {} }),

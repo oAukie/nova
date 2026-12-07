@@ -23,6 +23,7 @@ import { setMediaSource } from './media'
 import { setQuitReason } from './health'
 import { timerRunning } from './timer'
 import { quickHotkeyState } from './quick'
+import { shotHotkeyState } from './captures'
 import { tileHotkeysTaken } from './hotkeys'
 import { isNovaSender } from './windows'
 import { QUIET } from './dev'
@@ -284,6 +285,7 @@ export async function appInfo(): Promise<AppInfo> {
     hotkey: registeredHotkey,
     hotkeyOk,
     ...quickHotkeyState(),
+    ...shotHotkeyState(),
     tileHotkeysTaken: tileHotkeysTaken(),
     loginItem: app.isPackaged ? app.getLoginItemSettings().openAtLogin : null,
     dataPath: paths.root,

@@ -3,15 +3,16 @@
 // descriptions), screenshots & clips, events for it, size on disk and its folder. "Uninstall…" only opens Steam's
 // own uninstall window or Windows' Installed apps; Nova never deletes game files.
 import { useContext, useEffect, useMemo, useState } from 'react'
-import { CalendarClock, FolderOpen, Lock, Play, Trash2, Trophy } from 'lucide-react'
-import type {
-  BacklogStatus,
-  GameDetail,
-  GameEvent,
-  GameMeta,
-  LaunchItem,
-  LibraryGame,
-  Section
+import { CalendarClock, FolderOpen, Lock, Play, Trash2, Trophy, X } from 'lucide-react'
+import {
+  LEFT_OFF_MAX,
+  type BacklogStatus,
+  type GameDetail,
+  type GameEvent,
+  type GameMeta,
+  type LaunchItem,
+  type LibraryGame,
+  type Section
 } from '@shared/types'
 import { formatBytes, libraryKeyOf, SOURCE_NAMES } from '@shared/games'
 import { countdownLabel, nextStart } from '@shared/events'
@@ -34,7 +35,83 @@ interface Props {
   launchingId?: string | null
   onLaunch: (item: LaunchItem) => void
   onStatus: (key: string, status: BacklogStatus | null) => void
+  onLeftOff: (key: string, text: string | null) => void
   onClose: () => void
+}
+
+/** Achievements unlocked within this long get a "New" chip. */
+const NEW_MS = 86_400_000
+
+/** "Where you left off": one line, saved on Enter / blur, Esc puts the old text back, ✕ clears it. */
+function LeftOffField({
+  gameKey,
+  leftOff,
+  at,
+  onSave
+}: {
+  gameKey: string
+  leftOff: GameMeta['leftOff']
+  at: number
+  onSave: (key: string, text: string | null) => void
+}): React.JSX.Element {
+  const [text, setText] = useState(leftOff?.text ?? '')
+  const [was, setWas] = useState(leftOff?.text)
+  // The saved line changed elsewhere (the recap card): follow it.
+  if (leftOff?.text !== was) {
+    setWas(leftOff?.text)
+    setText(leftOff?.text ?? '')
+  }
+  const save = (): void => {
+    const t = text.trim()
+    if (t !== (leftOff?.text ?? '')) onSave(gameKey, t || null)
+  }
+  return (
+    <section className="mt-4">
+      <div className="mb-1.5 flex items-baseline gap-2">
+        <h3 className="gp-h">Where you left off</h3>
+        {leftOff && at > 0 && (
+          <span className="text-[11.5px] text-ink-faint">{formatAgo(leftOff.at, at)}</span>
+        )}
+      </div>
+      <div className="recap-leftoff !mt-0 !max-w-none">
+        <input
+          value={text}
+          maxLength={LEFT_OFF_MAX}
+          placeholder="A note for next time, e.g. at the castle, need 3 more keys"
+          spellCheck={false}
+          aria-label="Where you left off"
+          data-keycapture={text !== (leftOff?.text ?? '') ? 'true' : undefined}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={save}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              e.currentTarget.blur()
+            } else if (e.key === 'Escape' && text !== (leftOff?.text ?? '')) {
+              // First Esc puts the saved line back; a second one closes the page as usual.
+              e.preventDefault()
+              e.stopPropagation()
+              setText(leftOff?.text ?? '')
+            }
+          }}
+        />
+        {leftOff && (
+          <button
+            className="icon-btn absolute right-1 !h-6 !w-6"
+            title="Clear"
+            aria-label="Clear where you left off"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setText('')
+              onSave(gameKey, null)
+            }}
+          >
+            <X size={13} />
+          </button>
+        )}
+      </div>
+    </section>
+  )
 }
 
 interface Loaded {
@@ -55,6 +132,7 @@ export function GamePage({
   launchingId,
   onLaunch,
   onStatus,
+  onLeftOff,
   onClose
 }: Props): React.JSX.Element {
   // Keep showing the last game while the dialog fades out.
@@ -227,6 +305,15 @@ export function GamePage({
             />
           </div>
 
+          {/* Where I left off (2.5) */}
+          <LeftOffField
+            key={key}
+            gameKey={key}
+            leftOff={meta?.[key]?.leftOff}
+            at={at}
+            onSave={onLeftOff}
+          />
+
           {/* Last 14 days */}
           <section className="mt-5">
             <div className="mb-2 flex items-baseline gap-2">
@@ -279,9 +366,10 @@ export function GamePage({
                     )}
                     <span className="flex min-w-0 flex-col">
                       <span
-                        className={`truncate text-[12.5px] ${a.at > 0 ? 'text-ink' : 'text-ink-dim'}`}
+                        className={`flex min-w-0 items-center gap-1.5 text-[12.5px] ${a.at > 0 ? 'text-ink' : 'text-ink-dim'}`}
                       >
-                        {a.name}
+                        <span className="truncate">{a.name}</span>
+                        {a.at > 1 && at - a.at < NEW_MS && <span className="new-chip">New</span>}
                       </span>
                       <span className="line-clamp-2 text-[11px] leading-snug text-ink-faint">
                         {a.at > 1

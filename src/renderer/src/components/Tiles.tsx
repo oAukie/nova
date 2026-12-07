@@ -100,13 +100,13 @@ function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
   const running = useContext(RunningIds).has(item.id)
   const stats = useStatsLine(item)
   const ach = useAchievements(item)
-  const { download, status } = useTileGame(item)
+  const { download, status, leftOff } = useTileGame(item)
   const complete = !!ach && ach.done >= ach.total
   return (
     <>
       <CoverArt item={item} />
       <div
-        className={`${hasArt ? 'cover-reveal h-1/3 from-black/80 via-black/25' : 'h-2/3 from-black/85 via-black/30'} absolute inset-x-0 bottom-0 bg-gradient-to-t to-transparent`}
+        className={`${hasArt ? `cover-reveal ${leftOff ? 'h-3/5' : 'h-1/3'} from-black/80 via-black/25` : 'h-2/3 from-black/85 via-black/30'} absolute inset-x-0 bottom-0 bg-gradient-to-t to-transparent`}
       />
       {(item.source || status) && (
         <span className={`${hasArt ? 'cover-reveal' : ''} absolute left-2.5 top-2.5 flex gap-1`}>
@@ -151,6 +151,14 @@ function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
                 {ach.done}/{ach.total}
               </span>
             )}
+          </span>
+        )}
+        {leftOff && (
+          <span
+            className={`left-off mt-1 text-[10.5px] !text-white/75 ${hasArt ? '' : 'cover-reveal'}`}
+            title={`Where you left off: ${leftOff}`}
+          >
+            {leftOff}
           </span>
         )}
       </div>

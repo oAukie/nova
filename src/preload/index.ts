@@ -88,6 +88,7 @@ const api: NovaApi = {
   clearActivity: () => ipcRenderer.invoke('activity:clear'),
   markSessionsSeen: (ids) => ipcRenderer.send('activity:seen', ids),
   getRecap: () => ipcRenderer.invoke('activity:recap'),
+  getHabits: () => ipcRenderer.invoke('activity:habits'),
 
   getCaptures: () => ipcRenderer.invoke('captures:get'),
   onCaptures: (callback) => feed('captures', callback),
@@ -125,6 +126,15 @@ const api: NovaApi = {
   onHubCommand: (callback) => listen('hub:command', callback),
   addEvent: (event) => ipcRenderer.invoke('events:add', event),
   onItemLaunched: (callback) => listen('item:launched', callback),
+  onUnlocked: (callback) => listen('achievements:unlocked', callback),
+  weekRecap: (back) => ipcRenderer.invoke('history:week', back),
+  periodRecap: (period) => ipcRenderer.invoke('history:period', period),
+  saveRewindImage: (rect, name) => ipcRenderer.invoke('history:save-image', rect, name),
+  favoriteCapture: (id, on) => ipcRenderer.invoke('captures:favorite', id, on),
+  captureAlbums: () => ipcRenderer.invoke('captures:albums'),
+  captureAlbum: (id, n) => ipcRenderer.invoke('captures:album', id, n),
+  favoriteCaptures: () => ipcRenderer.invoke('captures:favorites'),
+  copyLastShot: () => ipcRenderer.invoke('captures:copy-last'),
   testHotkey: (accelerator) => ipcRenderer.invoke('hotkey:test', accelerator),
 
   peekFolder: (itemId) => ipcRenderer.invoke('files:peek', itemId),

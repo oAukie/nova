@@ -11,6 +11,7 @@ import { riotClient, riotLaunchArgs } from './scanners/riot'
 import { gameKey, parseNovaGame } from '@shared/games'
 import { DRY_LAUNCH } from './dev'
 import { broadcast } from './windows'
+import { noteLaunch } from './habits'
 import { log } from './log'
 
 const isUri = (t: string): boolean => /^[a-z][a-z0-9+.-]*:\/\//i.test(t)
@@ -79,6 +80,13 @@ async function openTarget(target: string, kind: LaunchItem['kind']): Promise<Lau
 }
 
 export async function launchItem(item: LaunchItem): Promise<LaunchResult> {
+  const r = await openItem(item)
+  // 2.5: when in the week you open it (Jump back in favors the usual ones).
+  if (r.ok) noteLaunch(item.id)
+  return r
+}
+
+async function openItem(item: LaunchItem): Promise<LaunchResult> {
   if (item.kind === 'group') return launchGroup(item)
   const target = item.target.trim()
   if (!target) return { ok: false, error: 'This tile doesn’t point at anything yet.' }

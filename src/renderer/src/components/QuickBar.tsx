@@ -225,6 +225,14 @@ export function QuickBar(): React.JSX.Element {
         window.api.hubCommand(a)
         finish(a.on ? 'The clock shows seconds' : 'Seconds hidden')
         break
+      case 'copy-shot':
+        window.api
+          .copyLastShot()
+          .then((r) =>
+            r.ok ? finish(`Screenshot copied${r.game ? ` · ${r.game}` : ''}`, 1200) : fail('No screenshot to copy yet.')
+          )
+          .catch(() => fail('Couldn’t copy that.'))
+        break
       default:
         // Settings, edit mode, screen time, the shortcut sheet: open in the hub (main hides this bar).
         window.api.hubCommand(a)

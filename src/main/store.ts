@@ -21,6 +21,7 @@ import {
   GROUP_MAX_STEPS,
   SCHEDULE_TIME
 } from '@shared/settings'
+import { LEFT_OFF_MAX } from '@shared/types'
 import { EVENT_HEADS_UP, EVENTS_MAX, onceAt } from '@shared/events'
 import { allSections, MAIN_PROFILE, tidyProfiles } from '@shared/profiles'
 import { log } from './log'
@@ -227,10 +228,19 @@ function normalizeGames(raw: unknown): Record<string, GameMeta> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const [key, v] of Object.entries(raw as Record<string, Partial<GameMeta>>).slice(0, GAMES_MAX)) {
     if (!/^(steam|epic|xbox|riot):[\w.!-]{1,200}$/.test(key) || !v || typeof v !== 'object') continue
-    if (typeof v.status !== 'string' || !BACKLOG.has(v.status)) continue
+    const status = typeof v.status === 'string' && BACKLOG.has(v.status) ? v.status : undefined
+    const left = v.leftOff
+    const text =
+      left && typeof left === 'object' && typeof left.text === 'string'
+        ? left.text.replace(/\s+/g, ' ').trim().slice(0, LEFT_OFF_MAX)
+        : ''
+    const leftOff =
+      text && typeof left?.at === 'number' && Number.isFinite(left.at) ? { text, at: left.at } : undefined
+    if (!status && !leftOff) continue
     out[key] = {
-      status: v.status,
-      ...(typeof v.statusAt === 'number' && Number.isFinite(v.statusAt) ? { statusAt: v.statusAt } : {})
+      ...(status ? { status } : {}),
+      ...(status && typeof v.statusAt === 'number' && Number.isFinite(v.statusAt) ? { statusAt: v.statusAt } : {}),
+      ...(leftOff ? { leftOff } : {})
     }
   }
   return out

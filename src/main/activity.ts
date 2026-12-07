@@ -21,7 +21,8 @@ import type {
   LibraryGame,
   ScreenTimeApp,
   SessionRecap,
-  StartApp
+  StartApp,
+  UnlockNotice
 } from '@shared/types'
 import { gameKey, libraryKeyOf } from '@shared/games'
 import { withDefaults } from '@shared/settings'
@@ -30,9 +31,13 @@ import { getConfig, paths } from './store'
 import { scanStartApps } from './scanners/apps'
 import { scanGames } from './scanners/games'
 import { switchProfile } from './profiles'
-import { broadcast, isNovaSender, liveFeed } from './windows'
+import { anyViewing, broadcast, isNovaSender, liveFeed, onViewersChange } from './windows'
 import { log } from './log'
 import { capturesBetween } from './captures'
+import { forgetAchievementCounts, unlocksBetween } from './scanners/achievements'
+import { archiveHistory, clearHistory, initHistory } from './history'
+import { clearHabits, noteGameSession } from './habits'
+import { RECENT_DAYS } from '@shared/history'
 import { showNotification } from './notify'
 import { FAST_EVENTS, QUIET } from './dev'
 import helperScript from '../../resources/running-helper.ps1?asset&asarUnpack'
@@ -47,12 +52,15 @@ const SESSION_END_MS = 30_000
 const SESSION_MIN_MS = 120_000
 /** Open sessions older than this when Nova starts are closed (Nova wasn't running to see the end). */
 const STALE_OPEN_MS = 5 * 60_000
-const KEEP_DAYS = 60
+/** Days kept in full here; older ones live on as small summaries in activity-history.json (history.ts, 2.5). */
+const KEEP_DAYS = RECENT_DAYS
 const KEEP_SESSIONS = 200
 /** Recap cards are offered for sessions that ended this recently. */
 const RECAP_DAYS = 3
 const SAVE_EVERY_MS = 60_000
 const PUSH_EVERY_MS = 60_000
+/** While Nova is on screen and a Steam game runs: look for new achievements this often (2.5). */
+const UNLOCK_CHECK_MS = 30_000
 
 type Matcher = (paths: string[]) => boolean
 
@@ -190,6 +198,8 @@ interface DayData {
   /** Seconds with at least one tracked app open. */
   tracked: number
   apps: Record<string, number>
+  /** Finished focus rounds and their minutes (2.5, for the weekly recap / Rewind). */
+  focus?: { n: number; m: number }
 }
 
 interface ActivityFile {
@@ -278,11 +288,29 @@ function load(): void {
     data = empty()
   }
   const now = Date.now()
-  const oldest = daysBack(now, KEEP_DAYS)
-  for (const d of Object.keys(data.days)) if (d < oldest) delete data.days[d]
   // Sessions Nova didn't see end (it was closed, or the PC slept): close them where they were last seen.
   for (const [key, o] of Object.entries(data.open))
     if (now - o.lastSeen > STALE_OPEN_MS) closeSession(key, o)
+  // Finished days go into the long-term history first (2.5); then only the last KEEP_DAYS stay here.
+  archiveHistory(now)
+  trimDays(now)
+}
+
+/** Days older than KEEP_DAYS leave activity.json (they were summarized into the history first). */
+function trimDays(now: number): void {
+  const oldest = daysBack(now, KEEP_DAYS)
+  for (const d of Object.keys(data.days))
+    if (d < oldest) {
+      delete data.days[d]
+      dirty = true
+    }
+}
+
+/** A focus round ran its full length (timer.ts): counted for today (2.5). */
+export function recordFocus(minutes: number): void {
+  const day = (data.days[localDate(Date.now())] ??= { tracked: 0, apps: {} })
+  day.focus = { n: (day.focus?.n ?? 0) + 1, m: (day.focus?.m ?? 0) + Math.max(0, Math.round(minutes)) }
+  dirty = true
 }
 
 function closeSession(key: string, o: ActivityFile['open'][string]): boolean {
@@ -292,6 +320,7 @@ function closeSession(key: string, o: ActivityFile['open'][string]): boolean {
   data.sessions.unshift({ id: randomUUID(), key, name: o.name, start: o.start, end: o.lastSeen })
   data.sessions = data.sessions.slice(0, KEEP_SESSIONS)
   log('activity: session', o.name, Math.round((o.lastSeen - o.start) / 60_000), 'min')
+  void noteGameSession(key, o.start).catch(() => {})
   return true
 }
 
@@ -386,6 +415,7 @@ function autoSwitchOn(): boolean {
 }
 
 export function initActivity(): void {
+  initHistory(() => data)
   load()
   let proc: ChildProcessWithoutNullStreams | null = null
   let interval = 0
@@ -604,7 +634,9 @@ export function initActivity(): void {
       Object.entries(data.open).map(([k, s]) => [k, { ...s, start: now, lastSeen: now }])
     )
     data = { ...empty(), open }
+    clearHabits()
     dirty = true
+    clearHistory()
     log('activity: history cleared')
     broadcast('activity:update', summary())
     return save()
@@ -624,14 +656,56 @@ export function initActivity(): void {
     const game =
       games.get(s.key) ??
       (await scanGames().catch(() => [] as LibraryGame[])).find((g) => g.key === s.key)
+    // Achievements unlocked while it ran (Steam writes the stats file a moment after the game closes).
+    const ach = await unlocksBetween(s.key, s.start - 60_000, s.end + 2 * 60_000).catch(() => null)
     return {
       session: s,
       captures: caps.slice(0, 4),
       captureCount: caps.length,
       ...(game?.cover ? { cover: game.cover } : {}),
-      ...(game?.hero ? { hero: game.hero } : {})
+      ...(game?.hero ? { hero: game.hero } : {}),
+      ...(ach?.unlocked.length
+        ? { unlocked: ach.unlocked, progress: { done: ach.done, total: ach.total } }
+        : {})
     }
   })
+
+  // "Unlocked …" toasts (2.5): only while Nova is on screen, never as a notification over the game. Each running
+  // Steam game remembers the newest unlock already announced (starting at its session start).
+  const announced = new Map<string, number>()
+  let checking = false
+  const checkUnlocks = async (): Promise<void> => {
+    for (const k of [...announced.keys()]) if (!data.open[k]) announced.delete(k)
+    if (checking || !anyViewing()) return
+    checking = true
+    try {
+      for (const [key, o] of Object.entries(data.open)) {
+        if (!key.startsWith('steam:')) continue
+        const since = announced.get(key) ?? o.start
+        const r = await unlocksBetween(key, since, Date.now())
+        if (!r) continue
+        announced.set(key, Math.max(since, ...r.unlocked.map((u) => u.at)))
+        if (!r.unlocked.length) continue
+        log('achievements: unlocked', o.name, r.unlocked.map((u) => u.name).join(', '))
+        forgetAchievementCounts()
+        const notice: UnlockNotice = {
+          key,
+          game: o.name,
+          names: r.unlocked.map((u) => u.name),
+          done: r.done,
+          total: r.total,
+          lastAt: Math.max(...r.unlocked.map((u) => u.at))
+        }
+        broadcast('achievements:unlocked', notice)
+      }
+    } catch (err) {
+      log('achievements: check failed', String(err))
+    } finally {
+      checking = false
+    }
+  }
+  setInterval(() => void checkUnlocks(), UNLOCK_CHECK_MS)
+  onViewersChange(() => void checkUnlocks())
   ipcMain.on('activity:seen', (e, ids: unknown) => {
     if (!isNovaSender(e.sender) || !Array.isArray(ids)) return
     // Dismissing a recap also puts away older ones (so an older session doesn't pop up next).
@@ -644,7 +718,15 @@ export function initActivity(): void {
   powerMonitor.on('suspend', () => {
     lastTick = 0 // the time asleep is never counted
   })
+  // A new day: yesterday goes into the long-term history, and days past KEEP_DAYS leave this file.
+  let lastDate = localDate(Date.now())
   setInterval(() => {
+    const now = Date.now()
+    if (localDate(now) !== lastDate) {
+      lastDate = localDate(now)
+      archiveHistory(now)
+      trimDays(now)
+    }
     save().catch((err) => log('activity save failed', String(err)))
   }, SAVE_EVERY_MS)
   setInterval(() => {

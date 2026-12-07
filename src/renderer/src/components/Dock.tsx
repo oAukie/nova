@@ -11,6 +11,7 @@ import { ACCENTS } from '../lib/visuals'
 import { recentItems } from '../lib/search'
 import { useRunning } from '../state/board'
 import { useTimerState } from '../state/timer'
+import { useHabits, type Habits } from '../state/habits'
 import { ItemIcon } from './ItemIcon'
 import { NovaLogo } from './TitleBar'
 
@@ -20,7 +21,7 @@ const MAX_TILES = 12
  * The dock's tiles: the ones the user kept in it, else the ones they open most, else the first few. In Work Mode,
  * distracting tiles step aside here too.
  */
-function dockItems(config: NovaConfig | null, work: boolean): LaunchItem[] {
+function dockItems(config: NovaConfig | null, work: boolean, habits: Habits): LaunchItem[] {
   if (!config) return []
   const ids = withDefaults(config.settings).dockItems
   const all = allItems(config)
@@ -29,7 +30,7 @@ function dockItems(config: NovaConfig | null, work: boolean): LaunchItem[] {
     .filter((i): i is LaunchItem => !!i && !(work && isDistraction(i)))
   if (kept.length) return kept.slice(0, MAX_TILES)
   const sections = work ? workSections(config.sections) : config.sections
-  const recent = recentItems(sections, 6)
+  const recent = recentItems(sections, 6, habits)
   return recent.length ? recent : sections.flatMap((s) => s.items).slice(0, 6)
 }
 
@@ -207,7 +208,8 @@ export function Dock(): React.JSX.Element {
 
   const timer = useTimerState()
   const work = workModeReason(config, timer) !== null
-  const items = useMemo(() => dockItems(config, work), [config, work])
+  const habits = useHabits(true)
+  const items = useMemo(() => dockItems(config, work, habits), [config, work, habits])
   const running = useRunning(!!config && settings.showRunning)
   const [launching, setLaunching] = useState<string | null>(null)
   const [failed, setFailed] = useState<string | null>(null)

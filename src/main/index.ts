@@ -15,14 +15,15 @@ import { applySettings, initBehavior, showWindow } from './behavior'
 import { initUpdater } from './updater'
 import { initMedia } from './media'
 import { applyDockSettings, initDock } from './dock'
-import { initCaptures, refreshCaptures } from './captures'
+import { applyShotSettings, initCaptures, refreshCaptures } from './captures'
 import { initActivity, refreshActivity } from './activity'
+import { initHabits } from './habits'
 import { initLibrary } from './library'
 import { checkSchedule, initSchedule } from './schedule'
 import { initEvents, planEvents } from './events'
 import { registerWindow } from './windows'
 import { initTimer, refreshTimer } from './timer'
-import { QUIET } from './dev'
+import { ALWAYS_VISIBLE, QUIET } from './dev'
 import { log } from './log'
 import { initHealth, setQuitReason } from './health'
 import { applyQuickSettings, destroyQuick, initQuick } from './quick'
@@ -34,7 +35,7 @@ import { handleArgs, refreshJumpList } from './jumplist'
 /** Nova's own shortcuts (hub, dock, Quick bar): a tile can't take one of these. */
 const reservedHotkeys = (settings: Settings | undefined): string[] => {
   const s = withDefaults(settings ?? {})
-  return [s.hotkey, s.dockHotkey, s.quickHotkey].filter(Boolean)
+  return [s.hotkey, s.dockHotkey, s.quickHotkey, s.shotHotkey].filter(Boolean)
 }
 
 // Data folder: %APPDATA%\Nova for the installed app, %APPDATA%\Nova Dev when running from source.
@@ -91,6 +92,8 @@ if (!isPrimary) {
 if (is.dev && process.env['NOVA_CDP_PORT']) {
   app.commandLine.appendSwitch('remote-debugging-port', process.env['NOVA_CDP_PORT'])
 }
+// Dev-only (NOVA_VISIBLE=1): keep a covered window's page 'visible' so scripted tests don't stall.
+if (ALWAYS_VISIBLE) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
 
 // Height of the app's own title bar. Windows draws the real min/max/close
 // buttons on top of it via titleBarOverlay (keeps Snap Layouts working).
@@ -174,6 +177,7 @@ if (isPrimary) {
     initBehavior(win, getConfig().settings)
     initUpdater(win)
     initActivity()
+    initHabits()
     initLibrary()
     initDock(win)
     initCaptures()
@@ -183,6 +187,7 @@ if (isPrimary) {
     initHotkeys()
     initFiles()
     initAutoBackup()
+    applyShotSettings(withDefaults(getConfig().settings))
     applyTileHotkeys(reservedHotkeys(getConfig().settings))
     refreshJumpList()
     // Started from a jump list entry while Nova wasn't running: do that too.
@@ -195,6 +200,7 @@ if (isPrimary) {
       applySettings(next.settings) // hotkeys / tray / start-at-login follow the settings
       applyDockSettings(withDefaults(next.settings)) // the dock's shortcut
       applyQuickSettings(withDefaults(next.settings)) // the Quick bar's shortcut
+      applyShotSettings(withDefaults(next.settings)) // copy the newest screenshot (2.5)
       applyTileHotkeys(reserved) // …then claim the ones Nova just let go of
       refreshJumpList() // most used tiles, names
       const backups = (c: typeof next | null): string =>

@@ -9,6 +9,17 @@ export interface WhatsNew {
 }
 
 export const WHATS_NEW: Record<string, WhatsNew> = {
+  '2.5.0': {
+    title: 'Nova 2.5: Pick up where you left off',
+    points: [
+      'After you play, the recap asks where you left off and shows it on the cover, the spotlight and the game page.',
+      'The recap lists the Steam achievements you unlocked, and a toast shows each one while Nova is open.',
+      'A recap of your week each week, and a Rewind story of each month (and in December, the year).',
+      'Jump back in learns when you usually open things and puts them first at those times.',
+      'Star your screenshots, browse them by game, and copy the newest one with a shortcut (Settings → Widgets).'
+    ],
+    tryThis: 'rewind'
+  },
   '2.4.0': {
     title: 'Nova 2.4: Every game, every detail',
     points: [

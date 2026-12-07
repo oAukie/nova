@@ -33,3 +33,18 @@ export const DRY_LAUNCH = dev && process.env.NOVA_DRY_LAUNCH === '1'
  * at 40%, downloading (moving), installing. Only what Nova shows changes; Steam's files are never touched.
  */
 export const FAKE_DOWNLOADS = dev && process.env.NOVA_FAKE_DOWNLOADS === '1'
+
+/**
+ * NOVA_VISIBLE=1: the page counts as on screen even while other windows cover it (Chromium's occlusion check is off),
+ * so scripted tests on a covered window still run animations and timers. Costs a little CPU; tests only.
+ */
+export const ALWAYS_VISIBLE = dev && process.env.NOVA_VISIBLE === '1'
+
+/** The NOVA_FAKE_GAME stand-in game's library key. */
+export const FAKE_GAME_KEY = 'steam:999999990'
+
+/**
+ * NOVA_FAKE_UNLOCKS=1 (with NOVA_FAKE_GAME): the stand-in game has 10 pretend achievements and unlocks one every
+ * 30 s from the moment Nova starts (in memory; Steam's files are never read or touched for it).
+ */
+export const FAKE_UNLOCKS = dev && !!FAKE_GAME_DIR && process.env.NOVA_FAKE_UNLOCKS === '1'

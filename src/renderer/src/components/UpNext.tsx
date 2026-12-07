@@ -74,6 +74,14 @@ export function UpNextShelf({
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate text-[12.5px] text-ink">{g.name}</span>
                   <span className="truncate text-[11px] text-ink-faint">{line}</span>
+                  {games?.[g.key]?.leftOff && (
+                    <span
+                      className="truncate text-[11px] italic text-ink-dim"
+                      title={`Where you left off: ${games[g.key].leftOff?.text}`}
+                    >
+                      “{games[g.key].leftOff?.text}”
+                    </span>
+                  )}
                 </span>
               </button>
               <button

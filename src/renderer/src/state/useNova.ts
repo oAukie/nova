@@ -12,6 +12,7 @@ import type {
 } from '@shared/types'
 import { libraryKeyOf } from '@shared/games'
 import { withActiveProfile } from '@shared/profiles'
+import { LEFT_OFF_MAX } from '@shared/types'
 
 export const newId = (): string => crypto.randomUUID()
 
@@ -50,6 +51,8 @@ export interface NovaActions {
   restoreEvent(index: number, event: GameEvent): void
   /** Backlog tag of a library game (gameKey); null clears it. */
   setGameStatus(key: string, status: BacklogStatus | null): void
+  /** "Where I left off" line of a library game (gameKey); empty or null clears it. */
+  setLeftOff(key: string, text: string | null): void
 }
 
 /** A copy of a layout with fresh ids (tile ids must stay unique across profiles). */
@@ -284,6 +287,22 @@ export function useNova(): {
             const rest = { ...games[key] }
             delete rest.status
             delete rest.statusAt
+            if (Object.keys(rest).length) games[key] = rest
+            else delete games[key]
+          } else return c
+          return { ...c, games }
+        })
+      },
+
+      setLeftOff: (key, text) => {
+        const at = Date.now()
+        const clean = (text ?? '').replace(/\s+/g, ' ').trim().slice(0, LEFT_OFF_MAX)
+        commit((c) => {
+          const games = { ...c.games }
+          if (clean) games[key] = { ...games[key], leftOff: { text: clean, at } }
+          else if (games[key]?.leftOff) {
+            const rest = { ...games[key] }
+            delete rest.leftOff
             if (Object.keys(rest).length) games[key] = rest
             else delete games[key]
           } else return c

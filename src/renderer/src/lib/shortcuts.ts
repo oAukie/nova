@@ -14,7 +14,8 @@ export function reservedShortcuts(s: FullSettings): ShortcutScope['reserved'] {
   return [
     { key: s.hotkey, label: 'Nova’s own shortcut' },
     { key: s.quickHotkey, label: 'the Quick search shortcut' },
-    { key: s.dockHotkey, label: 'the mini dock shortcut' }
+    { key: s.dockHotkey, label: 'the mini dock shortcut' },
+    { key: s.shotHotkey, label: 'the copy-screenshot shortcut' }
   ].filter((r) => !!r.key)
 }
 

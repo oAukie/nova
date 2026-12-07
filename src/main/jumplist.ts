@@ -10,6 +10,7 @@ import { recentItems } from '@shared/recent'
 import { findItem, getConfig } from './store'
 import { launchItem } from './launcher'
 import { reportLaunched } from './hotkeys'
+import { habitsNow } from './habits'
 import { toggleQuick } from './quick'
 import { toggleDock } from './dock'
 import { DRY_LAUNCH } from './dev'
@@ -23,7 +24,7 @@ let timer: ReturnType<typeof setTimeout> | undefined
 
 function build(): JumpListCategory[] {
   const sections = getConfig().sections
-  let items = recentItems(sections, COUNT)
+  let items = recentItems(sections, COUNT, habitsNow().items)
   if (!items.length) items = sections.flatMap((s) => s.items).slice(0, COUNT)
   const tiles: JumpListItem[] = items.map((item) => ({
     type: 'task',

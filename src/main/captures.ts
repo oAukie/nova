@@ -2,17 +2,18 @@
 // and Radeon save them (plus folders the user adds). Read-only: Nova lists the files and makes small thumbnails
 // in its own icons folder. The renderer only ever gets ids and thumbnail names; opening, showing in the folder
 // and copying look the real path up here.
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, shell } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, nativeImage, shell } from 'electron'
 import { createHash } from 'crypto'
 import { existsSync, promises as fs, watch, type FSWatcher } from 'fs'
 import { basename, extname, join } from 'path'
-import type { CaptureItem, CaptureSource, LibraryGame } from '@shared/types'
-import { withDefaults } from '@shared/settings'
+import type { CaptureAlbum, CaptureItem, CaptureSource, LibraryGame } from '@shared/types'
+import { withDefaults, type FullSettings } from '@shared/settings'
 import { getConfig, paths } from './store'
 import { steamRoot } from './scanners/steam'
 import { scanGames } from './scanners/games'
 import { isNovaSender, liveFeed, broadcast } from './windows'
-import { DRY_LAUNCH } from './dev'
+import { DRY_LAUNCH, QUIET } from './dev'
+import { showNotification } from './notify'
 import { log } from './log'
 
 const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'])
@@ -191,12 +192,16 @@ async function scan(): Promise<void> {
   const library = await scanGames().catch(() => [] as LibraryGame[])
   const all = (await Promise.all(sources.map((s) => scanSource(s, library).catch(() => [] as Found[])))).flat()
   all.sort((a, b) => b.item.takenAt - a.item.takenAt)
-  const newest = all.slice(0, 300)
-  byId = new Map(newest.map((f) => [f.item.id, f.path]))
+  // Everything found is kept (ids and times only, ≤ MAX_FILES): albums, favorites and the Rewind look further back
+  // than the newest few. Thumbnails are only made for what is on screen.
+  const kept = all.slice(0, MAX_FILES)
+  byId = new Map(kept.map((f) => [f.item.id, f.path]))
+  const starred = await favorites()
+  for (const f of kept) if (starred.has(f.item.id)) f.item.fav = true
   // Thumbnails for what the gallery can show, one at a time.
-  const shown = newest.slice(0, LIST)
+  const shown = kept.slice(0, LIST)
   for (const f of shown) if (await makeThumb(f)) f.item.thumb = thumbName(f.item.id)
-  items = newest.map((f) => f.item)
+  items = kept.map((f) => f.item)
   scannedAt = Date.now()
   await pruneThumbs(new Set(shown.map((f) => thumbName(f.item.id))))
   lastSources = sources
@@ -258,16 +263,166 @@ export async function capturesBetween(start: number, end: number): Promise<Captu
   return hits
 }
 
-/** One game's screenshots and clips (the game page), newest first, with thumbnails for the first `n`. */
-export async function capturesOf(key: string, name: string, n = 12): Promise<{ items: CaptureItem[]; count: number }> {
-  await refresh()
-  const lower = name.toLowerCase()
-  const hits = items.filter((i) => i.gameKey === key || (!i.gameKey && i.game?.toLowerCase() === lower))
-  for (const i of hits.slice(0, n)) {
+/** Thumbnails for the first `n` of a list (made on demand, one at a time). */
+async function withThumbs(list: CaptureItem[], n: number): Promise<CaptureItem[]> {
+  for (const i of list.slice(0, n)) {
     const p = byId.get(i.id)
     if (!i.thumb && p && (await makeThumb({ path: p, item: i }))) i.thumb = thumbName(i.id)
   }
-  return { items: hits.slice(0, n), count: hits.length }
+  return list.slice(0, n)
+}
+
+/** One game's screenshots and clips (the game page, an album), newest first, with thumbnails for the first `n`. */
+export async function capturesOf(key: string, name: string, n = 12): Promise<{ items: CaptureItem[]; count: number }> {
+  await refresh()
+  const lower = name.toLowerCase()
+  const hits = items.filter((i) => (key && i.gameKey === key) || (!i.gameKey && i.game?.toLowerCase() === lower))
+  return { items: await withThumbs(hits, n), count: hits.length }
+}
+
+/** Captures taken in a period (the weekly recap and Rewind): how many, and the best `n` (favorites, then newest). */
+export async function capturesInRange(from: number, to: number, n: number): Promise<{ items: CaptureItem[]; count: number }> {
+  await refresh()
+  const hits = items.filter((i) => i.takenAt >= from && i.takenAt < to)
+  const best = [...hits.filter((i) => i.fav), ...hits.filter((i) => !i.fav && i.kind === 'image'), ...hits.filter((i) => !i.fav && i.kind !== 'image')]
+  return { items: await withThumbs(best, n), count: hits.length }
+}
+
+/* ---------------- favorites (2.5) ---------------- */
+
+const metaFile = (): string => join(paths.root, 'captures-meta.json')
+let favs: Map<string, number> | null = null
+
+/** Favorite capture ids → when they were starred. Ids are a hash of the file's path, so they last while it stays put. */
+async function favorites(): Promise<Map<string, number>> {
+  if (favs) return favs
+  try {
+    const raw = JSON.parse(await fs.readFile(metaFile(), 'utf8')) as { favorites?: Record<string, unknown> }
+    favs = new Map(
+      Object.entries(raw.favorites ?? {}).filter(
+        (e): e is [string, number] => /^[a-f0-9]{16}$/.test(e[0]) && typeof e[1] === 'number'
+      )
+    )
+  } catch {
+    favs = new Map()
+  }
+  return favs
+}
+
+async function setFavorite(id: string, on: boolean): Promise<boolean> {
+  const map = await favorites()
+  if (!byId.has(id)) return false
+  if (on) map.set(id, Date.now())
+  else map.delete(id)
+  const item = items.find((i) => i.id === id)
+  if (item) {
+    if (on) item.fav = true
+    else delete item.fav
+  }
+  // Favorites of files that no longer exist are kept (the folder may just be switched off); the list stays small.
+  const tmp = `${metaFile()}.tmp`
+  await fs.writeFile(tmp, JSON.stringify({ favorites: Object.fromEntries(map) }), 'utf8')
+  await fs.rename(tmp, metaFile())
+  return true
+}
+
+/* ---------------- albums (2.5) ---------------- */
+
+/** One album per game (by library key, else the name Nova read from the folder / file), most captures first. */
+async function albums(): Promise<CaptureAlbum[]> {
+  await refresh()
+  const by = new Map<string, { a: CaptureAlbum; newest: CaptureItem }>()
+  for (const i of items) {
+    const id = i.gameKey ?? (i.game ? `name:${i.game.toLowerCase()}` : 'other')
+    const cur = by.get(id)
+    if (cur) cur.a.count++
+    else
+      by.set(id, {
+        a: { id, game: i.game ?? 'Other', ...(i.gameKey ? { gameKey: i.gameKey } : {}), count: 1 },
+        newest: i
+      })
+  }
+  const list = [...by.values()].sort((x, y) => y.a.count - x.a.count || y.newest.takenAt - x.newest.takenAt)
+  for (const { a, newest } of list.slice(0, 40)) {
+    const [t] = await withThumbs([newest.kind === 'image' ? newest : (items.find((i) => (i.gameKey ?? `name:${i.game?.toLowerCase()}`) === a.id && i.kind === 'image') ?? newest)], 1)
+    if (t?.thumb) a.thumb = t.thumb
+  }
+  return list.slice(0, 40).map((x) => x.a)
+}
+
+/** The items of one album (see albums()), newest first. */
+async function albumItems(id: string, n: number): Promise<{ items: CaptureItem[]; count: number }> {
+  await refresh()
+  const hits = items.filter((i) =>
+    id === 'other'
+      ? !i.gameKey && !i.game
+      : id.startsWith('name:')
+        ? !i.gameKey && `name:${i.game?.toLowerCase()}` === id
+        : i.gameKey === id
+  )
+  return { items: await withThumbs(hits, n), count: hits.length }
+}
+
+/* ---------------- copy the newest screenshot (2.5) ---------------- */
+
+async function copyImage(p: string): Promise<boolean> {
+  if (DRY_LAUNCH) {
+    log('copy (dry): image', p)
+    return true
+  }
+  const img = nativeImage.createFromPath(p)
+  if (img.isEmpty()) return false
+  const png = new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' })
+  await clipboard.write([new ClipboardItem({ 'image/png': png })])
+  return true
+}
+
+/** The shortcut / "copy last screenshot": copies the newest screenshot (not clips). */
+export async function copyLastShot(): Promise<{ ok: boolean; game?: string }> {
+  await refresh(true)
+  const shot = items.find((i) => i.kind === 'image')
+  const p = shot ? byId.get(shot.id) : undefined
+  if (!shot || !p) return { ok: false }
+  const ok = await copyImage(p).catch(() => false)
+  log('captures: copied the newest screenshot', ok ? 'ok' : 'failed')
+  return { ok, ...(shot.game ? { game: shot.game } : {}) }
+}
+
+/* ---------------- the copy-last-screenshot shortcut (2.5) ---------------- */
+
+let shotKey = ''
+let shotTried = ''
+let shotKeyOk = true
+
+export function shotHotkeyState(): { shotHotkey: string; shotHotkeyOk: boolean } {
+  return { shotHotkey: shotTried, shotHotkeyOk: shotKeyOk }
+}
+
+async function copyFromShortcut(): Promise<void> {
+  const r = await copyLastShot().catch(() => ({ ok: false, game: undefined }) as { ok: boolean; game?: string })
+  const title = r.ok ? 'Screenshot copied' : 'No screenshot to copy yet'
+  const body = r.ok ? (r.game ?? 'Paste it anywhere') : 'Take one with your game, Steam or Game Bar first.'
+  // Silent, and only in the log while testing quietly.
+  if (QUIET) log('captures: shortcut (quiet):', title, '·', body)
+  else showNotification(title, body, true)
+}
+
+/** Settings → Widgets → Screenshots: the shortcut that copies the newest screenshot. Safe on every config save. */
+export function applyShotSettings(settings: FullSettings): void {
+  const want = settings.shotHotkey
+  if (want === shotTried && (shotKeyOk || !want)) return
+  if (shotKey) globalShortcut.unregister(shotKey)
+  shotKey = ''
+  shotTried = want
+  shotKeyOk = true
+  if (!want) return
+  try {
+    shotKeyOk = globalShortcut.register(want, () => void copyFromShortcut())
+  } catch {
+    shotKeyOk = false
+  }
+  if (shotKeyOk) shotKey = want
+  else log('captures: shortcut taken', want)
 }
 
 let wanted: (() => boolean) | null = null
@@ -311,15 +466,32 @@ export function initCaptures(): void {
     if (DRY_LAUNCH) log('launch (dry): show in folder', p)
     else shell.showItemInFolder(p)
   })
-  // Only when the user picks "Copy image" on a screenshot.
+  // Only when the user picks "Copy image" on a screenshot (DRY_LAUNCH: logged, the clipboard is left alone).
   ipcMain.handle('captures:copy', async (e, id: unknown) => {
     const p = isNovaSender(e.sender) && typeof id === 'string' ? byId.get(id) : undefined
     if (!p || !IMAGE.has(extname(p).toLowerCase())) return false
-    const img = nativeImage.createFromPath(p)
-    if (img.isEmpty()) return false
-    const png = new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' })
-    await clipboard.write([new ClipboardItem({ 'image/png': png })])
-    return true
+    return copyImage(p)
+  })
+  ipcMain.handle('captures:copy-last', (e) => (isNovaSender(e.sender) ? copyLastShot() : { ok: false }))
+  ipcMain.handle('captures:favorite', async (e, id: unknown, on: unknown) => {
+    if (!isNovaSender(e.sender) || typeof id !== 'string' || typeof on !== 'boolean') return false
+    const ok = await setFavorite(id, on)
+    if (ok) broadcast('captures:update', items.slice(0, LIST))
+    return ok
+  })
+  ipcMain.handle('captures:albums', (e) => (isNovaSender(e.sender) ? albums() : []))
+  ipcMain.handle('captures:album', (e, id: unknown, n: unknown) =>
+    isNovaSender(e.sender) && typeof id === 'string' && id.length < 300
+      ? albumItems(id, typeof n === 'number' ? Math.min(Math.max(1, Math.floor(n)), 300) : 60)
+      : { items: [], count: 0 }
+  )
+  ipcMain.handle('captures:favorites', async (e) => {
+    if (!isNovaSender(e.sender)) return []
+    await refresh()
+    return withThumbs(
+      items.filter((i) => i.fav),
+      120
+    )
   })
 }
 

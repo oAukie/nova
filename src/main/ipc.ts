@@ -47,6 +47,26 @@ function cleanCommand(raw: unknown): HubCommand | null {
         ? { type: 'focus', preset: preset as '25/5' }
         : null
     }
+    case 'copy-shot':
+      return { type: 'copy-shot' }
+    case 'recap': {
+      const p = (c as { period?: Record<string, unknown> }).period
+      const int = (v: unknown, lo: number, hi: number): v is number =>
+        typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi
+      if (p?.kind === 'week' && int(p.back, 0, 60)) return { type: 'recap', period: { kind: 'week', back: p.back } }
+      if (p?.kind === 'year' && int(p.year, 2000, 2200))
+        return { type: 'recap', period: { kind: 'year', year: p.year } }
+      if (p?.kind === 'month' && (p.month === undefined || int(p.month, 1, 12)) && (p.year === undefined || int(p.year, 2000, 2200)))
+        return {
+          type: 'recap',
+          period: {
+            kind: 'month',
+            ...(p.month !== undefined ? { month: p.month as number } : {}),
+            ...(p.year !== undefined ? { year: p.year as number } : {})
+          }
+        }
+      return null
+    }
     default:
       return null
   }

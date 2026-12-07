@@ -11,6 +11,7 @@ import { getConfig } from './store'
 import { setTrayStatus } from './behavior'
 import { showNotification } from './notify'
 import { FAST_TIMER, QUIET } from './dev'
+import { recordFocus } from './activity'
 import { log } from './log'
 
 const MINUTE = FAST_TIMER ? 1000 : 60_000
@@ -110,6 +111,8 @@ export function initTimer(): void {
         durationMs: ms,
         round: state.round
       }
+      // A focus round that ran its full length counts for the weekly recap / Rewind (2.5).
+      if (natural) recordFocus(Math.round(len.focus / MINUTE))
       if (natural)
         notify(
           'Focus done',

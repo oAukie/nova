@@ -166,6 +166,15 @@ export interface Settings {
   closeAsked?: boolean
   /** The newest version whose "What's new" card was shown (or skipped on a fresh install). */
   seenVersion?: string
+  /** 2.5: a "your week" card in the games area each week, and a monthly Rewind card. */
+  showWeekly?: boolean
+  showRewind?: boolean
+  /** The Monday (YYYY-MM-DD) of the week whose recap card was dismissed. */
+  weekSeen?: string
+  /** The month (YYYY-MM) whose Rewind card was dismissed. */
+  rewindSeen?: string
+  /** Global shortcut that copies the newest screenshot (Electron accelerator); '' = off. See SHOT_HOTKEY_CHOICES. */
+  shotHotkey?: string
 }
 
 /**
@@ -201,6 +210,17 @@ export type HubCommand =
   | { type: 'work-mode'; on: boolean }
   | { type: 'focus'; preset: '25/5' | '50/10' | '90/15' }
   | { type: 'clock-seconds'; on: boolean }
+  | { type: 'recap'; period: RecapAsk }
+  | { type: 'copy-shot' }
+
+/**
+ * Which recap to open (2.5): a week counted back from this one (0 = this week so far), a month (no month = last
+ * month; a month without a year = the latest one that has started), or a year.
+ */
+export type RecapAsk =
+  | { kind: 'week'; back: number }
+  | { kind: 'month'; month?: number; year?: number }
+  | { kind: 'year'; year: number }
 
 /** A file or folder Nova shows (a folder tile's peek, recent files). Main keeps the path; the page gets an id. */
 export interface FileEntry {
@@ -298,6 +318,9 @@ export interface AppInfo {
   /** The Quick bar's shortcut as registered ('' if none), and false when another app already uses it. */
   quickHotkey: string
   quickHotkeyOk: boolean
+  /** 2.5: the copy-last-screenshot shortcut as asked for ('' if none), and false when another app uses it. */
+  shotHotkey: string
+  shotHotkeyOk: boolean
   /** Tile shortcuts that couldn't be registered (another app, or another Nova shortcut, uses them). */
   tileHotkeysTaken: string[]
 }
@@ -323,7 +346,12 @@ export interface GameMeta {
   status?: BacklogStatus
   /** When the status was set (epoch ms); shelves list the newest first. */
   statusAt?: number
+  /** "Where I left off" (2.5): one line the user wrote after a session, shown on the cover, spotlight and game page. */
+  leftOff?: { text: string; at: number }
 }
+
+/** Longest "where I left off" line. */
+export const LEFT_OFF_MAX = 140
 
 /** A Start menu entry found by the scanner. */
 export interface StartApp {
@@ -465,6 +493,58 @@ export interface SessionRecap {
   /** Art from the Steam/Epic library (icons folder), when known. */
   cover?: string
   hero?: string
+  /** Steam achievements unlocked during the session (2.5), oldest first, and the game's progress after it. */
+  unlocked?: { name: string; desc?: string; at: number }[]
+  progress?: { done: number; total: number }
+}
+
+/** A week, month or year of play (2.5): the weekly recap card and the Rewind. Dates are local 'YYYY-MM-DD'. */
+export interface PeriodRecap {
+  kind: 'week' | 'month' | 'year'
+  from: string
+  to: string
+  /** Every day of the period, in order. */
+  days: { date: string; gameSec: number; trackedSec: number }[]
+  gameSec: number
+  trackedSec: number
+  /** Game time in the period before (same length); null when Nova has nothing from then. */
+  prevGameSec: number | null
+  /** Most played first (up to 10). `libraryKey` is set for launcher games (game page, art). */
+  games: {
+    key: string
+    libraryKey?: string
+    name: string
+    sec: number
+    sessions: number
+    longest: number
+    cover?: string
+    icon?: string
+    hero?: string
+    /** Never played before this period (only when history reaches back further). */
+    first?: boolean
+  }[]
+  apps: { key: string; name: string; sec: number; icon?: string }[]
+  sessions: number
+  longest: { name: string; sec: number; date: string } | null
+  bestDay: { date: string; sec: number } | null
+  streak: number
+  activeDays: number
+  focus: { rounds: number; minutes: number }
+  /** Steam achievements unlocked in the period: how many, and the newest (up to 12). */
+  achievements: { count: number; items: { key: string; game: string; name: string; at: number }[] }
+  /** Screenshots and clips taken in the period: how many, and the best (favorites first, then newest; up to 6). */
+  captures: { count: number; items: CaptureItem[] }
+}
+
+/** Achievements that unlocked while Nova was on screen (2.5): the hub shows a toast. */
+export interface UnlockNotice {
+  key: string
+  game: string
+  names: string[]
+  done: number
+  total: number
+  /** When the newest of them unlocked (ms): the hub updates the cover's count without a re-scan. */
+  lastAt: number
 }
 
 /** A screenshot or clip from a capture folder. The renderer never gets its path, only an id. */
@@ -482,6 +562,19 @@ export interface CaptureItem {
   thumb?: string
   /** CaptureSource id it came from. */
   source: string
+  /** Starred by the user (2.5). */
+  fav?: boolean
+}
+
+/** Screenshots & clips of one game (2.5 gallery "By game"). */
+export interface CaptureAlbum {
+  /** The game's library key, else 'name:<game name>', else 'other'. */
+  id: string
+  game: string
+  gameKey?: string
+  count: number
+  /** Thumbnail of its newest screenshot. */
+  thumb?: string
 }
 
 /** A folder Nova looks in for screenshots and clips. */
@@ -658,6 +751,8 @@ export interface NovaApi {
   clearActivity(): Promise<void>
   /** The newest game session from the last 3 days that wasn't dismissed (null if none / recap is off). */
   getRecap(): Promise<SessionRecap | null>
+  /** 2.5: the tiles you usually open at this time of the week (shared/habits.ts). */
+  getHabits(): Promise<{ slot: number; items: Record<string, { boost: number; label: string }> }>
   /** The recap cards for these sessions were dismissed. */
   markSessionsSeen(ids: string[]): void
 
@@ -718,6 +813,19 @@ export interface NovaApi {
   addEvent(event: Omit<GameEvent, 'id'>): Promise<boolean>
   /** Hub page only: a tile was opened somewhere else (dock, Quick bar, its shortcut), so its counts can go up. */
   onItemLaunched(callback: (launch: { id: string; newTarget?: string }) => void): () => void
+  /** Achievements a running Steam game unlocked, pushed while Nova is on screen (2.5). */
+  onUnlocked(callback: (notice: UnlockNotice) => void): () => void
+  /** A finished week (back: 1 = last week) or a month / year of play; null when Nova has nothing for it (2.5). */
+  weekRecap(back: number): Promise<PeriodRecap | null>
+  periodRecap(period: { kind: 'month'; year: number; month: number } | { kind: 'year'; year: number }): Promise<PeriodRecap | null>
+  /** Saves part of the window (the Rewind summary card) as a PNG where the user picks. Returns the file name or null. */
+  saveRewindImage(rect: { x: number; y: number; width: number; height: number }, name: string): Promise<string | null>
+  /** Screenshots (2.5): star / unstar, albums by game, one album's items, the starred ones, copy the newest one. */
+  favoriteCapture(id: string, on: boolean): Promise<boolean>
+  captureAlbums(): Promise<CaptureAlbum[]>
+  captureAlbum(id: string, n: number): Promise<{ items: CaptureItem[]; count: number }>
+  favoriteCaptures(): Promise<CaptureItem[]>
+  copyLastShot(): Promise<{ ok: boolean; game?: string }>
   /** Whether a shortcut could be used: 'ok', 'taken' (another app has it), or 'invalid'. Registers nothing. */
   testHotkey(accelerator: string): Promise<'ok' | 'taken' | 'invalid'>
   /** A folder tile's newest files and folders (null when the tile isn't a folder). */

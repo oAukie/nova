@@ -29,6 +29,8 @@ let hadFocus = false
 let height = MIN_HEIGHT
 let hotkey = ''
 let hotkeyOk = true
+/** The shortcut last asked for in Settings ('' = none). */
+let tried = ''
 let warmTimer: ReturnType<typeof setTimeout> | undefined
 
 function create(): BrowserWindow {
@@ -123,7 +125,8 @@ export function toggleQuick(show_?: boolean): void {
 }
 
 export function quickHotkeyState(): { quickHotkey: string; quickHotkeyOk: boolean } {
-  return { quickHotkey: hotkey, quickHotkeyOk: hotkeyOk }
+  // The key that was asked for (also when another app has it), so Settings can say so instead of 'Checking…'.
+  return { quickHotkey: tried, quickHotkeyOk: hotkeyOk }
 }
 
 /** Settings → Behavior: the Quick bar's shortcut. Safe to call on every config save. */
@@ -133,6 +136,7 @@ export function applyQuickSettings(settings: FullSettings): void {
   if (hotkey) globalShortcut.unregister(hotkey)
   hotkey = ''
   hotkeyOk = true
+  tried = want
   if (want) {
     try {
       hotkeyOk = globalShortcut.register(want, () => toggleQuick())

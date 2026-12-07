@@ -3,12 +3,18 @@
 //   conversions  "5 km in mi", "100f to c", "2.5 gb in mb", "90 min in h", "60 mph in km/h"
 //   actions      "settings", "edit", "dock", "screen time", "profile work", "timer start", "focus 50",
 //                "todo buy milk", "note call mom", "group work mode", "work mode" (on/off for this profile),
-//                "shortcuts", "seconds" / "show seconds" / "hide seconds" (the big clock)
+//                "shortcuts", "seconds" / "show seconds" / "hide seconds" (the big clock),
+//                "my week" / "last week", "rewind" / "rewind november" / "rewind 2026", "copy last screenshot"
 //   reminders    "remind me in 20 min to …", "timer 5m", "raid at 9pm", "every tue 8pm reset" (lib/reminders.ts)
 // Pure (no window.api): App runs the action it returns. Math is parsed by hand; nothing is ever eval'd.
-import type { GameEvent } from '@shared/types'
+import type { GameEvent, RecapAsk } from '@shared/types'
 import { daysLabel } from '@shared/schedule'
 import { parseReminder } from './reminders'
+
+const MONTHS = [
+  'january', 'february', 'march', 'april', 'may', 'june',
+  'july', 'august', 'september', 'october', 'november', 'december'
+]
 
 export type SmartAction =
   | { type: 'event'; event: Omit<GameEvent, 'id'>; at: number }
@@ -26,6 +32,8 @@ export type SmartAction =
   | { type: 'group'; id: string; name: string }
   | { type: 'work-mode'; on: boolean }
   | { type: 'clock-seconds'; on: boolean }
+  | { type: 'recap'; period: RecapAsk }
+  | { type: 'copy-shot' }
 
 export type SmartResult = (
   | { kind: 'calc'; copy: string }
@@ -500,6 +508,28 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
     return act('Open Nova Settings', 'Command', { type: 'settings' }, n !== 'settings')
   if (/^(game )?(storage|sizes)$|^(disk|drive) space$|^what takes (up )?space$/.test(n))
     return act('Game storage', 'Installed games by size · Settings', { type: 'storage' }, false)
+
+  // 2.5: your week / Rewind, and copying the newest screenshot.
+  if (/^(my|this) week$|^week so far$/.test(n))
+    return act('Your week so far', 'Game time, top games, highlights', { type: 'recap', period: { kind: 'week', back: 0 } })
+  if (/^last week$|^(my )?week(ly)? recap$/.test(n))
+    return act('Your last week', 'Game time, top games, highlights', { type: 'recap', period: { kind: 'week', back: 1 } })
+  const rewind = /^(?:my |monthly )?rewind(?: (\w+))?$|^(\d{4}) rewind$/.exec(n)
+  if (rewind) {
+    const word = rewind[1] ?? rewind[2]
+    if (!word) return act('Rewind', 'Last month in games', { type: 'recap', period: { kind: 'month' } })
+    if (/^\d{4}$/.test(word))
+      return act(`Rewind ${word}`, 'Your year in games', { type: 'recap', period: { kind: 'year', year: Number(word) } })
+    const month = word.length >= 3 ? MONTHS.findIndex((m) => m.startsWith(word)) + 1 : 0
+    if (month > 0)
+      return act(
+        `Rewind ${MONTHS[month - 1][0].toUpperCase()}${MONTHS[month - 1].slice(1)}`,
+        'That month in games',
+        { type: 'recap', period: { kind: 'month', month } }
+      )
+  }
+  if (/^copy (the )?(last|latest|newest|my last) (screenshot|screen ?shot|capture)$|^copy screenshot$/.test(n))
+    return act('Copy my newest screenshot', 'To the clipboard', { type: 'copy-shot' })
   if (/^edit( layout)?$/.test(n))
     return act(
       'Edit layout',

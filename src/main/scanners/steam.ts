@@ -16,8 +16,18 @@ const execFileP = promisify(execFile)
 const NOT_GAME_IDS = new Set(['228980']) // Steamworks Common Redistributables
 const NOT_GAME_NAMES = /^(steamworks common redistributables|steam linux runtime|proton\b|steamvr\b)/i
 
-/** Steam's install folder, read from the registry (read-only) with common fallbacks. */
-export async function steamRoot(): Promise<string | null> {
+/**
+ * Steam's install folder, read from the registry (read-only) with common fallbacks. Kept 5 minutes: each read starts
+ * a `reg` process, and a year's Rewind (achievements of every game) asked dozens of times in a row (2.5).
+ */
+let rootCache: { at: number; value: Promise<string | null> } | null = null
+export function steamRoot(): Promise<string | null> {
+  if (rootCache && Date.now() - rootCache.at < 5 * 60_000) return rootCache.value
+  rootCache = { at: Date.now(), value: readSteamRoot() }
+  return rootCache.value
+}
+
+async function readSteamRoot(): Promise<string | null> {
   try {
     const { stdout } = await execFileP('reg', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'], {
       windowsHide: true

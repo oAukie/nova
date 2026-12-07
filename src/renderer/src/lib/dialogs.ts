@@ -6,6 +6,7 @@ type Edit = typeof import('../components/EditDialog')
 type Group = typeof import('../components/GroupEditor')
 type Welcome = typeof import('../components/Welcome')
 type Game = typeof import('../components/GamePage')
+type RewindStory = typeof import('../components/Rewind')
 
 export const loadSettings = (): Promise<Settings> => import('../components/SettingsDialog')
 export const loadAdd = (): Promise<Add> => import('../components/AddDialog')
@@ -13,6 +14,7 @@ export const loadEdit = (): Promise<Edit> => import('../components/EditDialog')
 export const loadGroup = (): Promise<Group> => import('../components/GroupEditor')
 export const loadWelcome = (): Promise<Welcome> => import('../components/Welcome')
 export const loadGame = (): Promise<Game> => import('../components/GamePage')
+export const loadRewind = (): Promise<RewindStory> => import('../components/Rewind')
 
 export function preloadDialogs(): void {
   for (const load of [loadSettings, loadAdd, loadEdit, loadGroup, loadGame]) load().catch(() => {})

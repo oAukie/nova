@@ -32,7 +32,13 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 - **Game storage:** installed games by size and by when you last played them. Uninstall only opens the launcher's
   own uninstall (Nova never deletes game files).
 - **Achievements:** Steam achievement progress on your covers, a gold trophy at 100%, and an "Almost 100%" shelf.
-- **Session recap:** after you play, see how long you played and the screenshots you took.
+  While Nova is open, a toast tells you when one unlocks (never over your game).
+- **Session recap:** after you play, see how long you played, what you unlocked and the screenshots you took.
+- **Where I left off:** the recap asks for one line ("at the castle, need 3 more keys"); it shows on the game's cover,
+  in the spotlight, on its page and in Up next, so you know where to pick up.
+- **Your week and Rewind:** a weekly recap of your play, and a Rewind story of each month (and each year): total
+  hours, top games, best day and streak, achievements, screenshots. Save the summary as a picture. Type `my week` or
+  `rewind` in search.
 - **Events & reminders:** one-time or weekly reminders for raids, tournaments, and resets, with a Windows notification
   when they start (plus an optional heads-up) and a Play button for the linked game. Or just type one:
   `remind me in 20 min to stretch`, `timer 5m`, `raid at 9pm`, `every Tue 8pm weekly reset`.
@@ -50,11 +56,12 @@ doesn't replace the Start menu, the taskbar, or your desktop.
   a game or video is full screen.
 - **Now playing:** see and control what's playing in Spotify, YouTube, and other media apps. Drag the seek bar or
   scroll on the card to skip through a song; shuffle and repeat when the app supports them.
-- **Jump back in:** a row of the tiles you open most, and the documents you opened lately.
+- **Jump back in:** a row of the tiles you open most, and the documents you opened lately. It learns your habits
+  (your Friday-evening game, your morning email) and puts them first at those times.
 - **Peek into folders:** hover a folder tile to see its newest files, and drag one straight into another app.
 - **Widgets:** clock and greeting (12- or 24-hour, with optional seconds), live CPU / memory / GPU / disk, a focus timer, to-do and notes, screen time
   (how long your apps and games are open), and your latest screenshots and clips from Steam, Xbox Game Bar, NVIDIA,
-  Medal, Overwolf, and AMD Radeon.
+  Medal, Overwolf, and AMD Radeon. Star your favorites, browse them by game, and copy the newest one with a shortcut.
 - **Quick setup:** the first launch walks you through pinning your apps, games, and sites.
 - **Updates itself** from this repo's releases.
 - **Opens when you sign in**, and **Ctrl+Alt+O** brings it forward from anywhere. Right-click it on the taskbar for a

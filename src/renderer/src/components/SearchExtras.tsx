@@ -19,6 +19,7 @@ import {
   PanelBottom,
   Search,
   Settings,
+  Sparkles,
   StickyNote,
   Timer,
   type LucideIcon
@@ -74,6 +75,7 @@ export function WebSearchRow({
  */
 export function RecentRow({
   items,
+  habits,
   files = [],
   launchingId,
   onLaunch,
@@ -81,6 +83,8 @@ export function RecentRow({
   onFileContext
 }: {
   items: LaunchItem[]
+  /** 2.5: tiles you usually open now get a small clock and say so. */
+  habits?: Readonly<Record<string, { label: string }>>
   files?: FileEntry[]
   launchingId?: string | null
   onLaunch: (item: LaunchItem) => void
@@ -115,7 +119,7 @@ export function RecentRow({
             whileTap={{ scale: 0.95 }}
             className={`recent-chip spot ${item.id === launchingId ? 'launching' : ''}`}
             data-nav=""
-            title={item.name}
+            title={habits?.[item.id] ? `${item.name}\nYou often open this ${habits[item.id].label}` : item.name}
             onClick={() => onLaunch(item)}
             onContextMenu={(e) => {
               e.preventDefault()
@@ -127,6 +131,7 @@ export function RecentRow({
               {running.has(item.id) && <span className="run-dot run-dot-sm" title="Running" />}
             </span>
             <span className="max-w-[150px] truncate">{item.name}</span>
+            {habits?.[item.id] && <Clock3 size={11} className="usual-mark" aria-label="Usual now" />}
           </motion.button>
         ))}
       </div>
@@ -182,7 +187,9 @@ const SMART_ICONS: Record<SmartAction['type'], LucideIcon> = {
   note: StickyNote,
   group: Layers,
   'work-mode': Briefcase,
-  'clock-seconds': Clock3
+  'clock-seconds': Clock3,
+  recap: Sparkles,
+  'copy-shot': Copy
 }
 
 /** Smart search's answer (math, a conversion) or command, shown first or after the tiles (see SmartResult.top). */

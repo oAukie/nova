@@ -55,6 +55,8 @@ import { ScreenTimeWidget } from './components/ScreenTime'
 import { EventsWidget } from './components/Events'
 import { CapturesWidget } from './components/Captures'
 import { RecapCard } from './components/SessionRecap'
+import { PeriodCards } from './components/WeekCard'
+import { resolveAskNow, type RecapPeriod } from './lib/recap'
 import { AlmostDone } from './components/AlmostDone'
 import { GameSpotlight } from './components/GameSpotlight'
 import {
@@ -80,11 +82,13 @@ import {
   loadEdit,
   loadGame,
   loadGroup,
+  loadRewind,
   loadSettings,
   loadWelcome,
   preloadDialogs
 } from './lib/dialogs'
 import { useLatch } from './state/latch'
+import { useHabits } from './state/habits'
 import { useToast } from './state/useToast'
 import { newId, useNova } from './state/useNova'
 import { TileIconSize } from './state/tileSize'
@@ -100,6 +104,7 @@ const EditDialog = lazy(() => loadEdit().then((m) => ({ default: m.EditDialog })
 const GroupDialog = lazy(() => loadGroup().then((m) => ({ default: m.GroupDialog })))
 const Welcome = lazy(() => loadWelcome().then((m) => ({ default: m.Welcome })))
 const GamePage = lazy(() => loadGame().then((m) => ({ default: m.GamePage })))
+const Rewind = lazy(() => loadRewind().then((m) => ({ default: m.Rewind })))
 
 function App(): React.JSX.Element {
   const { config, error, actions } = useNova()
@@ -130,6 +135,14 @@ function App(): React.JSX.Element {
   // 2.4: the game page (a library key) and its lazy chunk.
   const [gamePage, setGamePage] = useState<string | null>(null)
   const gameMounted = useLatch(!!gamePage)
+  // 2.5: the Rewind story (a week, month or year) and its lazy chunk.
+  const [story, setStory] = useState<RecapPeriod | null>(null)
+  const storyMounted = useLatch(!!story)
+  const closeStory = useCallback(() => setStory(null), [])
+  const storyGame = useCallback((key: string) => {
+    setStory(null)
+    setGamePage(key)
+  }, [])
   const searchRef = useRef<HTMLInputElement>(null)
   const logoRef = useRef<HTMLSpanElement>(null)
 
@@ -336,9 +349,10 @@ function App(): React.JSX.Element {
     !smartSelected && itemIdx >= 0 && itemIdx < results.length ? results[itemIdx] : undefined
   const webSelected = !!web && selIdx === resultCount - 1
 
+  const habits = useHabits(loaded && settings.showRecent)
   const recent = useMemo(
-    () => (settings.showRecent ? recentItems(shownSections) : []),
-    [shownSections, settings.showRecent]
+    () => (settings.showRecent ? recentItems(shownSections, 8, habits) : []),
+    [shownSections, settings.showRecent, habits]
   )
   const recentFiles = useRecentFiles(loaded && settings.showRecent && settings.showRecentFiles)
 
@@ -472,6 +486,21 @@ function App(): React.JSX.Element {
         if (group) void launch(group)
         break
       }
+      case 'recap':
+        setQuery('')
+        setStory(resolveAskNow(a.period))
+        break
+      case 'copy-shot':
+        setQuery('')
+        window.api
+          .copyLastShot()
+          .then((r) =>
+            r.ok
+              ? show({ message: `Screenshot copied${r.game ? ` · ${r.game}` : ''}`, tone: 'success' }, 2200)
+              : show({ message: 'No screenshot to copy yet.', tone: 'error' }, 3000)
+          )
+          .catch(() => show({ message: 'Couldn’t copy that.', tone: 'error' }, 3000))
+        break
     }
   }
 
@@ -544,6 +573,25 @@ function App(): React.JSX.Element {
   useEffect(
     () => window.api.onItemLaunched((l) => actions.recordLaunch(l.id, l.newTarget)),
     [actions]
+  )
+  // A Steam game unlocked achievements while Nova is on screen (2.5): one toast, never a Windows notification.
+  useEffect(
+    () =>
+      window.api.onUnlocked((n) => {
+        const what =
+          n.names.length === 1
+            ? `Unlocked ${n.names[0]}`
+            : `Unlocked ${n.names.length} in ${n.game}: ${n.names.slice(-2).join(', ')}${n.names.length > 2 ? '…' : ''}`
+        show(
+          {
+            message: `${what} · ${n.done}/${n.total}`,
+            tone: 'success',
+            action: { label: 'Details', run: () => setGamePage(n.key) }
+          },
+          7000
+        )
+      }),
+    [show]
   )
   // The close button while Nova has background work to do: ask once (src/main/behavior.ts).
   useEffect(() => window.api.onCloseAsk(() => setCloseAsk(true)), [])
@@ -943,6 +991,7 @@ function App(): React.JSX.Element {
                             <RecentRow
                               key="recent"
                               items={recent}
+                              habits={habits}
                               files={recentFiles}
                               launchingId={launchingId}
                               onLaunch={launch}
@@ -983,9 +1032,16 @@ function App(): React.JSX.Element {
                               }
                               gamesBanner={
                                 !work &&
-                                (settings.showRecap || library.length > 0) && (
+                                (settings.showRecap || settings.showWeekly || settings.showRewind || library.length > 0) && (
                                   <>
-                                    {settings.showRecap && <RecapCard />}
+                                    {(settings.showWeekly || settings.showRewind) && (
+                                      <PeriodCards
+                                        settings={settings}
+                                        onOpen={setStory}
+                                        onSeen={actions.updateSettings}
+                                      />
+                                    )}
+                                    {settings.showRecap && <RecapCard onLeftOff={actions.setLeftOff} />}
                                     {settings.showSpotlight && library.length > 0 && (
                                       <GameSpotlight
                                         library={library}
@@ -1301,8 +1357,15 @@ function App(): React.JSX.Element {
                     launchingId={launchingId}
                     onLaunch={launch}
                     onStatus={actions.setGameStatus}
+                    onLeftOff={actions.setLeftOff}
                     onClose={() => setGamePage(null)}
                   />
+                </Suspense>
+              )}
+
+              {storyMounted && (
+                <Suspense fallback={null}>
+                  <Rewind period={story} onClose={closeStory} onGame={storyGame} />
                 </Suspense>
               )}
 

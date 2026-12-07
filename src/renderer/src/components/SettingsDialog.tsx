@@ -27,6 +27,7 @@ import type {
 } from '@shared/types'
 import {
   DOCK_HOTKEY_CHOICES,
+  SHOT_HOTKEY_CHOICES,
   GAME_LIMITS,
   HOTKEY_CHOICES,
   QUICK_HOTKEY_CHOICES,
@@ -876,6 +877,7 @@ export function SettingsDialog({
     if (
       'hotkey' in patch ||
       'quickHotkey' in patch ||
+      'shotHotkey' in patch ||
       'startAtLogin' in patch ||
       'closeToTray' in patch
     )
@@ -883,6 +885,22 @@ export function SettingsDialog({
   }
 
   // Right after a change main hasn't reported back yet: say so instead of flashing "another app uses it".
+  const shotStatus =
+    info && settings.shotHotkey ? (
+      info.shotHotkey !== settings.shotHotkey ? (
+        'Checking…'
+      ) : info.shotHotkeyOk ? (
+        <span className="flex items-center gap-1 text-accent-2">
+          <Check size={12} /> Active. Copies your newest screenshot, ready to paste (search “copy last screenshot” works too).
+        </span>
+      ) : (
+        <span className="flex items-center gap-1 text-[#ff8a94]">
+          <AlertCircle size={12} /> Another app already uses this shortcut. Pick a different one.
+        </span>
+      )
+    ) : (
+      'A shortcut that copies your newest screenshot so you can paste it in a chat. Off by default; search “copy last screenshot” works either way.'
+    )
   const quickStatus =
     info && settings.quickHotkey ? (
       info.quickHotkey !== settings.quickHotkey ? (
@@ -1268,6 +1286,26 @@ export function SettingsDialog({
             />
           </Row>
           <Row
+            label="Weekly recap"
+            hint="During the week, a card sums up last week: game time, top games, unlocks and captures. Search “last week” or “my week” any time."
+          >
+            <Switch
+              label="Show the weekly recap"
+              on={settings.showWeekly !== false}
+              onChange={(showWeekly) => change({ showWeekly })}
+            />
+          </Row>
+          <Row
+            label="Monthly Rewind"
+            hint="At the start of each month, last month as a short story you can save as a picture (in December, the whole year too). Search “rewind”, “rewind november” or “rewind 2026”."
+          >
+            <Switch
+              label="Show the monthly Rewind"
+              on={settings.showRewind !== false}
+              onChange={(showRewind) => change({ showRewind })}
+            />
+          </Row>
+          <Row
             label="Achievements"
             hint="Steam achievement counts on your game covers, and an “Almost 100%” row. Read from Steam’s files on this PC."
           >
@@ -1301,6 +1339,24 @@ export function SettingsDialog({
             />
           </Row>
           {settings.showCaptures && <CaptureFolders settings={settings} change={change} />}
+          <Row label="Copy my newest screenshot" hint={shotStatus}>
+            <select
+              className="input w-[200px]"
+              aria-label="Shortcut that copies your newest screenshot"
+              value={settings.shotHotkey}
+              onChange={(e) => change({ shotHotkey: e.target.value })}
+            >
+              {SHOT_HOTKEY_CHOICES.map((c) => (
+                <option
+                  key={c.value}
+                  value={c.value}
+                  disabled={!!c.value && [settings.hotkey, settings.quickHotkey, settings.dockHotkey].includes(c.value)}
+                >
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </Row>
         </Section>
 
         <Section title="Game storage" id="settings-storage">
@@ -1343,7 +1399,7 @@ export function SettingsDialog({
                 <option
                   key={c.value}
                   value={c.value}
-                  disabled={!!c.value && (c.value === settings.quickHotkey || c.value === settings.dockHotkey)}
+                  disabled={!!c.value && [settings.quickHotkey, settings.dockHotkey, settings.shotHotkey].includes(c.value)}
                 >
                   {c.label}
                 </option>
@@ -1361,7 +1417,7 @@ export function SettingsDialog({
                 <option
                   key={c.value}
                   value={c.value}
-                  disabled={!!c.value && (c.value === settings.hotkey || c.value === settings.dockHotkey)}
+                  disabled={!!c.value && [settings.hotkey, settings.dockHotkey, settings.shotHotkey].includes(c.value)}
                 >
                   {c.label}
                 </option>

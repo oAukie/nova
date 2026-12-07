@@ -53,7 +53,12 @@ export const DEFAULT_SETTINGS: FullSettings = {
   autoBackup: true,
   backupFolder: '',
   closeAsked: false,
-  seenVersion: ''
+  seenVersion: '',
+  showWeekly: true,
+  showRewind: true,
+  weekSeen: '',
+  rewindSeen: '',
+  shotHotkey: ''
 }
 
 /** Shortcuts offered for the Quick bar (Electron accelerators). '' = off. */
@@ -88,6 +93,14 @@ export function cleanHotkey(raw: unknown): string | undefined {
 export function hotkeyLabel(accelerator: string): string {
   return accelerator.replace(/Control/g, 'Ctrl').split('+').join(' + ')
 }
+
+/** Shortcuts offered for "copy my last screenshot" (2.5). '' = off. */
+export const SHOT_HOTKEY_CHOICES: { label: string; value: string }[] = [
+  { label: 'Off', value: '' },
+  { label: 'Ctrl + Alt + C', value: 'Control+Alt+C' },
+  { label: 'Ctrl + Alt + P', value: 'Control+Alt+P' },
+  { label: 'Alt + Shift + C', value: 'Alt+Shift+C' }
+]
 
 /** Game-time reminder choices, in minutes (0 = off). */
 export const GAME_LIMITS = [0, 60, 120, 180, 240, 360]
@@ -179,7 +192,9 @@ export function cleanSettings(raw: unknown): Settings {
     'showEvents',
     'showRecentFiles',
     'autoBackup',
-    'closeAsked'
+    'closeAsked',
+    'showWeekly',
+    'showRewind'
   ] as const) {
     if (typeof s[key] === 'boolean') out[key] = s[key] as boolean
   }
@@ -213,6 +228,10 @@ export function cleanSettings(raw: unknown): Settings {
     out.quickHotkey = s.quickHotkey
   if (typeof s.seenVersion === 'string' && /^(\d{1,4}\.\d{1,4}\.\d{1,4})?$/.test(s.seenVersion))
     out.seenVersion = s.seenVersion
+  if (typeof s.weekSeen === 'string' && /^(\d{4}-\d{2}-\d{2})?$/.test(s.weekSeen)) out.weekSeen = s.weekSeen
+  if (typeof s.rewindSeen === 'string' && /^(\d{4}-\d{2})?$/.test(s.rewindSeen)) out.rewindSeen = s.rewindSeen
+  if (typeof s.shotHotkey === 'string' && SHOT_HOTKEY_CHOICES.some((c) => c.value === s.shotHotkey))
+    out.shotHotkey = s.shotHotkey
   if (typeof s.backupFolder === 'string' && (s.backupFolder === '' || ABS_PATH.test(s.backupFolder)))
     out.backupFolder = s.backupFolder
   if (typeof s.gamingProfile === 'string' && (s.gamingProfile === '' || ID.test(s.gamingProfile)))

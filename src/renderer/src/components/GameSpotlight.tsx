@@ -6,7 +6,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { Dices, Info, Play, Undo2 } from 'lucide-react'
 import type { LaunchItem, LibraryGame, Section } from '@shared/types'
 import { SOURCE_NAMES } from '@shared/games'
-import { formatAgo, formatPlaytime, GameStatsContext, RunningIds } from '../state/board'
+import { formatAgo, formatPlaytime, GameStatsContext, RunningIds, useLeftOff } from '../state/board'
 import { libraryItem } from '../lib/search'
 import { pinnedByKey } from '../lib/library'
 import { iconUrl } from '../lib/visuals'
@@ -101,6 +101,8 @@ export function GameSpotlight({
       live = false
     }
   }, [settledKey, arts])
+
+  const leftOff = useLeftOff(settledKey)
 
   if (!game || !settled) return null
 
@@ -236,6 +238,14 @@ export function GameSpotlight({
             )}
           </div>
           <div className="mt-1.5 h-4 truncate text-[12.5px] text-white/70">{line}</div>
+          {leftOff && mode !== 'spin' && (
+            <div
+              className="mt-1 h-4 max-w-[460px] truncate text-[12px] italic text-white/80"
+              title={`Where you left off: ${leftOff.text}`}
+            >
+              Last time: “{leftOff.text}”
+            </div>
+          )}
           <div className="mt-3.5 flex items-center gap-2">
             <button
               className={`btn btn-primary !h-[34px] !px-4 ${launchingId === item.id ? 'launching' : ''}`}

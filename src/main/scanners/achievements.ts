@@ -7,6 +7,7 @@ import { join } from 'path'
 import type { AchievementDetail, AchievementInfo, AchievementList, Achievements } from '@shared/types'
 import { child, isKV, num, parseBinaryKV, type KV, type KVValue } from './binkv'
 import { steamRoot } from './steam'
+import { FAKE_GAME_KEY, FAKE_UNLOCKS } from '../dev'
 
 interface Bit {
   stat: string
@@ -149,8 +150,40 @@ async function statsDir(): Promise<string | null> {
   return root ? join(root, 'appcache', 'stats') : null
 }
 
+/** NOVA_FAKE_UNLOCKS (dev): the stand-in game's pretend achievements, one more unlocked every 30 s since start. */
+const fakeStart = Date.now()
+function fakeGame(): GameResult {
+  const now = Date.now()
+  const list = Array.from({ length: 10 }, (_, i) => {
+    const at = fakeStart + (i + 1) * 30_000
+    return {
+      name: `Stand-in Achievement ${i + 1}`,
+      desc: `Pretend achievement number ${i + 1}`,
+      at: at <= now ? at : 0
+    }
+  })
+  const done = list.filter((a) => a.at > 0)
+  const lastAt = Math.max(0, ...done.map((a) => a.at))
+  return {
+    done: done.length,
+    total: list.length,
+    lastAt,
+    recent: [...done].sort((a, b) => b.at - a.at).slice(0, 5),
+    list
+  }
+}
+
 /** Achievement counts for every Steam game that has any, keyed by gameKey ('steam:<appid>'). */
 export async function scanAchievements(): Promise<Achievements> {
+  if (FAKE_UNLOCKS) {
+    const f = fakeGame()
+    const real = await scanReal()
+    return { ...real, [FAKE_GAME_KEY]: { done: f.done, total: f.total, lastAt: f.lastAt } }
+  }
+  return scanReal()
+}
+
+async function scanReal(): Promise<Achievements> {
   if (all && Date.now() - all.at < ALL_TTL_MS) return all.value
   const dir = await statsDir()
   const value: Achievements = {}
@@ -172,19 +205,78 @@ export async function scanAchievements(): Promise<Achievements> {
   return value
 }
 
+/** Forgets the every-game counts (kept a minute) after an unlock, so the next read has the new number. */
+export function forgetAchievementCounts(): void {
+  all = null
+}
+
 /** Every achievement of one game, locked ones too (the game page). */
 export async function achievementList(key: string): Promise<AchievementList | null> {
   const r = await achievementDetail(key)
   return r ? { done: r.done, total: r.total, lastAt: r.lastAt, list: (r as GameResult).list } : null
 }
 
+/**
+ * Steam's stats files grouped by appid, listed at most every 10 s (a year's Rewind asks about dozens of games in a
+ * row; listing the whole folder for each one took about 3 s).
+ */
+let listing: { dir: string; at: number; byApp: Promise<Map<string, string[]>> } | null = null
+function statFilesByApp(dir: string): Promise<Map<string, string[]>> {
+  if (listing && listing.dir === dir && Date.now() - listing.at < 10_000) return listing.byApp
+  const byApp = fs
+    .readdir(dir)
+    .catch(() => [] as string[])
+    .then((names) => {
+      const map = new Map<string, string[]>()
+      for (const n of names) {
+        const m = /^UserGameStats_\d+_(\d+)\.bin$/i.exec(n)
+        if (m) map.set(m[1], [...(map.get(m[1]) ?? []), n])
+      }
+      return map
+    })
+  listing = { dir, at: Date.now(), byApp }
+  return byApp
+}
+
 /** One game's counts plus its newest unlocks (the Edit dialog). */
 export async function achievementDetail(key: string): Promise<AchievementDetail | null> {
+  if (FAKE_UNLOCKS && key === FAKE_GAME_KEY) return fakeGame()
   const m = /^steam:(\d+)$/.exec(key)
   const dir = m ? await statsDir() : null
   if (!m || !dir) return null
-  const names = await fs.readdir(dir).catch(() => [] as string[])
-  const files = names.filter((n) => new RegExp(`^UserGameStats_\\d+_${m[1]}\\.bin$`, 'i').test(n))
-  const r = await readGame(dir, m[1], files)
+  const r = await readGame(dir, m[1], (await statFilesByApp(dir)).get(m[1]) ?? [])
   return r && r.total ? r : null
+}
+
+/**
+ * Achievements of one game unlocked between two times (2.5: the session recap and the "Unlocked …" toast), oldest
+ * first, with the game's progress. Achievements Steam unlocked without a time (at = 1) never count.
+ */
+export async function unlocksBetween(
+  key: string,
+  from: number,
+  to: number
+): Promise<{ unlocked: { name: string; desc?: string; at: number }[]; done: number; total: number } | null> {
+  const r = await achievementList(key)
+  if (!r) return null
+  const unlocked = r.list
+    .filter((a) => a.at > 1 && a.at > from && a.at <= to)
+    .sort((a, b) => a.at - b.at)
+    .map((a) => ({ name: a.name, ...(a.desc ? { desc: a.desc } : {}), at: a.at }))
+  return { unlocked, done: r.done, total: r.total }
+}
+
+/** Every Steam achievement unlocked between two times, across all games (the weekly recap and Rewind), newest first. */
+export async function achievementsBetween(
+  from: number,
+  to: number
+): Promise<{ key: string; name: string; at: number }[]> {
+  const all = await scanAchievements()
+  const out: { key: string; name: string; at: number }[] = []
+  for (const [key, info] of Object.entries(all)) {
+    if (info.lastAt <= from) continue // nothing new in this game since before the period
+    const r = await unlocksBetween(key, from, to)
+    for (const u of r?.unlocked ?? []) out.push({ key, name: u.name, at: u.at })
+  }
+  return out.sort((a, b) => b.at - a.at)
 }
