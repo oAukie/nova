@@ -5,6 +5,7 @@
 //   3. game launchers and chat apps (Steam, Epic, Discord, Battle.net, …)
 //   4. entertainment sites (YouTube, Netflix, Twitch, Reddit, TikTok, …). Music stays (Spotify, YouTube Music).
 //   5. a launch group only when every step is one of the above
+//   6. a stack (2.6) hides its tiles one by one, and hides itself once none are left
 import type { GroupStep, LaunchItem, NovaConfig, Section, TimerState } from './types'
 import { gameKey } from './games'
 import { withDefaults } from './settings'
@@ -12,6 +13,7 @@ import { withDefaults } from './settings'
 type Tile = Pick<LaunchItem, 'kind' | 'name' | 'target'> &
   Partial<Pick<LaunchItem, 'startMenuName' | 'workMode'>> & {
     steps?: GroupStep[]
+    items?: Tile[]
   }
 
 /** Launchers, stores and chat apps, matched against the AppID / path, the name and the Start menu name. */
@@ -79,6 +81,10 @@ const onList = (host: string, list: string[]): boolean =>
 
 /** What Nova does with this tile in Work Mode when the tile has no choice of its own. */
 export function distractingByDefault(item: Tile): boolean {
+  if (item.kind === 'stack') {
+    const kids = item.items ?? []
+    return kids.length > 0 && kids.every((k) => isDistraction(k))
+  }
   if (item.kind === 'group') {
     const steps = item.steps ?? []
     return steps.length > 0 && steps.every((s) => distractingByDefault(s))
@@ -105,9 +111,20 @@ export function isDistraction(item: Tile): boolean {
 /** The board in Work Mode: distracting tiles hidden; sections they emptied (and empty cover sections) left out. */
 export function workSections(sections: Section[]): Section[] {
   return sections.flatMap((s) => {
-    const items = s.items.filter((i) => !isDistraction(i))
+    let changed = false
+    const items = s.items.flatMap((i): LaunchItem[] => {
+      if (i.kind !== 'stack') {
+        if (!isDistraction(i)) return [i]
+        changed = true
+        return []
+      }
+      const kids = (i.items ?? []).filter((k) => !isDistraction(k))
+      if (kids.length === (i.items ?? []).length) return [i]
+      changed = true
+      return kids.length ? [{ ...i, items: kids }] : []
+    })
     if (!items.length && (s.items.length > 0 || s.layout === 'covers')) return []
-    return [items.length === s.items.length ? s : { ...s, items }]
+    return [changed ? { ...s, items } : s]
   })
 }
 

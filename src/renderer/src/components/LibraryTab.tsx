@@ -10,6 +10,7 @@ import {
   SquareMousePointer
 } from 'lucide-react'
 import type { LaunchItem, LibraryGame, PickedPath, Section } from '@shared/types'
+import { sectionTiles } from '@shared/profiles'
 import { libraryKeyOf, SOURCE_NAMES, type GameSource } from '@shared/games'
 import { CoverArt } from './CoverArt'
 import { newId } from '../state/useNova'
@@ -51,7 +52,7 @@ export function LibraryTab({
   const added = useMemo(
     () =>
       new Set(
-        section.items
+        sectionTiles(section)
           .map((i) => libraryKeyOf(i.target, games ?? []))
           .filter((k): k is string => !!k)
       ),

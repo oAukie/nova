@@ -1,5 +1,5 @@
 // Settings defaults and validation, shared by the main process (behavior) and the renderer (looks).
-import type { Settings } from './types'
+import type { Settings, ShelfId, Theme, WidgetId, WidgetSize } from './types'
 
 export type FullSettings = Required<Settings>
 
@@ -58,7 +58,25 @@ export const DEFAULT_SETTINGS: FullSettings = {
   showRewind: true,
   weekSeen: '',
   rewindSeen: '',
-  shotHotkey: ''
+  shotHotkey: '',
+  widgetOrder: ['stats', 'timer', 'events', 'screenTime', 'captures', 'notes'],
+  widgetSize: {},
+  shelfOrder: ['period', 'recap', 'spotlight', 'upNext', 'almost'],
+  accentCustom: ['#8b97ff', '#5fe3d6'],
+  themes: [],
+  accentFollow: false,
+  browser: ''
+}
+
+export const WIDGET_IDS: WidgetId[] = ['stats', 'timer', 'events', 'screenTime', 'captures', 'notes']
+export const SHELF_IDS: ShelfId[] = ['period', 'recap', 'spotlight', 'upNext', 'almost']
+const WIDGET_SIZES: WidgetSize[] = ['s', 'm', 'l']
+
+/** A saved order: known ids once each, in the saved order, then any missing ones in their default order. */
+export function cleanOrder<T extends string>(raw: unknown, all: readonly T[]): T[] {
+  const saved = Array.isArray(raw) ? raw.filter((x): x is T => all.includes(x as T)) : []
+  const kept = [...new Set(saved)]
+  return [...kept, ...all.filter((id) => !kept.includes(id))]
 }
 
 /** Shortcuts offered for the Quick bar (Electron accelerators). '' = off. */
@@ -155,14 +173,77 @@ export const TINT_RANGE = { min: 0.15, max: 0.75 }
  */
 export const SOLID_BG = '#3f3f3f'
 
-const ACCENT_KEYS = ['nova', 'ocean', 'mint', 'sunset', 'rose', 'violet', 'mono']
+/** Accent presets (their colors are in shared/theme.ts ACCENTS); 'custom' uses Settings.accentCustom. */
+export const ACCENT_KEYS = ['nova', 'ocean', 'mint', 'sunset', 'rose', 'violet', 'mono']
+/** Ids of the built-in themes (shared/theme.ts BUILT_IN_THEMES); a saved theme can't take one. */
+export const BUILT_IN_THEME_IDS = ['nova', 'midnight', 'aurora', 'ember', 'neon', 'dusk', 'mono']
+export const THEMES_MAX = 12
+export const THEME_NAME_MAX = 40
+const HEX = /^#[0-9a-f]{6}$/i
+
+/** Two '#rrggbb' colors (lower case), else undefined. */
+export function cleanColors(v: unknown): [string, string] | undefined {
+  return Array.isArray(v) &&
+    v.length === 2 &&
+    v.every((c) => typeof c === 'string' && HEX.test(c))
+    ? [String(v[0]).toLowerCase(), String(v[1]).toLowerCase()]
+    : undefined
+}
+
+/** A valid theme or null. Unknown accents fall back to Nova's; a picture is only kept for the Picture background. */
+export function cleanTheme(raw: unknown): Theme | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const t = raw as Record<string, unknown>
+  if (typeof t.id !== 'string' || !ID.test(t.id)) return null
+  const name = typeof t.name === 'string' ? t.name.replace(/\s+/g, ' ').trim().slice(0, THEME_NAME_MAX) : ''
+  if (!name) return null
+  const custom = cleanColors(t.accentCustom)
+  const accent =
+    t.accent === 'custom'
+      ? custom
+        ? 'custom'
+        : 'nova'
+      : typeof t.accent === 'string' && ACCENT_KEYS.includes(t.accent)
+        ? t.accent
+        : 'nova'
+  const surface = t.surface === 'glass' || t.surface === 'image' ? t.surface : 'solid'
+  const tint =
+    typeof t.tint === 'number' && Number.isFinite(t.tint)
+      ? Math.min(TINT_RANGE.max, Math.max(TINT_RANGE.min, Math.round(t.tint * 100) / 100))
+      : DEFAULT_SETTINGS.tint
+  const out: Theme = { id: t.id, name, accent, surface, tint }
+  if (accent === 'custom' && custom) out.accentCustom = custom
+  if (surface === 'image') {
+    if (typeof t.backgroundImage === 'string' && BACKGROUND_FILE.test(t.backgroundImage))
+      out.backgroundImage = t.backgroundImage
+    out.backgroundBlur =
+      typeof t.backgroundBlur === 'number' && Number.isFinite(t.backgroundBlur)
+        ? Math.min(40, Math.max(0, Math.round(t.backgroundBlur)))
+        : DEFAULT_SETTINGS.backgroundBlur
+  }
+  return out
+}
 
 /** Keeps only valid values; anything missing or invalid is left out (callers fill defaults). */
 export function cleanSettings(raw: unknown): Settings {
   const s = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const out: Settings = {}
   if (typeof s.userName === 'string') out.userName = s.userName.slice(0, 40)
-  if (typeof s.accent === 'string' && ACCENT_KEYS.includes(s.accent)) out.accent = s.accent
+  if (typeof s.accent === 'string' && (ACCENT_KEYS.includes(s.accent) || s.accent === 'custom'))
+    out.accent = s.accent
+  const accentCustom = cleanColors(s.accentCustom)
+  if (accentCustom) out.accentCustom = accentCustom
+  if (Array.isArray(s.themes)) {
+    const seen = new Set<string>(BUILT_IN_THEME_IDS)
+    const themes: Theme[] = []
+    for (const raw of s.themes) {
+      const t = cleanTheme(raw)
+      if (!t || seen.has(t.id)) continue
+      seen.add(t.id)
+      themes.push(t)
+    }
+    out.themes = themes.slice(0, THEMES_MAX)
+  }
   if (typeof s.tint === 'number' && Number.isFinite(s.tint))
     out.tint = Math.min(TINT_RANGE.max, Math.max(TINT_RANGE.min, s.tint))
   if (s.tileSize === 'compact' || s.tileSize === 'normal' || s.tileSize === 'large')
@@ -194,7 +275,8 @@ export function cleanSettings(raw: unknown): Settings {
     'autoBackup',
     'closeAsked',
     'showWeekly',
-    'showRewind'
+    'showRewind',
+    'accentFollow'
   ] as const) {
     if (typeof s[key] === 'boolean') out[key] = s[key] as boolean
   }
@@ -234,6 +316,8 @@ export function cleanSettings(raw: unknown): Settings {
     out.shotHotkey = s.shotHotkey
   if (typeof s.backupFolder === 'string' && (s.backupFolder === '' || ABS_PATH.test(s.backupFolder)))
     out.backupFolder = s.backupFolder
+  if (typeof s.browser === 'string' && (s.browser === '' || /^[a-z0-9-]{1,40}$/.test(s.browser)))
+    out.browser = s.browser
   if (typeof s.gamingProfile === 'string' && (s.gamingProfile === '' || ID.test(s.gamingProfile)))
     out.gamingProfile = s.gamingProfile
   const ids = (v: unknown, max: number): string[] | undefined =>
@@ -247,6 +331,16 @@ export function cleanSettings(raw: unknown): Settings {
   if (dockItems) out.dockItems = dockItems
   const captureOff = ids(s.captureOff, 32)
   if (captureOff) out.captureOff = captureOff
+  if (s.widgetOrder !== undefined) out.widgetOrder = cleanOrder(s.widgetOrder, WIDGET_IDS)
+  if (s.shelfOrder !== undefined) out.shelfOrder = cleanOrder(s.shelfOrder, SHELF_IDS)
+  if (s.widgetSize && typeof s.widgetSize === 'object') {
+    const sizes: Partial<Record<WidgetId, WidgetSize>> = {}
+    for (const id of WIDGET_IDS) {
+      const v = (s.widgetSize as Record<string, unknown>)[id]
+      if (WIDGET_SIZES.includes(v as WidgetSize) && v !== 'm') sizes[id] = v as WidgetSize
+    }
+    out.widgetSize = sizes
+  }
   if (Array.isArray(s.captureFolders))
     out.captureFolders = [
       ...new Set(

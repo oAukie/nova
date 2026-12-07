@@ -375,7 +375,11 @@ function summary(): ActivitySummary {
   }
   return {
     tracking: trackingOn(),
-    today: { tracked: Math.round(today?.tracked ?? 0), apps: toApps(today?.apps ?? {}) },
+    today: {
+      tracked: Math.round(today?.tracked ?? 0),
+      apps: toApps(today?.apps ?? {}),
+      focus: { rounds: today?.focus?.n ?? 0, minutes: today?.focus?.m ?? 0 }
+    },
     week: { days, apps: toApps(weekApps) },
     sessions: data.sessions.slice(0, 20),
     playing: Object.entries(data.open).map(([key, o]) => ({ key, name: o.name, start: o.start }))

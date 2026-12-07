@@ -12,6 +12,7 @@ const api: NovaApi = {
   scanApps: (force) => ipcRenderer.invoke('apps:scan', force),
   scanGames: (force) => ipcRenderer.invoke('games:scan', force),
   pickPaths: (kind) => ipcRenderer.invoke('paths:pick', kind),
+  listBrowsers: () => ipcRenderer.invoke('browsers:list'),
   pickImage: () => ipcRenderer.invoke('image:pick'),
   fetchFavicon: (url) => ipcRenderer.invoke('favicon:fetch', url),
   onStats: (callback) => {
@@ -67,6 +68,21 @@ const api: NovaApi = {
   setRunningActive: (active) => ipcRenderer.send('running:active', active),
   pickBackground: () => ipcRenderer.invoke('background:pick'),
   wallpaperBackground: () => ipcRenderer.invoke('background:wallpaper'),
+  exportTheme: (theme, withPicture) => ipcRenderer.invoke('theme:export', theme, withPicture),
+  importTheme: () => ipcRenderer.invoke('theme:import'),
+  artPalette: (file) => ipcRenderer.invoke('art:palette', file),
+  setAdaptiveAccent: (colors) => ipcRenderer.send('look:accent', colors),
+  onAdaptiveAccent: (callback) => {
+    const listener = (_e: IpcRendererEvent, colors: [string, string] | null): void => callback(colors)
+    ipcRenderer.on('look:accent', listener)
+    ipcRenderer
+      .invoke('look:get-accent')
+      .then(callback)
+      .catch(() => {})
+    return () => {
+      ipcRenderer.removeListener('look:accent', listener)
+    }
+  },
   getTimer: () => ipcRenderer.invoke('timer:get'),
   timerControl: (command) => ipcRenderer.send('timer:control', command),
   onTimer: (callback) => {

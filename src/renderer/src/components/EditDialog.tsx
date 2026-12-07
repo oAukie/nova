@@ -1,5 +1,15 @@
 import { useContext, useEffect, useState } from 'react'
-import { Clock3, ImagePlus, RefreshCw, Trash2, Trophy } from 'lucide-react'
+import {
+  ChevronDown,
+  ChevronUp,
+  Clock3,
+  ImagePlus,
+  Layers,
+  LogOut,
+  RefreshCw,
+  Trash2,
+  Trophy
+} from 'lucide-react'
 import type { AchievementDetail, LaunchItem, LibraryGame } from '@shared/types'
 import { gameKey, SOURCE_NAMES } from '@shared/games'
 import { Modal } from './Modal'
@@ -9,6 +19,8 @@ import { COLOR_PRESETS, GLYPHS, colorsFor, normalizeUrl } from '../lib/visuals'
 import { formatAgo, GameStatsContext, statsLine } from '../state/board'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import type { ShortcutScope } from '../lib/shortcuts'
+import { LaunchOptionsFields } from './LaunchOptions'
+import { cleanLaunchOptions } from '@shared/launch'
 
 interface Props {
   item: LaunchItem | null
@@ -21,11 +33,28 @@ interface Props {
   onSave: (id: string, patch: Partial<LaunchItem>) => void
   onRemove: (item: LaunchItem) => void
   onClose: () => void
+  /** Stacks (2.6): its tiles as they are now (changes to them apply at once, not on Save). */
+  stackTiles?: LaunchItem[]
+  onStackTile?: (op: 'up' | 'down' | 'out' | 'remove', tile: LaunchItem) => void
+  /** Settings → Behavior → Open websites in (2.6), shown as the usual browser. */
+  defaultBrowser?: string
 }
 
 type Draft = Pick<
   LaunchItem,
-  'name' | 'target' | 'icon' | 'glyph' | 'colors' | 'cover' | 'hero' | 'logo' | 'hotkey'
+  | 'name'
+  | 'target'
+  | 'icon'
+  | 'glyph'
+  | 'colors'
+  | 'cover'
+  | 'hero'
+  | 'logo'
+  | 'hotkey'
+  | 'args'
+  | 'cwd'
+  | 'browser'
+  | 'appWindow'
 >
 
 const isEditableTarget = (item: LaunchItem): boolean =>
@@ -34,7 +63,11 @@ const isEditableTarget = (item: LaunchItem): boolean =>
 /** "34 of 60 achievements", and the newest unlocks (from Steam's files, via main). */
 function AchievementLine({ target }: { target: string }): React.JSX.Element | null {
   const key = gameKey(target)
-  const [detail, setDetail] = useState<{ key: string; at: number; value: AchievementDetail | null } | null>(null)
+  const [detail, setDetail] = useState<{
+    key: string
+    at: number
+    value: AchievementDetail | null
+  } | null>(null)
   useEffect(() => {
     if (!key) return
     let live = true
@@ -51,8 +84,8 @@ function AchievementLine({ target }: { target: string }): React.JSX.Element | nu
   return (
     <div className="flex flex-col gap-1 text-[12px] text-ink-dim">
       <span className="flex items-center gap-2">
-        <Trophy size={13} className={d.done >= d.total ? 'text-[#f5c451]' : 'text-ink-faint'} /> {d.done} of {d.total}{' '}
-        achievements{d.done >= d.total ? ' · all done!' : ''}
+        <Trophy size={13} className={d.done >= d.total ? 'text-[#f5c451]' : 'text-ink-faint'} />{' '}
+        {d.done} of {d.total} achievements{d.done >= d.total ? ' · all done!' : ''}
       </span>
       {d.recent.length > 0 && (
         <span className="pl-[21px] text-[11.5px] leading-relaxed text-ink-faint">
@@ -74,7 +107,10 @@ export function EditDialog({
   shortcuts,
   onSave,
   onRemove,
-  onClose
+  onClose,
+  stackTiles,
+  onStackTile,
+  defaultBrowser = ''
 }: Props): React.JSX.Element | null {
   // Each opening starts a fresh draft; the last one stays visible while the dialog animates closed.
   // (React's "adjust state during render" pattern instead of an effect.)
@@ -86,9 +122,10 @@ export function EditDialog({
     setPrevLive(liveItem)
     if (liveItem && liveItem.id !== prevLive?.id) {
       const { name, target, icon, glyph, colors, cover, hero, logo, hotkey } = liveItem
+      const { args, cwd, browser, appWindow } = liveItem
       setSession({
         item: liveItem,
-        draft: { name, target, icon, glyph, colors, cover, hero, logo, hotkey }
+        draft: { name, target, icon, glyph, colors, cover, hero, logo, hotkey, args, cwd, browser, appWindow }
       })
     }
   }
@@ -100,14 +137,38 @@ export function EditDialog({
 
   if (!item || !draft) return null
 
+  const isStack = item.kind === 'stack'
+  const tiles = stackTiles ?? item.items ?? []
   const targetOk = item.kind !== 'web' || !!normalizeUrl(draft.target)
-  const canSave = draft.name.trim().length > 0 && draft.target.trim().length > 0 && targetOk
+  const canSave =
+    draft.name.trim().length > 0 && (isStack || draft.target.trim().length > 0) && targetOk
 
   const save = (): void => {
     if (!canSave) return
+    if (isStack) {
+      // A stack keeps its tiles (they're edited live below); only its own look and name are saved here.
+      onSave(item.id, {
+        name: draft.name.trim().slice(0, 60),
+        glyph: draft.glyph,
+        colors: draft.colors,
+        icon: draft.icon
+      })
+      onClose()
+      return
+    }
     const target =
       item.kind === 'web' ? (normalizeUrl(draft.target) ?? draft.target) : draft.target.trim()
-    onSave(item.id, { ...draft, name: draft.name.trim(), target })
+    // Launch options that fit the (maybe edited) target; the others are cleared (2.6).
+    const opts = cleanLaunchOptions(target, draft)
+    onSave(item.id, {
+      ...draft,
+      name: draft.name.trim(),
+      target,
+      args: opts.args,
+      cwd: opts.cwd,
+      browser: opts.browser,
+      appWindow: opts.appWindow
+    })
     onClose()
   }
 
@@ -144,19 +205,20 @@ export function EditDialog({
   return (
     <Modal
       open={!!liveItem}
-      title="Edit tile"
+      title={isStack ? 'Edit stack' : 'Edit tile'}
       onClose={onClose}
       width={560}
       footer={
         <>
           <button
             className="btn btn-ghost-danger mr-auto"
+            title={isStack ? 'Its tiles go back into the section (you can undo it)' : undefined}
             onClick={() => {
               onRemove(item)
               onClose()
             }}
           >
-            <Trash2 size={14} /> Remove
+            {isStack ? <Layers size={14} /> : <Trash2 size={14} />} {isStack ? 'Unstack' : 'Remove'}
           </button>
           <button className="btn" onClick={onClose}>
             Cancel
@@ -221,7 +283,7 @@ export function EditDialog({
           <div className="flex w-[104px] shrink-0 flex-col items-center gap-2 pt-1">
             <div className="grid h-[88px] w-[88px] place-items-center rounded-2xl bg-white/[0.04]">
               <ItemIcon
-                item={{ ...draft, kind: item.kind, name: draft.name || item.name }}
+                item={{ ...draft, kind: item.kind, items: tiles, name: draft.name || item.name }}
                 size={64}
               />
             </div>
@@ -242,36 +304,97 @@ export function EditDialog({
               onKeyDown={(e) => e.key === 'Enter' && save()}
             />
           </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="text-[12px] text-ink-faint">
-              {item.kind === 'web' ? 'Address' : isEditableTarget(item) ? 'Location' : 'Opens'}
-            </span>
-            {isEditableTarget(item) ? (
-              <input
-                className={`input ${targetOk ? '' : 'border-[#ff7a85]/60'}`}
-                value={draft.target}
-                spellCheck={false}
-                onChange={(e) => set({ target: e.target.value })}
-                onKeyDown={(e) => e.key === 'Enter' && save()}
+          {!isStack && (
+            <>
+              <label className="flex flex-col gap-1.5">
+                <span className="text-[12px] text-ink-faint">
+                  {item.kind === 'web' ? 'Address' : isEditableTarget(item) ? 'Location' : 'Opens'}
+                </span>
+                {isEditableTarget(item) ? (
+                  <input
+                    className={`input ${targetOk ? '' : 'border-[#ff7a85]/60'}`}
+                    value={draft.target}
+                    spellCheck={false}
+                    onChange={(e) => set({ target: e.target.value })}
+                    onKeyDown={(e) => e.key === 'Enter' && save()}
+                  />
+                ) : (
+                  <div className="input truncate text-ink-faint" title={item.target}>
+                    {item.startMenuName ? `Start menu: ${item.startMenuName}` : item.target}
+                  </div>
+                )}
+              </label>
+              <ShortcutRecorder
+                value={draft.hotkey}
+                itemId={item.id}
+                scope={shortcuts}
+                onChange={(hotkey) => set({ hotkey })}
               />
-            ) : (
-              <div className="input truncate text-ink-faint" title={item.target}>
-                {item.startMenuName ? `Start menu: ${item.startMenuName}` : item.target}
+              <LaunchOptionsFields
+                target={item.kind === 'web' ? (normalizeUrl(draft.target) ?? draft.target) : draft.target}
+                value={draft}
+                defaultBrowser={defaultBrowser}
+                onChange={set}
+              />
+            </>
+          )}
+          {isStack && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-[12px] text-ink-faint">
+                Tiles in this stack <span className="tabular-nums">({tiles.length})</span>
+              </span>
+              <div className="stack-edit-list">
+                {tiles.map((t, n) => (
+                  <div key={t.id} className="stack-edit-row">
+                    <ItemIcon item={t} size={24} />
+                    <span className="min-w-0 flex-1 truncate text-[12.5px]">{t.name}</span>
+                    <button
+                      className="icon-btn"
+                      title="Move up"
+                      disabled={n === 0}
+                      onClick={() => onStackTile?.('up', t)}
+                    >
+                      <ChevronUp size={14} />
+                    </button>
+                    <button
+                      className="icon-btn"
+                      title="Move down"
+                      disabled={n === tiles.length - 1}
+                      onClick={() => onStackTile?.('down', t)}
+                    >
+                      <ChevronDown size={14} />
+                    </button>
+                    <button
+                      className="icon-btn"
+                      title="Move out of the stack (next to it in the section)"
+                      onClick={() => onStackTile?.('out', t)}
+                    >
+                      <LogOut size={13} />
+                    </button>
+                    <button
+                      className="icon-btn hover:!text-[#ff8a94]"
+                      title={`Remove ${t.name} from Nova`}
+                      onClick={() => onStackTile?.('remove', t)}
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                ))}
               </div>
-            )}
-          </label>
-          <ShortcutRecorder
-            value={draft.hotkey}
-            itemId={item.id}
-            scope={shortcuts}
-            onChange={(hotkey) => set({ hotkey })}
-          />
+              <span className="text-[11.5px] text-ink-faint">
+                Add tiles by dragging them onto the stack in edit mode, or right-click a tile → Add
+                to stack….
+              </span>
+            </div>
+          )}
           {playtime && (
             <div className="flex items-center gap-2 text-[12px] text-ink-dim">
               <Clock3 size={13} className="text-ink-faint" /> {playtime}
             </div>
           )}
-          {gameStats.achievements[gameKey(item.target) ?? ''] && <AchievementLine target={item.target} />}
+          {gameStats.achievements[gameKey(item.target) ?? ''] && (
+            <AchievementLine target={item.target} />
+          )}
         </div>
       </div>
 
@@ -286,7 +409,12 @@ export function EditDialog({
                 <RefreshCw size={12} /> Site icon
               </button>
             )}
-            {draft.icon && draft.glyph && (
+            {isStack && (draft.glyph || draft.icon) && (
+              <button className="chip" onClick={() => set({ glyph: undefined, icon: undefined })}>
+                Use its tiles
+              </button>
+            )}
+            {!isStack && draft.icon && draft.glyph && (
               <button className="chip" onClick={() => set({ glyph: undefined })}>
                 Use original icon
               </button>

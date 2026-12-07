@@ -2,7 +2,7 @@
 // The widget shows the latest six; "See all" opens a gallery: Recent (by day), By game (2.5 albums) and Favorites
 // (2.5). Click opens the file in its usual app; ★ (on hover, or right-click) keeps a favorite (Rewind shows those
 // first); right-click also offers Show in folder and Copy image.
-import { useEffect, useMemo, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import {
   ArrowLeft,
   Copy,
@@ -12,7 +12,7 @@ import {
   SquareArrowOutUpRight,
   Star
 } from 'lucide-react'
-import type { CaptureAlbum, CaptureItem } from '@shared/types'
+import type { CaptureAlbum, CaptureItem, WidgetSize } from '@shared/types'
 import { iconUrl } from '../lib/visuals'
 import { timeOfDay, todayKey } from '../lib/time'
 import { useClock } from '../state/clock'
@@ -130,7 +130,9 @@ function useCaptureMenu(onChanged?: () => void): {
   }
 }
 
-export function CapturesWidget(): React.JSX.Element | null {
+const THUMBS: Record<WidgetSize, number> = { s: 3, m: 6, l: 12 }
+
+function CapturesWidgetView({ size = 'm' }: { size?: WidgetSize }): React.JSX.Element | null {
   const items = useCaptures()
   const [galleryOpen, setGalleryOpen] = useState(false)
   const { open, menu } = useCaptureMenu()
@@ -161,7 +163,7 @@ export function CapturesWidget(): React.JSX.Element | null {
       >
         {items ? (
           <div className="grid grid-cols-3 gap-1.5">
-            {items.slice(0, 6).map((i) => (
+            {items.slice(0, THUMBS[size]).map((i) => (
               <Thumb key={i.id} item={i} onMenu={open} />
             ))}
           </div>
@@ -379,3 +381,6 @@ function Gallery({
     </Modal>
   )
 }
+
+/** Memoized: it keeps its own data, so hub re-renders skip it. */
+export const CapturesWidget = memo(CapturesWidgetView)

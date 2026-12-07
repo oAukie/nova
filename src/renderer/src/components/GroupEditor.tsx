@@ -1,14 +1,27 @@
 // Launch groups: one tile that opens several apps / sites / folders in order. The editor is used inline in the
 // Add dialog ("Launch group" tab) and inside GroupDialog when editing an existing group.
 import { useEffect, useMemo, useState } from 'react'
-import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
-import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent
+} from '@dnd-kit/core'
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy
+} from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { Globe, GripVertical, LayoutGrid, Loader2, Plus, Search, X } from 'lucide-react'
 import type { GroupStep, LaunchItem, StartApp } from '@shared/types'
 import { GROUP_DELAYS, GROUP_MAX_STEPS } from '@shared/settings'
 import { COLOR_PRESETS, GLYPHS, colorsFor, nameFromUrl, normalizeUrl } from '../lib/visuals'
 import { newId } from '../state/useNova'
+import { cleanLaunchOptions } from '@shared/launch'
 import { ItemIcon } from './ItemIcon'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import type { ShortcutScope } from '../lib/shortcuts'
@@ -23,19 +36,35 @@ export interface GroupDraft {
   hotkey?: string
 }
 
-type StepSource = Pick<LaunchItem, 'name' | 'kind' | 'target' | 'icon' | 'glyph' | 'colors' | 'cover' | 'startMenuName'>
+type StepSource = Pick<
+  LaunchItem,
+  | 'name'
+  | 'kind'
+  | 'target'
+  | 'icon'
+  | 'glyph'
+  | 'colors'
+  | 'cover'
+  | 'startMenuName'
+  | 'args'
+  | 'cwd'
+  | 'browser'
+  | 'appWindow'
+>
 
 function stepFrom(i: StepSource): GroupStep {
   return {
     id: newId(),
     name: i.name,
-    kind: i.kind === 'group' ? 'app' : i.kind,
+    kind: i.kind === 'group' || i.kind === 'stack' ? 'app' : i.kind,
     target: i.target,
     ...(i.icon ? { icon: i.icon } : {}),
     ...(i.glyph ? { glyph: i.glyph } : {}),
     ...(i.colors ? { colors: i.colors } : {}),
     ...(i.cover ? { cover: i.cover } : {}),
     ...(i.startMenuName ? { startMenuName: i.startMenuName } : {}),
+    // 2.6: a tile's arguments / start folder / browser go with it.
+    ...cleanLaunchOptions(i.target, i),
     delayMs: 0
   }
 }
@@ -43,8 +72,16 @@ function stepFrom(i: StepSource): GroupStep {
 const delayLabel = (ms: number): string => (ms ? `Wait ${ms / 1000} s` : 'No wait')
 
 /** The group's icon as the tile shows it (step icons in a 2×2 grid, or the chosen glyph). */
-function draftIcon(d: GroupDraft): Pick<LaunchItem, 'name' | 'kind' | 'glyph' | 'colors' | 'steps'> {
-  return { name: d.name || 'Group', kind: 'group', glyph: d.glyph, colors: d.colors, steps: d.steps }
+function draftIcon(
+  d: GroupDraft
+): Pick<LaunchItem, 'name' | 'kind' | 'glyph' | 'colors' | 'steps'> {
+  return {
+    name: d.name || 'Group',
+    kind: 'group',
+    glyph: d.glyph,
+    colors: d.colors,
+    steps: d.steps
+  }
 }
 
 export function GroupEditor({
@@ -73,7 +110,8 @@ export function GroupEditor({
     setDraft((d) => (d.steps.length >= GROUP_MAX_STEPS ? d : { ...d, steps: [...d.steps, step] }))
   const patchStep = (id: string, patch: Partial<GroupStep>): void =>
     setDraft((d) => ({ ...d, steps: d.steps.map((s) => (s.id === id ? { ...s, ...patch } : s)) }))
-  const removeStep = (id: string): void => setDraft((d) => ({ ...d, steps: d.steps.filter((s) => s.id !== id) }))
+  const removeStep = (id: string): void =>
+    setDraft((d) => ({ ...d, steps: d.steps.filter((s) => s.id !== id) }))
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }))
   const onDragEnd = ({ active, over }: DragEndEvent): void => {
@@ -126,7 +164,10 @@ export function GroupEditor({
         <div className="mt-3 rounded-xl bg-white/[0.04] p-2.5">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-[12px] text-ink-faint">Icon</span>
-            <button className={`chip ${!draft.glyph ? 'chip-on' : ''}`} onClick={() => set({ glyph: undefined })}>
+            <button
+              className={`chip ${!draft.glyph ? 'chip-on' : ''}`}
+              onClick={() => set({ glyph: undefined })}
+            >
               <LayoutGrid size={12} /> Step icons
             </button>
           </div>
@@ -135,9 +176,16 @@ export function GroupEditor({
               <button
                 key={key}
                 title={key}
-                onClick={() => set({ glyph: key, colors: draft.colors ?? colorsFor({ name: draft.name || 'Group' }) })}
+                onClick={() =>
+                  set({
+                    glyph: key,
+                    colors: draft.colors ?? colorsFor({ name: draft.name || 'Group' })
+                  })
+                }
                 className={`grid aspect-square place-items-center rounded-lg transition-colors ${
-                  draft.glyph === key ? 'bg-accent/25 text-ink ring-1 ring-accent/60' : 'text-ink-dim hover:bg-white/[0.07]'
+                  draft.glyph === key
+                    ? 'bg-accent/25 text-ink ring-1 ring-accent/60'
+                    : 'text-ink-dim hover:bg-white/[0.07]'
                 }`}
               >
                 <Glyph size={15} strokeWidth={1.8} />
@@ -175,8 +223,15 @@ export function GroupEditor({
                 Pick tiles, apps or websites on the right. Drag to change the order.
               </div>
             ) : (
-              <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
-                <SortableContext items={draft.steps.map((s) => s.id)} strategy={verticalListSortingStrategy}>
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={onDragEnd}
+              >
+                <SortableContext
+                  items={draft.steps.map((s) => s.id)}
+                  strategy={verticalListSortingStrategy}
+                >
                   {draft.steps.map((s, i) => (
                     <StepRow
                       key={s.id}
@@ -191,12 +246,19 @@ export function GroupEditor({
             )}
           </div>
         </div>
-        <StepPicker tiles={tiles} full={full} onPick={addStep} onIcon={(id, icon) => patchStep(id, { icon })} />
+        <StepPicker
+          tiles={tiles}
+          full={full}
+          onPick={addStep}
+          onIcon={(id, icon) => patchStep(id, { icon })}
+        />
       </div>
 
       <div className="mt-3 flex items-center gap-2 border-t border-white/[0.07] pt-3.5">
         <span className="text-[11.5px] text-ink-faint">
-          {draft.steps.length > 0 && !draft.name.trim() ? 'Give the group a name.' : 'Groups open everything in one click.'}
+          {draft.steps.length > 0 && !draft.name.trim()
+            ? 'Give the group a name.'
+            : 'Groups open everything in one click.'}
         </span>
         <div className="flex-1" />
         <button className="btn" onClick={onCancel}>
@@ -225,7 +287,9 @@ function StepRow({
   onDelay: (ms: number) => void
   onRemove: () => void
 }): React.JSX.Element {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: step.id })
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: step.id
+  })
   return (
     <div
       ref={setNodeRef}
@@ -343,7 +407,11 @@ function StepPicker({
               className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-faint"
             />
           </label>
-          <button className="btn self-start" disabled={full || !normalizeUrl(url)} onClick={addSite}>
+          <button
+            className="btn self-start"
+            disabled={full || !normalizeUrl(url)}
+            onClick={addSite}
+          >
             <Plus size={14} /> Add website
           </button>
           <p className="text-[11.5px] leading-relaxed text-ink-faint">
@@ -372,14 +440,22 @@ function StepPicker({
               (source === 'tiles' ? shownTiles : shownApps).map((x) => {
                 const item: StepSource =
                   'appId' in x
-                    ? { name: x.name, kind: x.isGame ? 'game' : 'app', target: x.appId, icon: x.icon, startMenuName: x.name }
+                    ? {
+                        name: x.name,
+                        kind: x.isGame ? 'game' : 'app',
+                        target: x.appId,
+                        icon: x.icon,
+                        startMenuName: x.name
+                      }
                     : x
                 return (
                   <button
                     key={'appId' in x ? x.appId : x.id}
                     className="group-pick"
                     disabled={full}
-                    title={full ? `A group can have up to ${GROUP_MAX_STEPS} steps` : `Add ${x.name}`}
+                    title={
+                      full ? `A group can have up to ${GROUP_MAX_STEPS} steps` : `Add ${x.name}`
+                    }
                     onClick={() => onPick(stepFrom(item))}
                   >
                     <ItemIcon item={item} size={24} />
@@ -390,7 +466,9 @@ function StepPicker({
               })
             )}
             {source === 'tiles' && shownTiles.length === 0 && (
-              <div className="grid h-full place-items-center text-[12.5px] text-ink-faint">No tiles match.</div>
+              <div className="grid h-full place-items-center text-[12.5px] text-ink-faint">
+                No tiles match.
+              </div>
             )}
           </div>
         </>

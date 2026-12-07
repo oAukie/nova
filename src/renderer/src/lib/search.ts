@@ -1,5 +1,6 @@
 // Search box matching, "On this PC" results, and the "Jump back in" row.
 import type { LaunchItem, LibraryGame, Section, StartApp } from '@shared/types'
+import { sectionTiles } from '@shared/profiles'
 import { gameKey, libraryKeyOf } from '@shared/games'
 
 const WORDS = /[\s\-_.:&+/()]+/
@@ -42,14 +43,14 @@ function itemScore(item: LaunchItem, q: string): number {
   return byName < 0 ? bySite : bySite < 0 ? byName : Math.min(byName, bySite)
 }
 
-/** Pinned sections with only their matching items, best matches first. */
+/** Pinned sections with only their matching items, best matches first. Stacks are searched by their tiles. */
 export function filterSections(sections: Section[], query: string): Section[] {
   const q = query.trim().toLowerCase()
   if (!q) return sections
   return sections
     .map((s) => ({
       ...s,
-      items: s.items
+      items: sectionTiles(s)
         .map((item) => ({ item, score: itemScore(item, q) }))
         .filter((x) => x.score >= 0)
         .sort((a, b) => a.score - b.score)
@@ -97,7 +98,7 @@ export function findOnPc(
   const pinnedNames = new Set<string>()
   const pinnedGames = new Set<string>()
   for (const s of sections) {
-    for (const i of s.items) {
+    for (const i of sectionTiles(s)) {
       pinnedTargets.add(i.target.toLowerCase())
       if (i.startMenuName) pinnedNames.add(i.startMenuName.toLowerCase())
       const k = libraryKeyOf(i.target, library)

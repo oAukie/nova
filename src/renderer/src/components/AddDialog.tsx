@@ -14,6 +14,7 @@ import {
   SquareMousePointer
 } from 'lucide-react'
 import type { LaunchItem, PickedPath, Section, StartApp } from '@shared/types'
+import { sectionTiles } from '@shared/profiles'
 import { LibraryTab } from './LibraryTab'
 import { GroupEditor } from './GroupEditor'
 import { Modal } from './Modal'
@@ -41,7 +42,14 @@ function defaultTab(section: Section): Tab {
   return 'apps'
 }
 
-export function AddDialog({ section: liveSection, tiles, onAdd, onUpdateItem, onError, onClose }: Props): React.JSX.Element {
+export function AddDialog({
+  section: liveSection,
+  tiles,
+  onAdd,
+  onUpdateItem,
+  onError,
+  onClose
+}: Props): React.JSX.Element {
   const [tab, setTab] = useState<Tab>('apps')
   const open = !!liveSection
   // Keep showing the last section while the dialog animates closed, and pick the
@@ -57,7 +65,10 @@ export function AddDialog({ section: liveSection, tiles, onAdd, onUpdateItem, on
   }
   const section = liveSection ?? last
 
-  const existing = useMemo(() => new Set(section?.items.map((i) => i.target.toLowerCase())), [section])
+  const existing = useMemo(
+    () => new Set(section && sectionTiles(section).map((i) => i.target.toLowerCase())),
+    [section]
+  )
 
   const tabs: { id: Tab; label: string; icon: typeof Globe }[] = [
     { id: 'apps', label: 'Apps', icon: AppWindow },
@@ -68,7 +79,12 @@ export function AddDialog({ section: liveSection, tiles, onAdd, onUpdateItem, on
   ]
 
   return (
-    <Modal open={open} title={section ? `Add to ${section.title}` : ''} onClose={onClose} width={680}>
+    <Modal
+      open={open}
+      title={section ? `Add to ${section.title}` : ''}
+      onClose={onClose}
+      width={680}
+    >
       <div className="mb-4 flex gap-1 rounded-xl bg-white/[0.05] p-1">
         {tabs.map(({ id, label, icon: Icon }) => (
           <button
@@ -83,7 +99,13 @@ export function AddDialog({ section: liveSection, tiles, onAdd, onUpdateItem, on
         ))}
       </div>
       {section && tab === 'apps' && (
-        <AppsTab section={section} existing={existing} onAdd={onAdd} onError={onError} onClose={onClose} />
+        <AppsTab
+          section={section}
+          existing={existing}
+          onAdd={onAdd}
+          onError={onError}
+          onClose={onClose}
+        />
       )}
       {section && tab === 'library' && (
         <LibraryTab section={section} onAdd={onAdd} onError={onError} onClose={onClose} />
@@ -98,7 +120,17 @@ export function AddDialog({ section: liveSection, tiles, onAdd, onUpdateItem, on
           saveLabel="Add group"
           onCancel={onClose}
           onSave={(d) => {
-            onAdd([{ id: newId(), kind: 'group', name: d.name, target: '', glyph: d.glyph, colors: d.colors, steps: d.steps }])
+            onAdd([
+              {
+                id: newId(),
+                kind: 'group',
+                name: d.name,
+                target: '',
+                glyph: d.glyph,
+                colors: d.colors,
+                steps: d.steps
+              }
+            ])
             onClose()
           }}
         />
@@ -148,7 +180,8 @@ function AppsTab({
     const q = query.trim().toLowerCase()
     return (apps ?? []).filter(
       (a) =>
-        (filter === 'all' || (filter === 'games') === a.isGame) && (!q || a.name.toLowerCase().includes(q))
+        (filter === 'all' || (filter === 'games') === a.isGame) &&
+        (!q || a.name.toLowerCase().includes(q))
     )
   }, [apps, query, filter])
 
@@ -228,7 +261,12 @@ function AppsTab({
             </button>
           ))}
         </div>
-        <button className="icon-btn" title="Rescan the Start menu" onClick={rescan} disabled={loading}>
+        <button
+          className="icon-btn"
+          title="Rescan the Start menu"
+          onClick={rescan}
+          disabled={loading}
+        >
           <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
         </button>
       </div>
@@ -241,7 +279,9 @@ function AppsTab({
             </span>
           </div>
         ) : visible.length === 0 ? (
-          <div className="grid h-full place-items-center text-[13px] text-ink-faint">No apps match.</div>
+          <div className="grid h-full place-items-center text-[13px] text-ink-faint">
+            No apps match.
+          </div>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-1.5 pb-1">
             {visible.map((a) => {
@@ -252,11 +292,13 @@ function AppsTab({
                   key={a.appId}
                   disabled={added}
                   onClick={() => toggle(a.appId)}
-                  className={`picker-cell spot ${on ? "picker-on" : ""}`}
+                  className={`picker-cell spot ${on ? 'picker-on' : ''}`}
                   title={a.name}
                 >
                   <ItemIcon item={{ name: a.name, icon: a.icon }} size={40} />
-                  <span className="w-full truncate text-center text-[12px] text-ink-dim">{a.name}</span>
+                  <span className="w-full truncate text-center text-[12px] text-ink-dim">
+                    {a.name}
+                  </span>
                   {(on || added) && (
                     <span className={`picker-check ${added ? 'opacity-50' : ''}`}>
                       <Check size={11} strokeWidth={3} />
@@ -342,13 +384,13 @@ function WebTab({
       <div>
         <div className="mb-2 text-[12px] text-ink-faint">Popular</div>
         <div className="flex flex-wrap gap-1.5">
-          {WEB_SUGGESTIONS.filter(([, u]) => !existing.has(u.toLowerCase()) && !existing.has(`${u}/`.toLowerCase())).map(
-            ([label, u]) => (
-              <button key={u} className="chip" onClick={() => add(`${u}/`, label)}>
-                {label}
-              </button>
-            )
-          )}
+          {WEB_SUGGESTIONS.filter(
+            ([, u]) => !existing.has(u.toLowerCase()) && !existing.has(`${u}/`.toLowerCase())
+          ).map(([label, u]) => (
+            <button key={u} className="chip" onClick={() => add(`${u}/`, label)}>
+              {label}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -356,7 +398,11 @@ function WebTab({
         <button className="btn" onClick={onClose}>
           Cancel
         </button>
-        <button className="btn btn-primary" disabled={!normalized} onClick={() => normalized && add(normalized, finalName)}>
+        <button
+          className="btn btn-primary"
+          disabled={!normalized}
+          onClick={() => normalized && add(normalized, finalName)}
+        >
           Add website
         </button>
       </div>
@@ -385,7 +431,14 @@ function FilesTab({
       onAdd(
         paths.map((p) =>
           p.isDirectory
-            ? { id: newId(), kind: 'path', name: p.name, target: p.path, glyph: 'folder', colors: FOLDER_COLORS }
+            ? {
+                id: newId(),
+                kind: 'path',
+                name: p.name,
+                target: p.path,
+                glyph: 'folder',
+                colors: FOLDER_COLORS
+              }
             : { id: newId(), kind: 'path', name: p.name, target: p.path, icon: p.icon }
         )
       )
@@ -405,13 +458,16 @@ function FilesTab({
         <span className="text-[12px] text-ink-faint">Projects, Downloads, game mods…</span>
       </button>
       <button className="big-choice" disabled={busy} onClick={() => pick('file')}>
-        <ItemIcon item={{ name: 'File', glyph: 'file-text', colors: ['#3d5a80', '#6f93c4'] }} size={52} />
+        <ItemIcon
+          item={{ name: 'File', glyph: 'file-text', colors: ['#3d5a80', '#6f93c4'] }}
+          size={52}
+        />
         <span className="text-[14px] font-semibold text-ink">Add files</span>
         <span className="text-[12px] text-ink-faint">Documents, spreadsheets, .blend files…</span>
       </button>
       <p className="col-span-2 flex items-center gap-2 text-[12px] text-ink-faint">
-        <Folder size={13} /> Folders open in File Explorer. <FileText size={13} className="ml-2" /> Files open in their
-        default app.
+        <Folder size={13} /> Folders open in File Explorer. <FileText size={13} className="ml-2" />{' '}
+        Files open in their default app.
       </p>
     </div>
   )

@@ -23,7 +23,9 @@ import {
 } from '@shared/settings'
 import { LEFT_OFF_MAX } from '@shared/types'
 import { EVENT_HEADS_UP, EVENTS_MAX, onceAt } from '@shared/events'
-import { allSections, MAIN_PROFILE, tidyProfiles } from '@shared/profiles'
+import { allItems, MAIN_PROFILE, tidyProfiles } from '@shared/profiles'
+import { STACK_MAX } from '@shared/stacks'
+import { cleanLaunchOptions, withLaunchOptions } from '@shared/launch'
 import { log } from './log'
 
 export const paths = {
@@ -103,7 +105,8 @@ function normalizeSteps(raw: unknown): GroupStep[] {
       ...(Array.isArray(s.colors) && s.colors.length === 2 ? { colors: s.colors } : {}),
       ...(typeof s.cover === 'string' ? { cover: s.cover } : {}),
       ...(typeof s.startMenuName === 'string' ? { startMenuName: s.startMenuName } : {}),
-      delayMs: GROUP_DELAYS.includes(s.delayMs ?? 0) ? (s.delayMs ?? 0) : 0
+      delayMs: GROUP_DELAYS.includes(s.delayMs ?? 0) ? (s.delayMs ?? 0) : 0,
+      ...cleanLaunchOptions(s.target, s)
     }))
 }
 
@@ -121,11 +124,42 @@ function normalizeItem(raw: LaunchItem): LaunchItem {
       else delete i.hotkey
     }
   }
-  if (i.kind === 'group') return { ...i, steps: normalizeSteps(i.steps) }
-  if (!('steps' in i)) return i
+  if (i.kind === 'group') i = { ...i, steps: normalizeSteps(i.steps) }
+  else if ('steps' in i) {
+    i = { ...i }
+    delete i.steps
+  }
+  if (i.kind === 'stack') {
+    // 2.6: its tiles are checked like any tile; a stack inside a stack gives up its tiles; no shortcut (it opens in
+    // the hub). An empty stack is dropped by normalizeTiles.
+    const kids = normalizeTiles(i.items).flatMap((k) =>
+      k.kind === 'stack' ? (k.items ?? []) : [k]
+    )
+    const copy: LaunchItem = { ...i, target: '', items: kids.slice(0, STACK_MAX) }
+    delete copy.hotkey
+    return copy
+  }
+  // 2.6: arguments / start folder only for .exe targets, a browser only for websites (cleaned).
+  if ('args' in i || 'cwd' in i || 'browser' in i || 'appWindow' in i) i = withLaunchOptions(i, i)
+  if (!('items' in i)) return i
   const copy = { ...i }
-  delete copy.steps
+  delete copy.items
   return copy
+}
+
+/** Well-formed tiles (id, name and target strings), normalized; stacks with no tiles left are dropped. */
+function normalizeTiles(raw: unknown): LaunchItem[] {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .filter(
+      (i): i is LaunchItem =>
+        !!i &&
+        typeof i.id === 'string' &&
+        typeof i.name === 'string' &&
+        typeof i.target === 'string'
+    )
+    .map(normalizeItem)
+    .filter((i) => i.kind !== 'stack' || (i.items?.length ?? 0) > 0)
 }
 
 function normalizeSchedule(raw: unknown): ProfileSchedule | undefined {
@@ -183,17 +217,7 @@ function normalizeSections(raw: unknown): Section[] {
           id: s.id,
           title: s.title,
           layout: s.layout === 'covers' ? 'covers' : 'tiles',
-          items: Array.isArray(s.items)
-            ? s.items
-                .filter(
-                  (i): i is LaunchItem =>
-                    !!i &&
-                    typeof i.id === 'string' &&
-                    typeof i.name === 'string' &&
-                    typeof i.target === 'string'
-                )
-                .map(normalizeItem)
-            : []
+          items: normalizeTiles(s.items)
         }))
     : []
 }
@@ -211,6 +235,7 @@ function normalizeProfiles(raw: unknown): ProfileMeta[] {
       name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 40) : 'Profile',
       ...(typeof p.glyph === 'string' ? { glyph: p.glyph } : {}),
       ...(typeof p.accent === 'string' ? { accent: p.accent } : {}),
+      ...(typeof p.look === 'string' && /^[\w:.-]{1,80}$/.test(p.look) ? { look: p.look } : {}),
       ...(p.workMode === true ? { workMode: true } : {}),
       ...(schedule ? { schedule } : {}),
       sections: normalizeSections(p.sections)
@@ -226,8 +251,12 @@ const GAMES_MAX = 2000
 function normalizeGames(raw: unknown): Record<string, GameMeta> {
   const out: Record<string, GameMeta> = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
-  for (const [key, v] of Object.entries(raw as Record<string, Partial<GameMeta>>).slice(0, GAMES_MAX)) {
-    if (!/^(steam|epic|xbox|riot):[\w.!-]{1,200}$/.test(key) || !v || typeof v !== 'object') continue
+  for (const [key, v] of Object.entries(raw as Record<string, Partial<GameMeta>>).slice(
+    0,
+    GAMES_MAX
+  )) {
+    if (!/^(steam|epic|xbox|riot):[\w.!-]{1,200}$/.test(key) || !v || typeof v !== 'object')
+      continue
     const status = typeof v.status === 'string' && BACKLOG.has(v.status) ? v.status : undefined
     const left = v.leftOff
     const text =
@@ -235,11 +264,15 @@ function normalizeGames(raw: unknown): Record<string, GameMeta> {
         ? left.text.replace(/\s+/g, ' ').trim().slice(0, LEFT_OFF_MAX)
         : ''
     const leftOff =
-      text && typeof left?.at === 'number' && Number.isFinite(left.at) ? { text, at: left.at } : undefined
+      text && typeof left?.at === 'number' && Number.isFinite(left.at)
+        ? { text, at: left.at }
+        : undefined
     if (!status && !leftOff) continue
     out[key] = {
       ...(status ? { status } : {}),
-      ...(status && typeof v.statusAt === 'number' && Number.isFinite(v.statusAt) ? { statusAt: v.statusAt } : {}),
+      ...(status && typeof v.statusAt === 'number' && Number.isFinite(v.statusAt)
+        ? { statusAt: v.statusAt }
+        : {}),
       ...(leftOff ? { leftOff } : {})
     }
   }
@@ -307,11 +340,7 @@ export function getConfig(): NovaConfig {
 
 /** A tile by id, in any profile (the active one first), so the dock and launch references work everywhere. */
 export function findItem(id: string): LaunchItem | undefined {
-  for (const s of allSections(getConfig())) {
-    const item = s.items.find((i) => i.id === id)
-    if (item) return item
-  }
-  return undefined
+  return allItems(getConfig()).find((i) => i.id === id)
 }
 
 type SaveHook = (prev: NovaConfig | null, next: NovaConfig) => void

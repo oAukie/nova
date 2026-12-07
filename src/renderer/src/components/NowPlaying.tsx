@@ -14,6 +14,8 @@ export interface NowPlayingPrefs {
   style: FullSettings['mediaStyle']
   hold: FullSettings['mediaHold']
   glow: boolean
+  /** Told the art's colors while the card is shown (null when it isn't, or the art is grey): the adaptive accent. */
+  onPalette?: (colors: [string, string] | null) => void
 }
 
 type Control = (cmd: MediaCommand, value?: number) => void
@@ -463,6 +465,13 @@ function Card({
 /** Now-playing card above the search box. Slides in while music or video plays; scroll on it to skip. */
 export function NowPlaying({ prefs }: { prefs: NowPlayingPrefs }): React.JSX.Element {
   const { media, control } = useNowPlaying(prefs.enabled, prefs.hold)
+  // While the card is up (playing, or within "When paused"), its art's colors can lead the accent (2.6).
+  const p0 = media?.palette?.[0]
+  const p1 = media?.palette?.[1]
+  const onPalette = prefs.onPalette
+  useEffect(() => {
+    onPalette?.(p0 && p1 ? [p0, p1] : null)
+  }, [p0, p1, onPalette])
   return (
     <AnimatePresence>
       {media && <Card key="now-playing" media={media} prefs={prefs} control={control} />}

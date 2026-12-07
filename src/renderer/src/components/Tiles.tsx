@@ -1,4 +1,4 @@
-import { useContext, useState } from 'react'
+import { memo, useContext, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   DndContext,
@@ -11,6 +11,7 @@ import {
   useSensor,
   useSensors,
   type CollisionDetection,
+  type Collision,
   type DragEndEvent,
   type DragOverEvent,
   type DragStartEvent
@@ -33,17 +34,20 @@ import {
   Trash2,
   Trophy,
   EyeOff,
-  Download
+  Download,
+  Layers
 } from 'lucide-react'
 import type { LaunchItem, Section } from '@shared/types'
-import { downloadLabel, SOURCE_NAMES } from '@shared/games'
+import { downloadLabel, gameKey, SOURCE_NAMES } from '@shared/games'
 import { ItemIcon } from './ItemIcon'
 import { useGroupProgress } from '../state/groups'
 import { CoverArt } from './CoverArt'
 import { TileIconSize } from '../state/tileSize'
-import { RunningIds, useAchievements, useStatsLine, useTileGame } from '../state/board'
+import { RunningIds, StackNames, useAchievements, useStatsLine, useTileGame } from '../state/board'
 import { backlogLabel } from '../lib/library'
 import { PeekContext } from '../state/peek'
+import { mergeTiles, STACK_MAX } from '@shared/stacks'
+import { newId } from '../state/useNova'
 
 /* ---------------- tile faces (pure visuals) ---------------- */
 
@@ -76,17 +80,30 @@ function GroupRing({ id, size }: { id: string; size: number }): React.JSX.Elemen
   )
 }
 
+/** Is this tile running (a stack: any of its tiles)? */
+function useRunning(item: LaunchItem): boolean {
+  const ids = useContext(RunningIds)
+  return item.kind === 'stack' ? (item.items ?? []).some((k) => ids.has(k.id)) : ids.has(item.id)
+}
+
 function TileFace({ item }: { item: LaunchItem }): React.JSX.Element {
   const size = useContext(TileIconSize)
-  const running = useContext(RunningIds).has(item.id)
+  const running = useRunning(item)
+  const inStack = useContext(StackNames).get(item.id)
   return (
     <>
       <div className="relative grid place-items-center" style={{ width: size, height: size }}>
         <ItemIcon item={item} size={size} />
         {item.kind === 'group' && <GroupRing id={item.id} size={size} />}
+        {item.kind === 'stack' && (
+          <span className="stack-count" title={`${item.items?.length ?? 0} tiles`}>
+            {item.items?.length ?? 0}
+          </span>
+        )}
         {running && <span className="run-dot" title="Running" />}
       </div>
       <span className="tile-label">{item.name}</span>
+      {inStack && <span className="tile-sub">in {inStack}</span>}
     </>
   )
 }
@@ -94,13 +111,56 @@ function TileFace({ item }: { item: LaunchItem }): React.JSX.Element {
 const sourceLabel = (s: NonNullable<LaunchItem['source']>): string =>
   s === 'manual' ? 'PC' : SOURCE_NAMES[s]
 
+/** A stack in a covers section: up to three of its covers fanned behind each other. */
+function StackCoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
+  const kids = item.items ?? []
+  const running = useRunning(item)
+  const fan = kids.slice(0, 3)
+  const games = kids.every((k) => k.kind === 'game')
+  return (
+    <>
+      <div className="stack-fan" aria-hidden>
+        {fan
+          .map((k, n) => (
+            <div key={k.id} className="stack-fan-card" data-n={n} data-of={fan.length}>
+              <CoverArt item={k} />
+            </div>
+          ))
+          .reverse()}
+      </div>
+      <div className="absolute inset-x-0 bottom-0 h-2/5 bg-gradient-to-t from-black/85 via-black/35 to-transparent" />
+      <span className="absolute left-2.5 top-2.5 flex gap-1">
+        <span className="cover-chip">
+          <Layers size={9} strokeWidth={2.4} className="-mt-px mr-0.5 inline" />
+          {kids.length}{' '}
+          {games ? (kids.length === 1 ? 'game' : 'games') : kids.length === 1 ? 'tile' : 'tiles'}
+        </span>
+      </span>
+      {running && (
+        <span className="run-pill absolute right-2.5 top-2.5">
+          <i /> Running
+        </span>
+      )}
+      <div className="absolute inset-x-3 bottom-2.5 text-white drop-shadow">
+        <span className="line-clamp-2 text-[13px] font-semibold leading-tight">{item.name}</span>
+      </div>
+    </>
+  )
+}
+
 function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
+  if (item.kind === 'stack') return <StackCoverFace item={item} />
+  return <GameCoverFace item={item} />
+}
+
+function GameCoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
   // Real cover art already shows the title, so its label only appears on hover / when selected.
   const hasArt = !!(item.cover || item.hero)
   const running = useContext(RunningIds).has(item.id)
   const stats = useStatsLine(item)
   const ach = useAchievements(item)
   const { download, status, leftOff } = useTileGame(item)
+  const inStack = useContext(StackNames).get(item.id)
   const complete = !!ach && ach.done >= ach.total
   return (
     <>
@@ -108,8 +168,11 @@ function CoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
       <div
         className={`${hasArt ? `cover-reveal ${leftOff ? 'h-3/5' : 'h-1/3'} from-black/80 via-black/25` : 'h-2/3 from-black/85 via-black/30'} absolute inset-x-0 bottom-0 bg-gradient-to-t to-transparent`}
       />
-      {(item.source || status) && (
-        <span className={`${hasArt ? 'cover-reveal' : ''} absolute left-2.5 top-2.5 flex gap-1`}>
+      {(item.source || status || inStack) && (
+        <span
+          className={`${hasArt && !inStack ? 'cover-reveal' : ''} absolute left-2.5 top-2.5 flex gap-1`}
+        >
+          {inStack && <span className="cover-chip">in {inStack}</span>}
           {item.source && <span className="cover-chip">{sourceLabel(item.source)}</span>}
           {status && <span className="cover-chip cover-chip-status">{backlogLabel(status)}</span>}
         </span>
@@ -177,30 +240,56 @@ interface TileProps {
   item: LaunchItem
   layout: Section['layout']
   index: number
+  /** Plays the entrance animation (only the first screenful of tiles does, see ENTER_BUDGET). */
+  enter: boolean
+  /** Motion re-measures the tile (for its layout animation) only when this changes, not on every re-render. */
+  layoutKey: string
   selected: boolean
   launching: boolean
   onLaunch: (item: LaunchItem) => void
   onContext: (item: LaunchItem, x: number, y: number) => void
 }
 
-function LaunchTile({
+/**
+ * Tiles that animate in when the board appears, counted from the top: about a screenful. The rest start in place, so
+ * a big board (200 tiles) doesn't run hundreds of entrance animations at startup or after a search.
+ */
+const ENTER_BUDGET = 40
+
+/**
+ * A board tile. Memoized: the hub re-renders often (music, stats, the clock's data…) and a big board shouldn't
+ * re-render every tile each time. Game tiles also follow the play stats (their tooltip says "42 h · 3 days ago").
+ */
+const LaunchTile = memo(function LaunchTile(props: TileProps): React.JSX.Element {
+  return gameKey(props.item.target) ? <GameTile {...props} /> : <TileButton {...props} stats="" />
+})
+
+function GameTile(props: TileProps): React.JSX.Element {
+  const stats = useStatsLine(props.item)
+  return <TileButton {...props} stats={stats} />
+}
+
+function TileButton({
   item,
   layout,
   index,
+  enter,
   selected,
   launching,
   onLaunch,
-  onContext
-}: TileProps): React.JSX.Element {
+  onContext,
+  stats,
+  layoutKey
+}: TileProps & { stats: string }): React.JSX.Element {
   const covers = layout === 'covers'
-  const stats = useStatsLine(item)
   // Folder tiles peek at their newest files when the mouse rests on them (main checks it really is a folder).
   const peek = useContext(PeekContext)
   const peekable = !!peek && item.kind === 'path'
   return (
     <motion.button
       layout
-      initial={{ opacity: 0, y: covers ? 14 : 10 }}
+      layoutDependency={layoutKey}
+      initial={enter ? { opacity: 0, y: covers ? 14 : 10 } : false}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, scale: 0.9 }}
       transition={{ duration: 0.28, delay: Math.min(index, 12) * 0.025, ease: [0.2, 0.8, 0.2, 1] }}
@@ -209,7 +298,15 @@ function LaunchTile({
       className={`${covers ? 'cover text-left' : 'tile'} spot ${launching ? 'launching' : ''}`}
       data-match={selected}
       data-nav=""
-      title={stats ? `${item.name} · ${stats}` : item.name}
+      data-tile={item.id}
+      aria-haspopup={item.kind === 'stack' ? 'dialog' : undefined}
+      title={
+        item.kind === 'stack'
+          ? `${item.name} · ${item.items?.length ?? 0} tiles`
+          : stats
+            ? `${item.name} · ${stats}`
+            : item.name
+      }
       onMouseEnter={peekable ? (e) => peek.enter(item, e.currentTarget) : undefined}
       onMouseLeave={peekable ? () => peek.leave() : undefined}
       onClick={() => {
@@ -236,6 +333,10 @@ interface SectionViewProps {
   onAdd: (section: Section) => void
   /** Shown between the heading and the covers (the game spotlight). */
   banner?: React.ReactNode
+  /** How many tiles come before this section on the board (for ENTER_BUDGET). */
+  before: number
+  /** Changes when the board's arrangement does (see Board): only then do sections and tiles measure themselves. */
+  layoutKey: string
 }
 
 function SectionHeading({ section }: { section: Section }): React.JSX.Element {
@@ -256,7 +357,7 @@ function emptyHint(section: Section): string {
   return 'Add apps'
 }
 
-function SectionView({
+const SectionView = memo(function SectionView({
   section,
   selectedId,
   launchingId,
@@ -264,13 +365,16 @@ function SectionView({
   onLaunch,
   onContext,
   onAdd,
-  banner
+  banner,
+  before,
+  layoutKey
 }: SectionViewProps): React.JSX.Element {
   return (
     // Its own exit: without one, a section whose tiles all left (a search with no match, Work Mode) could stay
     // on screen as an empty heading. `animate` brings it back when the same section returns mid-exit.
     <motion.section
       layout="position"
+      layoutDependency={layoutKey}
       initial={false}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0, transition: { duration: 0.15 } }}
@@ -298,6 +402,8 @@ function SectionView({
               item={item}
               layout={section.layout}
               index={i}
+              enter={before + i < ENTER_BUDGET}
+              layoutKey={layoutKey}
               selected={item.id === selectedId}
               launching={item.id === launchingId}
               onLaunch={onLaunch}
@@ -308,7 +414,7 @@ function SectionView({
       )}
     </motion.section>
   )
-}
+})
 
 /* ---------------- edit mode (drag and drop) ---------------- */
 
@@ -325,22 +431,34 @@ export interface WorkEdit {
   onShow: (item: LaunchItem) => void
 }
 
+/** A tile being dragged rests over this one: 'hover' while waiting, 'ready' once dropping would stack them. */
+type MergeState = 'hover' | 'ready'
+
 function SortableTile({
   item,
   layout,
+  merge,
   onRemove,
   onEdit,
   work
 }: {
   item: LaunchItem
   layout: Section['layout']
+  merge?: MergeState
   onRemove: (item: LaunchItem) => void
   onEdit: (item: LaunchItem) => void
   work?: WorkEdit
 }): React.JSX.Element {
   const hiddenInWork = !!work?.hidden(item)
+  const stack = item.kind === 'stack'
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
-    id: item.id
+    id: item.id,
+    data: { kind: item.kind }
+  })
+  // The middle of the tile: holding another tile there stacks them (see `collision`). A full stack takes no more.
+  const { setNodeRef: setMergeRef } = useDroppable({
+    id: `merge:${item.id}`,
+    disabled: stack && (item.items?.length ?? 0) >= STACK_MAX
   })
   const covers = layout === 'covers'
   return (
@@ -351,15 +469,22 @@ function SortableTile({
         transition,
         opacity: isDragging ? 0.3 : 1
       }}
-      className={`${covers ? 'cover' : 'tile'} editing cursor-grab active:cursor-grabbing ${hiddenInWork ? 'work-hidden' : ''}`}
+      className={`${covers ? 'cover' : 'tile'} editing cursor-grab active:cursor-grabbing ${hiddenInWork ? 'work-hidden' : ''} ${merge ? `merge-target ${merge === 'ready' ? 'merge-ready' : ''}` : ''}`}
       onDoubleClick={() => onEdit(item)}
       {...attributes}
       {...listeners}
     >
       {covers ? <CoverFace item={item} /> : <TileFace item={item} />}
+      <span ref={setMergeRef} className="merge-zone" aria-hidden />
+      {merge === 'ready' && (
+        <span className="merge-hint">
+          <Layers size={11} strokeWidth={2.4} /> {stack ? `Add to ${item.name}` : 'Make a stack'}
+        </span>
+      )}
       <button
         className="remove-badge"
-        aria-label={`Remove ${item.name}`}
+        title={stack ? 'Unstack: its tiles go back into the section' : undefined}
+        aria-label={stack ? `Unstack ${item.name}` : `Remove ${item.name}`}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={() => onRemove(item)}
       >
@@ -385,6 +510,7 @@ function EditSection({
   index,
   count,
   callbacks,
+  merge,
   onRemoveItem,
   onEditItem,
   onAdd,
@@ -394,6 +520,7 @@ function EditSection({
   index: number
   count: number
   callbacks: SectionEditCallbacks
+  merge: { id: string; ready: boolean } | null
   onRemoveItem: (item: LaunchItem) => void
   onEditItem: (item: LaunchItem) => void
   onAdd: (section: Section) => void
@@ -478,6 +605,7 @@ function EditSection({
               key={item.id}
               item={item}
               layout={section.layout}
+              merge={merge?.id === item.id ? (merge.ready ? 'ready' : 'hover') : undefined}
               onRemove={onRemoveItem}
               onEdit={onEditItem}
               work={work}
@@ -495,14 +623,38 @@ function EditSection({
   )
 }
 
+/** How far in from each edge the "stack them" middle of a tile starts (0.25 = the inner half). */
+const MERGE_INSET = 0.25
+/** How long a dragged tile must rest on another's middle before dropping stacks them. */
+const MERGE_HOLD = 450
+
 /**
  * Whatever tile is under the pointer wins; otherwise the section under the pointer (so dropping
  * on empty space or the "+" tile appends to that section). Falls back to nearest when outside all.
+ * 2.6: the middle of a tile is `merge:<id>` (stack them) instead of the tile itself (reorder). Merge ids aren't
+ * sortable items, so the grid doesn't shift while the pointer rests there and the target stays under it. Rects are
+ * measured without the sortable shift, i.e. where the tiles sit while nothing is displaced.
  */
 const collision: CollisionDetection = (args) => {
   const hits = pointerWithin(args)
-  const item = hits.find((h) => !String(h.id).startsWith('section:'))
-  if (item) return [item]
+  const item = hits.find((h) => {
+    const id = String(h.id)
+    return !id.startsWith('section:') && !id.startsWith('merge:')
+  })
+  if (item) {
+    const p = args.pointerCoordinates
+    const r = args.droppableRects.get(item.id)
+    if (p && r && item.id !== args.active.id && args.active.data.current?.kind !== 'stack') {
+      const inX = p.x > r.left + r.width * MERGE_INSET && p.x < r.right - r.width * MERGE_INSET
+      const inY = p.y > r.top + r.height * MERGE_INSET && p.y < r.bottom - r.height * MERGE_INSET
+      const zone = args.droppableContainers.find((c) => c.id === `merge:${item.id}`)
+      if (inX && inY && zone && !zone.disabled) {
+        const hit: Collision = { id: zone.id, data: { droppableContainer: zone, value: 0 } }
+        return [hit]
+      }
+    }
+    return [item]
+  }
   const section = hits.find((h) => String(h.id).startsWith('section:'))
   if (section) return [section]
   return closestCorners(args)
@@ -547,11 +699,52 @@ function EditBoard({
       ? list.find((s) => `section:${s.id}` === id)
       : list.find((s) => s.items.some((i) => i.id === id))
 
+  // 2.6 stacks: the tile the dragged one rests on (its middle) and whether it rested long enough.
+  const [merge, setMerge] = useState<{ id: string; ready: boolean } | null>(null)
+  const mergeRef = useRef<{ id: string; ready: boolean } | null>(null)
+  const mergeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const setMergeTarget = (id: string | null): void => {
+    if ((mergeRef.current?.id ?? null) === id) return
+    clearTimeout(mergeTimer.current)
+    mergeRef.current = id ? { id, ready: false } : null
+    setMerge(mergeRef.current)
+    if (id)
+      mergeTimer.current = setTimeout(() => {
+        if (mergeRef.current?.id !== id) return
+        mergeRef.current = { id, ready: true }
+        setMerge(mergeRef.current)
+      }, MERGE_HOLD)
+  }
+  useEffect(() => () => clearTimeout(mergeTimer.current), [])
+
+  /** Dropped on a tile's middle before the hold: the same as dropping on the tile (move there). */
+  const placeAt = (list: Section[], id: string, targetId: string): Section[] => {
+    const from = sectionOf(list, id)
+    const to = sectionOf(list, targetId)
+    const item = from?.items.find((i) => i.id === id)
+    if (!from || !to || !item) return list
+    if (from.id === to.id) {
+      const a = from.items.findIndex((i) => i.id === id)
+      const b = from.items.findIndex((i) => i.id === targetId)
+      return list.map((s) => (s.id === from.id ? { ...s, items: arrayMove(s.items, a, b) } : s))
+    }
+    const at = to.items.findIndex((i) => i.id === targetId)
+    return list.map((s) =>
+      s.id === from.id
+        ? { ...s, items: s.items.filter((i) => i.id !== id) }
+        : s.id === to.id
+          ? { ...s, items: [...s.items.slice(0, at), item, ...s.items.slice(at)] }
+          : s
+    )
+  }
+
   const onDragStart = ({ active }: DragStartEvent): void => setActiveId(String(active.id))
 
   // Moving into another section happens while hovering, so the grid makes room live.
   const onDragOver = ({ active, over }: DragOverEvent): void => {
-    if (!over) return
+    const overId = over ? String(over.id) : ''
+    setMergeTarget(overId.startsWith('merge:') ? overId.slice(6) : null)
+    if (!over || overId.startsWith('merge:')) return
     setLocal((prev) => {
       const from = sectionOf(prev, String(active.id))
       const to = sectionOf(prev, String(over.id))
@@ -571,8 +764,17 @@ function EditBoard({
 
   const onDragEnd = ({ active, over }: DragEndEvent): void => {
     setActiveId(null)
+    const m = mergeRef.current
+    setMergeTarget(null)
     let next = local
-    if (over) {
+    const overId = over ? String(over.id) : ''
+    if (overId.startsWith('merge:')) {
+      const targetId = overId.slice(6)
+      next =
+        m?.id === targetId && m.ready
+          ? mergeTiles(local, String(active.id), targetId, newId())
+          : placeAt(local, String(active.id), targetId)
+    } else if (over) {
       const sec = sectionOf(local, String(active.id))
       if (sec && sec.items.some((i) => i.id === over.id)) {
         const a = sec.items.findIndex((i) => i.id === active.id)
@@ -599,6 +801,7 @@ function EditBoard({
       onDragEnd={onDragEnd}
       onDragCancel={() => {
         setActiveId(null)
+        setMergeTarget(null)
         setLocal(sections)
       }}
     >
@@ -609,6 +812,7 @@ function EditBoard({
           index={i}
           count={local.length}
           callbacks={callbacks}
+          merge={merge}
           onRemoveItem={onRemoveItem}
           onEditItem={onEditItem}
           onAdd={onAdd}
@@ -620,7 +824,9 @@ function EditBoard({
       </button>
       <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }}>
         {activeItem ? (
-          <div className={`${activeLayout === 'covers' ? 'cover' : 'tile'} dragging`}>
+          <div
+            className={`${activeLayout === 'covers' ? 'cover' : 'tile'} dragging ${merge?.ready ? 'merging' : ''}`}
+          >
             {activeLayout === 'covers' ? (
               <CoverFace item={activeItem} />
             ) : (
@@ -654,6 +860,9 @@ export interface BoardProps extends SectionEditCallbacks {
   work?: WorkEdit
 }
 
+const pickIn = (s: Section, id: string | null | undefined): string | undefined =>
+  id && s.items.some((i) => i.id === id) ? id : undefined
+
 export function Board(props: BoardProps): React.JSX.Element {
   const bannerFor = props.searching
     ? undefined
@@ -672,19 +881,32 @@ export function Board(props: BoardProps): React.JSX.Element {
       />
     )
   }
+  const before: number[] = []
+  let count = 0
+  // The board's arrangement (sections, their tiles, searching or not). Tiles and sections animate to new places when
+  // it changes; the hub's other re-renders (music, stats, data arriving) no longer make Motion measure 200 tiles.
+  let layoutKey = props.searching ? 's' : 'b'
+  for (const s of props.sections) {
+    before.push(count)
+    count += s.items.length
+    layoutKey += `|${s.id}:${s.items.map((i) => i.id).join(',')}`
+  }
   return (
     <AnimatePresence mode="popLayout">
-      {props.sections.map((s) => (
+      {props.sections.map((s, i) => (
         <SectionView
           key={s.id}
           section={s}
-          selectedId={props.selectedId}
-          launchingId={props.launchingId}
+          // Only the sections that have the selected / launching tile see those ids, so the others skip re-rendering.
+          selectedId={pickIn(s, props.selectedId)}
+          launchingId={pickIn(s, props.launchingId)}
           searching={props.searching}
           onLaunch={props.onLaunch}
           onContext={props.onContext}
           onAdd={props.onAdd}
           banner={s.id === bannerFor ? props.gamesBanner : undefined}
+          before={before[i]}
+          layoutKey={layoutKey}
         />
       ))}
     </AnimatePresence>

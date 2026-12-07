@@ -5,6 +5,7 @@ import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import icon from '../../resources/icon.png?asset'
 import { getConfig, loadConfig, onConfigSaved } from './store'
 import { SOLID_BG, withDefaults } from '@shared/settings'
+import { lookOf, picturesInUse } from '@shared/theme'
 import type { Settings } from '@shared/types'
 import { handleIconProtocol, pruneBackgrounds, registerIconScheme } from './icons'
 import { registerIpc } from './ipc'
@@ -103,7 +104,7 @@ function createWindow(): BrowserWindow {
   // Dark theme makes the acrylic material tint dark and the caption buttons light.
   nativeTheme.themeSource = 'dark'
   const state = loadWindowState()
-  const glass = withDefaults(getConfig().settings).surface === 'glass'
+  const glass = lookOf(getConfig()).surface === 'glass'
 
   const mainWindow = new BrowserWindow({
     title: 'Nova',
@@ -210,9 +211,9 @@ if (isPrimary) {
       refreshTimer() // an idle timer shows a new preset's length
       checkSchedule() // a schedule that was just set may already cover the current time
       planEvents() // an event was added, moved or removed
-      const before = prev?.settings?.backgroundImage ?? ''
-      const after = next.settings?.backgroundImage ?? ''
-      if (prev && after !== before) pruneBackgrounds(after) // drop the picture that was replaced
+      const before = prev ? picturesInUse(prev.settings) : []
+      const after = picturesInUse(next.settings)
+      if (prev && after.join('|') !== before.join('|')) pruneBackgrounds(after) // drop pictures no look uses
       const sources = (c: typeof next | null): string =>
         JSON.stringify([c?.settings?.captureOff ?? [], c?.settings?.captureFolders ?? [], c?.settings?.showCaptures])
       if (prev && sources(prev) !== sources(next)) refreshCaptures() // capture folders switched on/off or added

@@ -17,7 +17,7 @@ import {
   Briefcase,
   type LucideIcon
 } from 'lucide-react'
-import type { NotesData, Settings, SystemStats, TimerState } from '@shared/types'
+import type { NotesData, Settings, SystemStats, TimerState, WidgetSize } from '@shared/types'
 import { appendedNote } from '@shared/notes'
 import { TIMER_PRESETS, type FullSettings } from '@shared/settings'
 import { newId } from '../state/useNova'
@@ -109,11 +109,59 @@ function rowsFor(s: SystemStats): Row[] {
   return rows
 }
 
-export function StatsWidget(): React.JSX.Element {
+/** The last minute of a value (one sample every 2 s), as a thin line over a soft fill (System at size L). */
+const HISTORY = 30
+
+function Sparkline({ values, label }: { values: number[]; label: string }): React.JSX.Element | null {
+  const gradient = useId()
+  if (values.length < 2) return <div className="spark" aria-hidden />
+  const pts = values.map((v, i) => [
+    (i / (HISTORY - 1)) * 100,
+    24 - (Math.min(100, Math.max(0, v)) / 100) * 22 - 1
+  ])
+  const offset = 100 - pts[pts.length - 1][0]
+  const line = pts.map(([x, y]) => `${(x + offset).toFixed(2)},${y.toFixed(2)}`).join(' ')
+  const low = Math.round(Math.min(...values))
+  const high = Math.round(Math.max(...values))
+  return (
+    <svg className="spark" viewBox="0 0 100 24" preserveAspectRatio="none" role="img">
+      <title>{`${label}, last minute: ${low}% to ${high}%`}</title>
+      <defs>
+        <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--accent)" stopOpacity="0.28" />
+          <stop offset="100%" stopColor="var(--accent)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <polygon
+        points={`${(pts[0][0] + offset).toFixed(2)},24 ${line} 100,24`}
+        fill={`url(#${gradient})`}
+      />
+      <polyline
+        points={line}
+        fill="none"
+        stroke="var(--accent)"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  )
+}
+
+function StatsWidgetView({ size = 'm' }: { size?: WidgetSize }): React.JSX.Element {
   const [stats, setStats] = useState<SystemStats | null>(null)
+  // 2.6: the last minute of CPU and GPU load, for the charts at size L.
+  const [history, setHistory] = useState<{ cpu: number[]; gpu: number[] }>({ cpu: [], gpu: [] })
 
   useEffect(() => {
-    const off = window.api.onStats(setStats)
+    const off = window.api.onStats((s) => {
+      setStats(s)
+      setHistory((h) => ({
+        cpu: [...h.cpu, s.cpu.load].slice(-HISTORY),
+        gpu: s.gpu?.load !== undefined ? [...h.gpu, s.gpu.load].slice(-HISTORY) : h.gpu
+      }))
+    })
     // Stop sampling while the window is minimized or fully covered.
     const onVisibility = (): void =>
       window.api.setStatsActive(document.visibilityState === 'visible')
@@ -125,7 +173,10 @@ export function StatsWidget(): React.JSX.Element {
     }
   }, [])
 
-  const rows = stats ? rowsFor(stats) : null
+  // S keeps CPU and memory only.
+  const rows = stats
+    ? rowsFor(stats).filter((r) => size !== 's' || r.key === 'cpu' || r.key === 'mem')
+    : null
 
   return (
     <Card
@@ -136,7 +187,7 @@ export function StatsWidget(): React.JSX.Element {
         </span>
       }
     >
-      <div className="flex flex-col gap-3.5">
+      <div className={`flex flex-col ${size === 's' ? 'gap-2.5' : 'gap-3.5'}`}>
         {rows
           ? rows.map(({ key, label, Icon, value, detail, title }) => (
               <div key={key} title={title}>
@@ -156,6 +207,9 @@ export function StatsWidget(): React.JSX.Element {
                     transition={{ duration: 0.7, ease: 'easeOut' }}
                   />
                 </div>
+                {size === 'l' && (key === 'cpu' || key === 'gpu') && (
+                  <Sparkline values={key === 'cpu' ? history.cpu : history.gpu} label={label} />
+                )}
               </div>
             ))
           : [0, 1, 2, 3].map((i) => (
@@ -171,7 +225,9 @@ export function StatsWidget(): React.JSX.Element {
 
 /* ---------------- To-do + notes (saved to notes.json) ---------------- */
 
-export function NotesWidget(): React.JSX.Element {
+const NOTES_HEIGHT: Record<WidgetSize, number> = { s: 160, m: 300, l: 520 }
+
+function NotesWidgetView({ size = 'm' }: { size?: WidgetSize }): React.JSX.Element {
   const [data, setData] = useState<NotesData | null>(null)
   const [draft, setDraft] = useState('')
   const [savedAt, setSavedAt] = useState(0)
@@ -284,7 +340,10 @@ export function NotesWidget(): React.JSX.Element {
           {data.todos.length === 0 && (
             <p className="px-1.5 pb-2 text-[12.5px] text-ink-faint">All clear. Add a task below.</p>
           )}
-          <ul className="scroll-area -mr-2 flex max-h-[300px] flex-col gap-0.5 pr-1">
+          <ul
+            className="scroll-area -mr-2 flex flex-col gap-0.5 pr-1"
+            style={{ maxHeight: NOTES_HEIGHT[size] }}
+          >
             <AnimatePresence initial={false}>
               {[...open, ...done].map((t) => (
                 <motion.li
@@ -357,7 +416,8 @@ export function NotesWidget(): React.JSX.Element {
           }}
           placeholder="Jot something down… it saves automatically."
           spellCheck
-          className="h-56 w-full resize-none bg-transparent text-[13px] leading-relaxed outline-none placeholder:text-ink-faint"
+          style={{ height: NOTES_HEIGHT[size] - 76 }}
+          className="w-full resize-none bg-transparent text-[13px] leading-relaxed outline-none placeholder:text-ink-faint"
         />
       )}
     </Card>
@@ -506,19 +566,82 @@ const FocusFace = memo(function FocusFace({
   )
 })
 
+/** Size S: the time left and a thin progress line, no ring (its own small component: it ticks 4×/s). */
+const FocusLine = memo(function FocusLine({ state }: { state: TimerState | null }): React.JSX.Element {
+  const [now, setNow] = useState(0)
+  const running = !!state?.running
+  useEffect(() => {
+    if (!running) return
+    const tick = (): void => setNow(Date.now())
+    tick()
+    const id = setInterval(tick, 250)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [running])
+  const left = state
+    ? state.running && state.endsAt
+      ? Math.max(0, state.endsAt - now)
+      : state.remainingMs
+    : 0
+  const progress = state && state.durationMs > 0 ? 1 - left / state.durationMs : 0
+  const onBreak = state?.phase === 'break' || state?.phase === 'long'
+  return (
+    <div className="min-w-0 flex-1">
+      <div className="font-display text-[22px] font-semibold leading-none tabular-nums">{clock(left)}</div>
+      <div className="meter mt-2 h-1">
+        <span
+          className={onBreak ? 'st-game' : ''}
+          style={{ width: `${Math.min(100, Math.max(0, progress * 100))}%`, transition: 'width 260ms linear' }}
+        />
+      </div>
+    </div>
+  )
+})
+
+/** Size L: today's finished focus rounds (from main's activity file). */
+function FocusToday({ finishedAt }: { finishedAt: number }): React.JSX.Element {
+  const [today, setToday] = useState<{ rounds: number; minutes: number } | null>(null)
+  useEffect(() => {
+    let alive = true
+    window.api
+      .getActivity()
+      .then((a) => alive && setToday(a.today.focus ?? { rounds: 0, minutes: 0 }))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [finishedAt])
+  if (!today) return <div className="mt-3 h-4" />
+  return (
+    <div className="mt-3 flex items-center gap-2 border-t border-white/[0.06] pt-3 text-[12px] text-ink-dim">
+      <span className="text-ink-faint">Today</span>
+      <span className="ml-auto tabular-nums">
+        {today.rounds} {today.rounds === 1 ? 'round' : 'rounds'} · {today.minutes} min focus
+      </span>
+    </div>
+  )
+}
+
 export function FocusWidget({
   preset,
   sound,
   workDuringFocus,
-  onSettings
+  onSettings,
+  size = 'm'
 }: {
   preset: FullSettings['timerPreset']
   sound: boolean
+  size?: WidgetSize
   /** Focus rounds turn Work Mode on (shown as a small label during the round). */
   workDuringFocus: boolean
   onSettings: (patch: Partial<Settings>) => void
 }): React.JSX.Element {
   const [state, setState] = useState<TimerState | null>(null)
+  // When a focus round last finished (refreshes "Today" at size L).
+  const [finishedAt, setFinishedAt] = useState(0)
   const soundOn = useRef(sound)
 
   useEffect(() => {
@@ -528,6 +651,7 @@ export function FocusWidget({
   useEffect(() => {
     const take = (s: TimerState): void => {
       setState(s)
+      if (s.finished === 'focus') setFinishedAt((n) => n + 1)
       if (s.finished && soundOn.current) chime(s.finished)
     }
     window.api
@@ -545,6 +669,23 @@ export function FocusWidget({
   const primary = running
     ? { label: 'Pause', Icon: Pause, cmd: 'pause' as const }
     : { label: phase !== 'idle' && started ? 'Resume' : 'Start', Icon: Play, cmd: 'start' as const }
+
+  if (size === 's')
+    return (
+      <Card title="Focus">
+        <div className="flex items-center gap-3">
+          <FocusLine state={state} />
+          <span className="shrink-0 text-[11.5px] text-ink-faint">{PHASE_LABEL[phase]}</span>
+          <button
+            className="btn btn-primary !h-8 !px-3"
+            onClick={() => window.api.timerControl(primary.cmd)}
+            title={primary.label}
+          >
+            <primary.Icon size={13} fill="currentColor" /> {primary.label}
+          </button>
+        </div>
+      </Card>
+    )
 
   return (
     <Card
@@ -651,6 +792,11 @@ export function FocusWidget({
           </>
         )}
       </div>
+      {size === 'l' && <FocusToday finishedAt={finishedAt} />}
     </Card>
   )
 }
+
+/** Size-only widgets are memoized: the hub re-renders often and they keep their own data. */
+export const StatsWidget = memo(StatsWidgetView)
+export const NotesWidget = memo(NotesWidgetView)

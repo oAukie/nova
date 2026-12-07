@@ -5,7 +5,8 @@
 //   node scripts/cdp.mjs click "<css selector>" [n]  real mouse click on the n-th match (default 0)
 //   node scripts/cdp.mjs rclick "<css selector>" [n] right-click
 //   node scripts/cdp.mjs hover "<css selector>" [n]  move the mouse over it (folder peek, tooltips)
-//   node scripts/cdp.mjs drag "<from sel>" "<to sel>" [fromN] [toN]   pointer drag (for dnd-kit)
+//   node scripts/cdp.mjs drag "<from sel>" "<to sel>" [fromN] [toN] [holdMs]   pointer drag (for dnd-kit);
+//                                                    holdMs = rest on the target before letting go (default 150)
 //   node scripts/cdp.mjs type "<text>"               insert text into the focused element
 //   node scripts/cdp.mjs key <Enter|Escape|ArrowDown|...>   (also combos: Ctrl+E, Ctrl+Alt+G, Ctrl+Comma, F5)
 //   node scripts/cdp.mjs shot <file.png>             screenshot of the page content
@@ -91,7 +92,7 @@ try {
       await mouse('mouseMoved', from.x + ((to.x - from.x) * i) / steps, from.y + ((to.y - from.y) * i) / steps, 'left', 1)
       await sleep(25)
     }
-    await sleep(150)
+    await sleep(Number(args[4] ?? 150))
     await mouse('mouseReleased', to.x, to.y, 'left', 0)
     console.log(`dragged ${args[0]} -> ${args[1]}`)
   } else if (cmd === 'type') {
@@ -122,7 +123,8 @@ try {
       const vk = codes[key] ?? key.toUpperCase().charCodeAt(0)
       const base = { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, windowsVirtualKeyCode: vk }
       if (key.length === 1) await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, text: key })
-      else await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...base, ...(key === 'Enter' ? { text: '\r' } : {}) })
+      // Enter as a full keyDown (with its char event), so a focused button is pressed like a real Enter.
+      else await send('Input.dispatchKeyEvent', { type: key === 'Enter' ? 'keyDown' : 'rawKeyDown', ...base, ...(key === 'Enter' ? { text: '\r' } : {}) })
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base })
     }
     console.log(`key ${args[0]}`)

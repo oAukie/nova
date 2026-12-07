@@ -1,8 +1,8 @@
 // Screen time widget: how long apps were open today / this week, and recent game sessions. The numbers come
 // from main's activity tracker (src/main/activity.ts), which counts while Nova runs (open, hidden or in the tray).
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { motion } from 'motion/react'
-import type { ActivitySummary, ScreenTimeApp } from '@shared/types'
+import type { ActivitySummary, ScreenTimeApp, WidgetSize } from '@shared/types'
 import { Card } from './Widgets'
 import { ItemIcon } from './ItemIcon'
 import { duration, whenShort } from '../lib/time'
@@ -60,7 +60,15 @@ function AppRows({ apps, max }: { apps: ScreenTimeApp[]; max: number }): React.J
   )
 }
 
-export function ScreenTimeWidget(): React.JSX.Element {
+/** Rows per list by widget size (2.6): S = the total and the top 3, L = the top 10. */
+const ROWS: Record<WidgetSize, { today: number; week: number; games: number }> = {
+  s: { today: 3, week: 3, games: 3 },
+  m: { today: 6, week: 5, games: 6 },
+  l: { today: 10, week: 10, games: 10 }
+}
+
+function ScreenTimeWidgetView({ size = 'm' }: { size?: WidgetSize }): React.JSX.Element {
+  const rows = ROWS[size]
   const { hourCycle } = useClock()
   const summary = useActivity()
   const [view, setView] = useState<View>('today')
@@ -97,7 +105,7 @@ export function ScreenTimeWidget(): React.JSX.Element {
           </span>
           <span className="text-[12px] text-ink-faint">with apps open today</span>
         </div>
-        <AppRows apps={summary.today.apps} max={6} />
+        <AppRows apps={summary.today.apps} max={rows.today} />
       </>
     ) : (
       <Empty />
@@ -126,13 +134,13 @@ export function ScreenTimeWidget(): React.JSX.Element {
             </div>
           ))}
         </div>
-        <AppRows apps={summary.week.apps} max={5} />
+        <AppRows apps={summary.week.apps} max={rows.week} />
       </>
     ) : (
       <Empty />
     )
   } else {
-    const sessions = summary.sessions.slice(0, 6)
+    const sessions = summary.sessions.slice(0, rows.games)
     body =
       sessions.length || summary.playing.length ? (
         <div className="flex flex-col gap-2.5">
@@ -178,3 +186,6 @@ function Empty(): React.JSX.Element {
     </p>
   )
 }
+
+/** Memoized: it keeps its own data, so hub re-renders skip it. */
+export const ScreenTimeWidget = memo(ScreenTimeWidgetView)

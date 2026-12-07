@@ -85,6 +85,9 @@ export function useLeftOff(key: string | null | undefined): GameMeta['leftOff'] 
 /** Ids of tiles whose app or game is running. */
 export const RunningIds = createContext<Set<string>>(NONE)
 
+/** While searching (2.6): tile id → the stack it's in, shown as "in <stack>" under the tile. */
+export const StackNames = createContext<ReadonlyMap<string, string>>(new Map())
+
 export interface GameStatsValue {
   stats: GameStats
   /** Steam achievements per gameKey (empty when Settings → Achievements is off). */
@@ -151,7 +154,11 @@ export function useGameStats(enabled: boolean, achievements: boolean): GameStats
             ...v,
             achievements: {
               ...v.achievements,
-              [n.key]: { done: n.done, total: n.total, lastAt: Math.max(v.achievements[n.key]?.lastAt ?? 0, n.lastAt) }
+              [n.key]: {
+                done: n.done,
+                total: n.total,
+                lastAt: Math.max(v.achievements[n.key]?.lastAt ?? 0, n.lastAt)
+              }
             }
           }))
         )

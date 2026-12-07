@@ -1,5 +1,6 @@
 // Backlog tags (2.4) and small helpers for the game page, the Up next shelf and Settings → Storage.
 import type { BacklogStatus, GameMeta, LaunchItem, LibraryGame, Section } from '@shared/types'
+import { sectionTiles } from '@shared/profiles'
 import { libraryKeyOf } from '@shared/games'
 
 export const BACKLOG: { id: BacklogStatus; label: string; hint: string }[] = [
@@ -20,11 +21,42 @@ export const backlogLabel = (s: BacklogStatus | undefined): string =>
 export function pinnedByKey(sections: Section[], library: LibraryGame[]): Map<string, LaunchItem> {
   const map = new Map<string, LaunchItem>()
   for (const s of sections)
-    for (const i of s.items) {
+    for (const i of sectionTiles(s)) {
       const k = libraryKeyOf(i.target, library)
       if (k && !map.has(k)) map.set(k, i)
     }
   return map
+}
+
+/** Library entries that aren't really games (tools, runtimes, soundtracks). */
+export const NOT_A_GAME =
+  /redistributable|steamworks|steamvr|wallpaper engine|soundtrack|dedicated server|\bsdk\b|benchmark|proton|runtime/i
+
+/**
+ * The game spotlight's pick (also the adaptive accent's game, 2.6): a pinned game that's running right now, else
+ * the one played last (lastPlayed: Steam's time or Nova's last launch, whichever is newer).
+ */
+export function spotlightGame(
+  games: LibraryGame[],
+  pinned: Map<string, LaunchItem>,
+  running: ReadonlySet<string>,
+  lastPlayed: (key: string) => number
+): LibraryGame | undefined {
+  const playing = games.find((g) => {
+    const tile = pinned.get(g.key)
+    return !!tile && running.has(tile.id)
+  })
+  if (playing) return playing
+  let best: LibraryGame | undefined
+  let bestAt = 0
+  for (const g of games) {
+    const t = lastPlayed(g.key)
+    if (t > bestAt) {
+      best = g
+      bestAt = t
+    }
+  }
+  return best
 }
 
 /** Installed games with a backlog status: Playing first, then Up next, oldest tag first (a queue). */

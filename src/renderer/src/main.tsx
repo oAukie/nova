@@ -17,4 +17,5 @@ if (view === 'dock') {
   document.title = 'Nova quick search'
 }
 
+performance.mark('nova:start')
 createRoot(document.getElementById('root')!).render(<StrictMode>{view === 'dock' ? <Dock /> : view === 'quick' ? <QuickBar /> : <App />}</StrictMode>)

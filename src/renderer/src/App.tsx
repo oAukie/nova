@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Clock3,
@@ -6,13 +6,16 @@ import {
   EyeOff,
   FolderSearch,
   Info,
+  Layers,
   ListMinus,
+  LogOut,
   ListPlus,
   PanelBottom,
   PanelBottomClose,
   Pencil,
   Pin,
   Play,
+  Plus,
   Settings2,
   Timer,
   Trash2
@@ -21,6 +24,22 @@ import { CloseAskDialog } from './components/CloseAsk'
 import { ShortcutSheet } from './components/ShortcutSheet'
 import { WhatsNewCard } from './components/WhatsNew'
 import { FolderPeekProvider } from './components/FolderPeek'
+import { StackPopover } from './components/StackPopover'
+import { ShelfEditor, WidgetColumn, type BoardPiece } from './components/WidgetBoard'
+import { Card } from './components/Widgets'
+import {
+  addToStack,
+  insertTile,
+  locateTile,
+  moveOutOfStack,
+  removeTile,
+  reorderStack,
+  restoreStack,
+  stackAlone,
+  stackNames,
+  unstack,
+  withChildren
+} from '@shared/stacks'
 import { WHATS_NEW } from './lib/whatsNew'
 import { ARROW_DIRECTIONS, moveFocus } from './lib/boardNav'
 import { useRecentFiles } from './state/files'
@@ -37,7 +56,11 @@ import type {
   LaunchItem,
   LibraryGame,
   Section,
+  Settings,
+  ShelfId,
   StartApp,
+  WidgetId,
+  WidgetSize,
   TimerState,
   UpdateStatus
 } from '@shared/types'
@@ -63,6 +86,7 @@ import {
   GameStatsContext,
   LibraryContext,
   RunningIds,
+  StackNames,
   useDownloads,
   useGameStats,
   useLibraryInfo,
@@ -93,9 +117,31 @@ import { useToast } from './state/useToast'
 import { newId, useNova } from './state/useNova'
 import { TileIconSize } from './state/tileSize'
 import { withDefaults } from '@shared/settings'
-import { ACCENTS, iconUrl, TILE_ICON_SIZE } from './lib/visuals'
+import { iconUrl, TILE_ICON_SIZE } from './lib/visuals'
+import { lookOf } from '@shared/theme'
+import { useArtPalette } from './state/palette'
+import { NOT_A_GAME, pinnedByKey, spotlightGame } from './lib/library'
 
 const isPathTarget = (t: string): boolean => /^([a-z]:\\|\\\\)/i.test(t)
+
+const NO_STACKS: ReadonlyMap<string, string> = new Map()
+
+// Widget edit mode (2.6): each widget's name and the show* switch that hides it.
+const WIDGETS: Record<WidgetId, { name: string; on: keyof Settings }> = {
+  stats: { name: 'System', on: 'showStats' },
+  timer: { name: 'Focus timer', on: 'showTimer' },
+  events: { name: 'Events & reminders', on: 'showEvents' },
+  screenTime: { name: 'Screen time', on: 'showScreenTime' },
+  captures: { name: 'Screenshots & clips', on: 'showCaptures' },
+  notes: { name: 'To-do & notes', on: 'showNotes' }
+}
+const SHELVES: Record<ShelfId, { name: string; hint: string }> = {
+  period: { name: 'Your week & Rewind', hint: 'Monday’s recap of last week, and each month’s Rewind' },
+  recap: { name: 'Session recap', hint: 'After you play: time, unlocks, screenshots' },
+  spotlight: { name: 'Game spotlight', hint: 'The game you played last, or Surprise me' },
+  upNext: { name: 'Up next', hint: 'Games you tagged Playing or Up next' },
+  almost: { name: 'Almost 100%', hint: 'Games close to every achievement' }
+}
 
 // Loaded on first use (lib/dialogs.ts). Each mounts the first time it opens and then stays mounted.
 const SettingsDialog = lazy(() => loadSettings().then((m) => ({ default: m.SettingsDialog })))
@@ -115,6 +161,11 @@ function App(): React.JSX.Element {
   const [addTo, setAddTo] = useState<Section | null>(null)
   const [editItem, setEditItem] = useState<LaunchItem | null>(null)
   const [menu, setMenu] = useState<{ item: LaunchItem; x: number; y: number } | null>(null)
+  // 2.6 stacks: the open stack popover (its tile's place on screen) and the "Add to stack" picker.
+  const [stackOpen, setStackOpen] = useState<{ id: string; rect: DOMRect } | null>(null)
+  const [stackPick, setStackPick] = useState<{ item: LaunchItem; x: number; y: number } | null>(
+    null
+  )
   const [deleteSection, setDeleteSection] = useState<Section | null>(null)
   const [launchingId, setLaunchingId] = useState<string | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -175,6 +226,15 @@ function App(): React.JSX.Element {
     setPlayedIntro(play)
   }
   const contentVisible = boot === 'revealing' || boot === 'ready'
+  // Startup timing marks (nova:config → nova:hub = the hub's first render + commit; nova:hub-frame = next frame).
+  useLayoutEffect(() => {
+    if (!contentVisible || performance.getEntriesByName('nova:hub').length) return
+    performance.mark('nova:hub')
+    requestAnimationFrame(() => {
+      performance.mark('nova:hub-frame')
+      requestAnimationFrame(() => performance.mark('nova:hub-frame2'))
+    })
+  }, [contentVisible])
   // A few seconds after startup, fetch the lazy dialogs while nothing else is happening.
   useEffect(() => {
     if (boot !== 'ready') return
@@ -187,47 +247,26 @@ function App(): React.JSX.Element {
       if (idle) window.cancelIdleCallback(idle)
     }
   }, [boot])
+  // The Now playing card's art colors while it's up (2.6, the adaptive accent).
+  const [mediaPalette, setMediaPalette] = useState<[string, string] | null>(null)
   const mediaPrefs = useMemo(
     () => ({
       enabled: settings.showMedia,
       style: settings.mediaStyle,
       hold: settings.mediaHold,
-      glow: settings.mediaGlow
+      glow: settings.mediaGlow,
+      onPalette: setMediaPalette
     }),
     [settings.showMedia, settings.mediaStyle, settings.mediaHold, settings.mediaGlow]
   )
   const introGreeting = greetingLine(settings.userName.trim())
   const profile = config ? activeProfileOf(config) : null
-  const profileAccent = profile?.accent
+  // The look in use (2.6): the active profile's theme, else Settings → Look.
+  const look = lookOf(config)
+  const { tint, surface, backgroundImage, backgroundBlur } = look
+  const lookLoaded = !!config
 
   useSpotlight()
-  useEffect(() => {
-    const root = document.documentElement
-    // A profile can have its own accent (Settings → Profiles); otherwise the usual one.
-    const [a, b] = (ACCENTS[profileAccent ?? settings.accent] ?? ACCENTS.nova).colors
-    root.style.setProperty('--accent', a)
-    root.style.setProperty('--accent-2', b)
-    root.style.setProperty('--tint', String(settings.tint))
-    root.dataset.tiles = settings.tileSize
-    // Image without a picture yet looks like Solid (the window uses the solid material for both).
-    const image = settings.surface === 'image' && !!settings.backgroundImage
-    root.dataset.surface = image
-      ? 'image'
-      : settings.surface === 'image'
-        ? 'solid'
-        : settings.surface
-    if (image) root.style.setProperty('--wallpaper', `url("${iconUrl(settings.backgroundImage)}")`)
-    else root.style.removeProperty('--wallpaper')
-    root.style.setProperty('--wall-blur', `${settings.backgroundBlur}px`)
-  }, [
-    settings.accent,
-    profileAccent,
-    settings.tint,
-    settings.tileSize,
-    settings.surface,
-    settings.backgroundImage,
-    settings.backgroundBlur
-  ])
 
   useEffect(() => {
     if (error) show({ message: error, tone: 'error' }, 6000)
@@ -286,6 +325,48 @@ function App(): React.JSX.Element {
   const work = workReason !== null
   const shownSections = useMemo(() => (work ? workSections(sections) : sections), [work, sections])
 
+  // Adaptive accent (2.6, Settings → Look → Follow the art): the album art while the Now playing card is up, else
+  // the cover of the game the spotlight would show (not in Work Mode), else the theme's accent.
+  const follow = settings.accentFollow
+  const featuredArt = useMemo(() => {
+    if (!follow || work || !library.length) return undefined
+    const pinned = pinnedByKey(sections, library)
+    const game = spotlightGame(
+      library.filter((g) => !NOT_A_GAME.test(g.name)),
+      pinned,
+      running,
+      (key) =>
+        Math.max(gameStats.stats[key]?.lastPlayed ?? 0, pinned.get(key)?.lastLaunchedAt ?? 0)
+    )
+    return game?.cover || game?.icon || undefined
+  }, [follow, work, sections, library, running, gameStats.stats])
+  const coverPalette = useArtPalette(featuredArt)
+  const adaptive = follow ? (mediaPalette ?? coverPalette) : null
+  const [accentA, accentB] = adaptive ?? look.accent
+  // The dock and the Quick bar follow the hub's choice (main passes it on).
+  const adaptiveKey = adaptive ? adaptive.join(',') : ''
+  useEffect(() => {
+    window.api.setAdaptiveAccent(adaptiveKey ? (adaptiveKey.split(',') as [string, string]) : null)
+  }, [adaptiveKey])
+
+  useEffect(() => {
+    const root = document.documentElement
+    root.style.setProperty('--accent', accentA)
+    root.style.setProperty('--accent-2', accentB)
+    root.style.setProperty('--tint', String(tint))
+    root.dataset.tiles = settings.tileSize
+    // Image without a picture yet looks like Solid (the window uses the solid material for both).
+    const image = surface === 'image' && !!backgroundImage
+    root.dataset.surface = image ? 'image' : surface === 'image' ? 'solid' : surface
+    if (image) root.style.setProperty('--wallpaper', `url("${iconUrl(backgroundImage)}")`)
+    else root.style.removeProperty('--wallpaper')
+    root.style.setProperty('--wall-blur', `${backgroundBlur}px`)
+    // From now on accent / darkness changes fade (main.css); not before the saved look is on.
+    if (!lookLoaded || root.dataset.lookReady) return
+    const t = setTimeout(() => (root.dataset.lookReady = '1'), 150)
+    return () => clearTimeout(t)
+  }, [lookLoaded, accentA, accentB, tint, settings.tileSize, surface, backgroundImage, backgroundBlur])
+
   // Search also covers apps and games on the PC that aren't pinned (the Start menu list is read once, on the
   // first search, from the main process's cache).
   const [pcApps, setPcApps] = useState<StartApp[] | null>(null)
@@ -296,6 +377,73 @@ function App(): React.JSX.Element {
       .then(setPcApps)
       .catch(() => setPcApps([]))
   }, [searching, pcApps])
+
+  // Search results from inside a stack say which one ("in Games").
+  const inStack = useMemo(
+    () => (searching ? stackNames(sections) : NO_STACKS),
+    [searching, sections]
+  )
+  // The open stack, as it is now (null once it's gone).
+  // As the board shows it: in Work Mode only the tiles it keeps (the stack editor still gets all of them).
+  const openStack = useMemo(() => {
+    const it = stackOpen ? locateTile(editing ? sections : shownSections, stackOpen.id)?.item : null
+    return it?.kind === 'stack' ? it : null
+  }, [stackOpen, editing, sections, shownSections])
+  const closeStack = useCallback(() => setStackOpen(null), [])
+
+  // Widget edit mode (2.6): the column's widgets and the games shelves, in their saved order.
+  const widgetPieces = useMemo(
+    (): BoardPiece<WidgetId>[] =>
+      settings.widgetOrder.map((id) => ({
+        id,
+        name: WIDGETS[id].name,
+        shown: settings[WIDGETS[id].on] === true
+      })),
+    [settings]
+  )
+  const shelfShown = (id: ShelfId): boolean =>
+    id === 'period'
+      ? settings.showWeekly || settings.showRewind
+      : id === 'recap'
+        ? settings.showRecap
+        : id === 'spotlight'
+          ? settings.showSpotlight
+          : id === 'upNext'
+            ? settings.showUpNext
+            : settings.showAchievements
+  const shelfPieces: BoardPiece<ShelfId>[] = settings.shelfOrder.map((id) => ({
+    id,
+    ...SHELVES[id],
+    shown: shelfShown(id)
+  }))
+  const showShelf = (id: ShelfId, on: boolean): void =>
+    actions.updateSettings(
+      id === 'period'
+        ? { showWeekly: on, showRewind: on }
+        : id === 'recap'
+          ? { showRecap: on }
+          : id === 'spotlight'
+            ? { showSpotlight: on }
+            : id === 'upNext'
+              ? { showUpNext: on }
+              : { showAchievements: on }
+    )
+  const setWidgetSize = (id: WidgetId, size: WidgetSize): void => {
+    const next = { ...settings.widgetSize, [id]: size }
+    if (size === 'm') delete next[id]
+    actions.updateSettings({ widgetSize: next })
+  }
+  const inStackNow = (id: string): boolean => !!config && !!locateTile(config.sections, id)?.stack
+  // The stack being edited, live (its tiles change at once in the editor).
+  const editStackTiles = useMemo(() => {
+    if (editItem?.kind !== 'stack' || !config) return undefined
+    const it = locateTile(config.sections, editItem.id)?.item
+    return it?.kind === 'stack' ? (it.items ?? []) : []
+  }, [editItem, config])
+  const stackChoices = useMemo(
+    () => sections.flatMap((s) => s.items.filter((i) => i.kind === 'stack')),
+    [sections]
+  )
 
   const visible = useMemo(() => {
     if (!searching) return editing ? sections : shownSections
@@ -496,7 +644,10 @@ function App(): React.JSX.Element {
           .copyLastShot()
           .then((r) =>
             r.ok
-              ? show({ message: `Screenshot copied${r.game ? ` · ${r.game}` : ''}`, tone: 'success' }, 2200)
+              ? show(
+                  { message: `Screenshot copied${r.game ? ` · ${r.game}` : ''}`, tone: 'success' },
+                  2200
+                )
               : show({ message: 'No screenshot to copy yet.', tone: 'error' }, 3000)
           )
           .catch(() => show({ message: 'Couldn’t copy that.', tone: 'error' }, 3000))
@@ -523,6 +674,15 @@ function App(): React.JSX.Element {
 
   const launch = useCallback(
     async (item: LaunchItem) => {
+      // A stack opens its popover (or closes it when it's already open).
+      if (item.kind === 'stack') {
+        const el = document.querySelector(`[data-tile="${CSS.escape(item.id)}"]`)
+        if (el)
+          setStackOpen((cur) =>
+            cur?.id === item.id ? null : { id: item.id, rect: el.getBoundingClientRect() }
+          )
+        return
+      }
       setLaunchingId(item.id)
       setTimeout(() => setLaunchingId((id) => (id === item.id ? null : id)), 700)
       const found = foundKey(item.id)
@@ -533,13 +693,19 @@ function App(): React.JSX.Element {
         if (!found) actions.recordLaunch(item.id, r.newTarget)
         if (item.kind === 'group') groupNames.current.set(item.id, item.name)
         const count = item.kind === 'group' ? ` (${item.steps?.length ?? 0})` : ''
-        show({ message: `Opening ${item.name}${count}…`, tone: 'success' }, 1600)
+        if (r.note) show({ message: `Opening ${item.name}. ${r.note}` }, 5000)
+        else show({ message: `Opening ${item.name}${count}…`, tone: 'success' }, 1600)
         setQuery('')
       } else {
         show({ message: `Couldn’t open ${item.name}. ${r.error}`, tone: 'error' }, 5000)
       }
     },
     [actions, show]
+  )
+  // Stable, so the memoized board tiles don't re-render for it.
+  const openMenu = useCallback(
+    (item: LaunchItem, x: number, y: number) => setMenu({ item, x, y }),
+    []
   )
 
   // A launch group reports when it's done: say what opened (and what couldn't be).
@@ -715,12 +881,177 @@ function App(): React.JSX.Element {
         message: `Removed ${item.name}`,
         action: {
           label: 'Undo',
-          run: () => actions.restoreItem(removed.sectionId, removed.index, removed.item)
+          run: () => actions.restoreItem(removed.place, removed.item)
         }
       })
     },
     [actions, show]
   )
+
+  // Stacks (2.6): every change says what happened and can be undone.
+  const unstackWithUndo = useCallback(
+    (stack: LaunchItem) => {
+      const at = config ? locateTile(config.sections, stack.id) : null
+      if (!at || at.item.kind !== 'stack') return
+      const place = { sectionId: at.sectionId, index: at.index }
+      actions.changeSections((s) => unstack(s, stack.id))
+      show({
+        message: `Unstacked ${stack.name}`,
+        action: {
+          label: 'Undo',
+          run: () => actions.changeSections((s) => restoreStack(s, place, at.item))
+        }
+      })
+    },
+    [actions, config, show]
+  )
+  const moveOutWithUndo = (tile: LaunchItem): void => {
+    const at = config ? locateTile(config.sections, tile.id) : null
+    if (!at?.stack) return
+    const stack = at.stack
+    actions.changeSections((s) => moveOutOfStack(s, tile.id))
+    show({
+      message: `Moved ${tile.name} out of ${stack.name}`,
+      action: {
+        label: 'Undo',
+        run: () =>
+          actions.changeSections((s) =>
+            restoreStack(s, { sectionId: at.sectionId, index: at.index }, stack)
+          )
+      }
+    })
+  }
+  const putInStack = (tile: LaunchItem, stackId: string | null): void => {
+    const at = config ? locateTile(config.sections, tile.id) : null
+    if (!at || !config) return
+    const before = at.stack
+    const id = stackId ?? newId()
+    const target = stackId ? locateTile(config.sections, stackId)?.item : null
+    if (stackId && (!target || target.kind !== 'stack')) return
+    const next = stackId
+      ? addToStack(config.sections, tile.id, stackId)
+      : stackAlone(config.sections, tile.id, id)
+    if (next === config.sections) {
+      show({ message: `${target?.name ?? 'That stack'} is full`, tone: 'error' }, 2400)
+      return
+    }
+    actions.changeSections(() => next)
+    const name = target?.name ?? locateTile(next, id)?.item.name ?? 'a new stack'
+    show(
+      {
+        message: stackId
+          ? `Added ${tile.name} to ${name}`
+          : `Made a stack with ${tile.name}: drag more tiles onto it in edit mode`,
+        action: {
+          label: 'Undo',
+          run: () =>
+            actions.changeSections((s) => {
+              // Back where it was: into its old stack, or into the section.
+              const r = removeTile(s, tile.id)?.sections ?? s
+              return before
+                ? restoreStack(r, { sectionId: at.sectionId, index: at.index }, before)
+                : insertTile(r, { sectionId: at.sectionId, index: at.index }, tile)
+            })
+        }
+      },
+      5000
+    )
+  }
+  const stackTileOp = (op: 'up' | 'down' | 'out' | 'remove', tile: LaunchItem): void => {
+    if (op === 'out') return moveOutWithUndo(tile)
+    if (op === 'remove') return removeWithUndo(tile)
+    const at = config ? locateTile(config.sections, tile.id) : null
+    if (!at?.stack || at.stackIndex === undefined) return
+    const ids = (at.stack.items ?? []).map((k) => k.id)
+    const to = at.stackIndex + (op === 'up' ? -1 : 1)
+    if (to < 0 || to >= ids.length) return
+    ;[ids[at.stackIndex], ids[to]] = [ids[to], ids[at.stackIndex]]
+    actions.changeSections((s) => reorderStack(s, at.stack!.id, ids))
+  }
+  const removeOrUnstack = useCallback(
+    (item: LaunchItem) => (item.kind === 'stack' ? unstackWithUndo(item) : removeWithUndo(item)),
+    [removeWithUndo, unstackWithUndo]
+  )
+  // In Work Mode's edit view, "show" on a dimmed stack shows the tiles that made it hidden.
+  const showInWork = (item: LaunchItem): void => {
+    if (item.kind !== 'stack') return setTileWork(item, false)
+    const patches: Record<string, Partial<LaunchItem>> = {}
+    for (const k of item.items ?? [])
+      if (isDistraction(k))
+        patches[k.id] = { workMode: distractingByDefault(k) ? 'show' : undefined }
+    actions.patchItems(patches)
+    show({ message: `${item.name} stays visible in Work Mode`, tone: 'success' }, 2000)
+  }
+
+  // The side column's widgets and the games shelves, by id (WidgetColumn / the games banner put them in order).
+  const renderWidget = (id: WidgetId, size: WidgetSize): React.ReactNode => {
+    switch (id) {
+      case 'stats':
+        return <StatsWidget size={size} />
+      case 'timer':
+        return (
+          <FocusWidget
+            size={size}
+            preset={settings.timerPreset}
+            sound={settings.timerSound}
+            workDuringFocus={settings.workDuringFocus}
+            onSettings={actions.updateSettings}
+          />
+        )
+      case 'events':
+        return (
+          <EventsWidget
+            size={size}
+            events={config?.events ?? []}
+            work={work}
+            games={pinnedGames}
+            onSave={actions.saveEvent}
+            onRemove={removeEventWithUndo}
+            onPlay={launch}
+          />
+        )
+      case 'screenTime':
+        return <ScreenTimeWidget size={size} />
+      case 'captures':
+        if (!work) return <CapturesWidget size={size} />
+        return editing ? (
+          <Card title="Screenshots & clips">
+            <p className="text-[12.5px] text-ink-faint">Hidden while Work Mode is on.</p>
+          </Card>
+        ) : null
+      case 'notes':
+        return <NotesWidget size={size} />
+    }
+  }
+  const renderShelf = (id: ShelfId): React.ReactNode => {
+    if (!shelfShown(id)) return null
+    if (id === 'period')
+      return <PeriodCards settings={settings} onOpen={setStory} onSeen={actions.updateSettings} />
+    if (id === 'recap') return <RecapCard onLeftOff={actions.setLeftOff} />
+    if (!library.length) return null
+    if (id === 'spotlight')
+      return (
+        <GameSpotlight
+          library={library}
+          sections={sections}
+          launchingId={launchingId}
+          onLaunch={launch}
+          upNext={upNextKeys}
+          onDetails={setGamePage}
+        />
+      )
+    if (id === 'upNext')
+      return (
+        <UpNextShelf
+          library={library}
+          sections={sections}
+          games={config?.games}
+          onLaunch={launch}
+          onDetails={setGamePage}
+        />
+      )
+    return <AlmostDone library={library} sections={sections} onLaunch={launch} />
+  }
 
   const openSettings = (focus: string | null = null): void => {
     setSettingsFocus(focus)
@@ -755,7 +1086,7 @@ function App(): React.JSX.Element {
   // mode, Ctrl+, Settings, ? the shortcut sheet.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (anyDialogOpen || shortcutsOpen || closeAsk) return
+      if (anyDialogOpen || shortcutsOpen || closeAsk || stackOpen) return
       const target = e.target as HTMLElement
       const typing =
         target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable
@@ -802,7 +1133,7 @@ function App(): React.JSX.Element {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [anyDialogOpen, editing, shortcutsOpen, closeAsk])
+  }, [anyDialogOpen, editing, shortcutsOpen, closeAsk, stackOpen])
 
   const totalItems = sections.reduce((n, s) => n + s.items.length, 0)
 
@@ -995,7 +1326,7 @@ function App(): React.JSX.Element {
                               files={recentFiles}
                               launchingId={launchingId}
                               onLaunch={launch}
-                              onContext={(item, x, y) => setMenu({ item, x, y })}
+                              onContext={openMenu}
                               onFileContext={(file, x, y) => setFileMenu({ file, x, y })}
                             />
                           )}
@@ -1006,72 +1337,54 @@ function App(): React.JSX.Element {
                       {config && (
                         <TileIconSize.Provider value={TILE_ICON_SIZE[settings.tileSize]}>
                           <FolderPeekProvider onOpenFolder={launch}>
-                            <Board
-                              sections={visible}
-                              editing={editing}
-                              searching={searching}
-                              selectedId={selected?.id}
-                              launchingId={launchingId}
-                              onLaunch={launch}
-                              onContext={(item, x, y) => setMenu({ item, x, y })}
-                              onAdd={(s) => setAddTo(s)}
-                              onSectionsChange={actions.setSections}
-                              onRemoveItem={removeWithUndo}
-                              onEditItem={setEditItem}
-                              onNewSection={() => actions.addSection('New section', 'tiles')}
-                              onRename={(id, title) => actions.updateSection(id, { title })}
-                              onLayout={(id, layout) => actions.updateSection(id, { layout })}
-                              onMove={actions.moveSection}
-                              onDelete={(s) =>
-                                s.items.length ? setDeleteSection(s) : actions.removeSection(s.id)
-                              }
-                              work={
-                                work && editing
-                                  ? { hidden: isDistraction, onShow: (i) => setTileWork(i, false) }
-                                  : undefined
-                              }
-                              gamesBanner={
-                                !work &&
-                                (settings.showRecap || settings.showWeekly || settings.showRewind || library.length > 0) && (
-                                  <>
-                                    {(settings.showWeekly || settings.showRewind) && (
-                                      <PeriodCards
-                                        settings={settings}
-                                        onOpen={setStory}
-                                        onSeen={actions.updateSettings}
-                                      />
-                                    )}
-                                    {settings.showRecap && <RecapCard onLeftOff={actions.setLeftOff} />}
-                                    {settings.showSpotlight && library.length > 0 && (
-                                      <GameSpotlight
-                                        library={library}
-                                        sections={sections}
-                                        launchingId={launchingId}
-                                        onLaunch={launch}
-                                        upNext={upNextKeys}
-                                        onDetails={setGamePage}
-                                      />
-                                    )}
-                                    {settings.showUpNext && library.length > 0 && (
-                                      <UpNextShelf
-                                        library={library}
-                                        sections={sections}
-                                        games={config?.games}
-                                        onLaunch={launch}
-                                        onDetails={setGamePage}
-                                      />
-                                    )}
-                                    {settings.showAchievements && library.length > 0 && (
-                                      <AlmostDone
-                                        library={library}
-                                        sections={sections}
-                                        onLaunch={launch}
-                                      />
-                                    )}
-                                  </>
-                                )
-                              }
-                            />
+                            {editing && !searching && (
+                              <ShelfEditor
+                                pieces={shelfPieces}
+                                order={settings.shelfOrder}
+                                onOrder={(shelfOrder) => actions.updateSettings({ shelfOrder })}
+                                onShow={showShelf}
+                              />
+                            )}
+                            <StackNames.Provider value={inStack}>
+                              <Board
+                                sections={visible}
+                                editing={editing}
+                                searching={searching}
+                                selectedId={selected?.id}
+                                launchingId={launchingId}
+                                onLaunch={launch}
+                                onContext={openMenu}
+                                onAdd={setAddTo}
+                                onSectionsChange={actions.setSections}
+                                onRemoveItem={removeOrUnstack}
+                                onEditItem={setEditItem}
+                                onNewSection={() => actions.addSection('New section', 'tiles')}
+                                onRename={(id, title) => actions.updateSection(id, { title })}
+                                onLayout={(id, layout) => actions.updateSection(id, { layout })}
+                                onMove={actions.moveSection}
+                                onDelete={(s) =>
+                                  s.items.length ? setDeleteSection(s) : actions.removeSection(s.id)
+                                }
+                                work={
+                                  work && editing
+                                    ? { hidden: isDistraction, onShow: showInWork }
+                                    : undefined
+                                }
+                                gamesBanner={
+                                  !work &&
+                                  (settings.showRecap ||
+                                    settings.showWeekly ||
+                                    settings.showRewind ||
+                                    library.length > 0) && (
+                                    <>
+                                      {settings.shelfOrder.map((id) => (
+                                        <Fragment key={id}>{renderShelf(id)}</Fragment>
+                                      ))}
+                                    </>
+                                  )
+                                }
+                              />
+                            </StackNames.Provider>
                           </FolderPeekProvider>
                         </TileIconSize.Provider>
                       )}
@@ -1095,34 +1408,18 @@ function App(): React.JSX.Element {
                       )}
                     </main>
 
-                    {(settings.showStats ||
-                      settings.showTimer ||
-                      settings.showNotes ||
-                      settings.showScreenTime ||
-                      settings.showCaptures) && (
+                    {(editing || widgetPieces.some((w) => w.shown)) && (
                       <aside className="scroll-area flex w-[300px] shrink-0 flex-col gap-4">
-                        {settings.showStats && <StatsWidget />}
-                        {settings.showTimer && (
-                          <FocusWidget
-                            preset={settings.timerPreset}
-                            sound={settings.timerSound}
-                            workDuringFocus={settings.workDuringFocus}
-                            onSettings={actions.updateSettings}
-                          />
-                        )}
-                        {settings.showEvents && (
-                          <EventsWidget
-                            events={config?.events ?? []}
-                            work={work}
-                            games={pinnedGames}
-                            onSave={actions.saveEvent}
-                            onRemove={removeEventWithUndo}
-                            onPlay={launch}
-                          />
-                        )}
-                        {settings.showScreenTime && <ScreenTimeWidget />}
-                        {settings.showCaptures && !work && <CapturesWidget />}
-                        {settings.showNotes && <NotesWidget />}
+                        <WidgetColumn
+                          pieces={widgetPieces}
+                          order={settings.widgetOrder}
+                          sizes={settings.widgetSize}
+                          editing={editing}
+                          render={renderWidget}
+                          onOrder={(widgetOrder) => actions.updateSettings({ widgetOrder })}
+                          onSize={setWidgetSize}
+                          onShow={(id, on) => actions.updateSettings({ [WIDGETS[id].on]: on })}
+                        />
                       </aside>
                     )}
                   </div>
@@ -1162,6 +1459,46 @@ function App(): React.JSX.Element {
                 />
               )}
 
+              <AnimatePresence>
+                {openStack && stackOpen && (
+                  <StackPopover
+                    key={openStack.id}
+                    stack={openStack}
+                    anchor={stackOpen.rect}
+                    onLaunch={launch}
+                    onContext={openMenu}
+                    onEdit={setEditItem}
+                    onClose={closeStack}
+                  />
+                )}
+              </AnimatePresence>
+
+              {stackPick && (
+                <ContextMenu
+                  x={stackPick.x}
+                  y={stackPick.y}
+                  onClose={() => setStackPick(null)}
+                  entries={[
+                    ...stackChoices
+                      .filter(
+                        (s) =>
+                          s.id !== stackPick.item.id &&
+                          !s.items?.some((k) => k.id === stackPick.item.id)
+                      )
+                      .map((s) => ({
+                        label: `${s.name} (${s.items?.length ?? 0})`,
+                        icon: Layers,
+                        onSelect: () => putInStack(stackPick.item, s.id)
+                      })),
+                    {
+                      label: 'New stack with this tile',
+                      icon: Plus,
+                      onSelect: () => putInStack(stackPick.item, null)
+                    }
+                  ]}
+                />
+              )}
+
               {menu && (
                 <ContextMenu
                   x={menu.x}
@@ -1178,37 +1515,79 @@ function App(): React.JSX.Element {
                             onSelect: () => pinFound(menu.item, s)
                           }))
                         ]
-                      : [
-                          { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
-                          ...gameMenu(menu.item),
-                          { label: 'Edit…', icon: Pencil, onSelect: () => setEditItem(menu.item) },
-                          {
-                            label: inDock(menu.item.id)
-                              ? 'Remove from the dock'
-                              : 'Keep in the dock',
-                            icon: inDock(menu.item.id) ? PanelBottomClose : PanelBottom,
-                            onSelect: () => toggleInDock(menu.item)
-                          },
-                          {
-                            label: isDistraction(menu.item)
-                              ? 'Show in Work Mode'
-                              : 'Hide in Work Mode',
-                            icon: isDistraction(menu.item) ? Eye : EyeOff,
-                            onSelect: () => setTileWork(menu.item, !isDistraction(menu.item))
-                          },
-                          {
-                            label: 'Show in folder',
-                            icon: FolderSearch,
-                            onSelect: () => window.api.reveal(menu.item.id),
-                            hidden: !isPathTarget(menu.item.target)
-                          },
-                          {
-                            label: 'Remove from Nova',
-                            icon: Trash2,
-                            danger: true,
-                            onSelect: () => removeWithUndo(menu.item)
-                          }
-                        ]
+                      : menu.item.kind === 'stack'
+                        ? [
+                            { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
+                            {
+                              label: 'Edit stack…',
+                              icon: Pencil,
+                              onSelect: () => setEditItem(menu.item)
+                            },
+                            {
+                              label: 'Unstack',
+                              icon: Layers,
+                              onSelect: () => unstackWithUndo(menu.item)
+                            },
+                            {
+                              label: 'Remove stack and its tiles',
+                              icon: Trash2,
+                              danger: true,
+                              onSelect: () => removeWithUndo(menu.item)
+                            }
+                          ]
+                        : [
+                            { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
+                            ...gameMenu(menu.item),
+                            {
+                              label: 'Edit…',
+                              icon: Pencil,
+                              onSelect: () => setEditItem(menu.item)
+                            },
+                            ...(inStackNow(menu.item.id)
+                              ? [
+                                  {
+                                    label: 'Move out of stack',
+                                    icon: LogOut,
+                                    onSelect: () => moveOutWithUndo(menu.item)
+                                  }
+                                ]
+                              : [
+                                  {
+                                    label: 'Add to stack…',
+                                    icon: Layers,
+                                    onSelect: () => {
+                                      const { item, x, y } = menu
+                                      setTimeout(() => setStackPick({ item, x, y }), 0)
+                                    }
+                                  }
+                                ]),
+                            {
+                              label: inDock(menu.item.id)
+                                ? 'Remove from the dock'
+                                : 'Keep in the dock',
+                              icon: inDock(menu.item.id) ? PanelBottomClose : PanelBottom,
+                              onSelect: () => toggleInDock(menu.item)
+                            },
+                            {
+                              label: isDistraction(menu.item)
+                                ? 'Show in Work Mode'
+                                : 'Hide in Work Mode',
+                              icon: isDistraction(menu.item) ? Eye : EyeOff,
+                              onSelect: () => setTileWork(menu.item, !isDistraction(menu.item))
+                            },
+                            {
+                              label: 'Show in folder',
+                              icon: FolderSearch,
+                              onSelect: () => window.api.reveal(menu.item.id),
+                              hidden: !isPathTarget(menu.item.target)
+                            },
+                            {
+                              label: 'Remove from Nova',
+                              icon: Trash2,
+                              danger: true,
+                              onSelect: () => removeWithUndo(menu.item)
+                            }
+                          ]
                   }
                 />
               )}
@@ -1329,9 +1708,12 @@ function App(): React.JSX.Element {
                     showCover={
                       !!editItem &&
                       (editItem.kind === 'game' ||
-                        sections.some(
-                          (s) => s.layout === 'covers' && s.items.some((i) => i.id === editItem.id)
-                        ))
+                        (editItem.kind !== 'stack' &&
+                          sections.some(
+                            (s) =>
+                              s.layout === 'covers' &&
+                              withChildren(s.items).some((i) => i.id === editItem.id)
+                          )))
                     }
                     libraryGame={
                       editItem
@@ -1340,8 +1722,11 @@ function App(): React.JSX.Element {
                     }
                     shortcuts={shortcutScope}
                     onSave={actions.updateItem}
-                    onRemove={removeWithUndo}
+                    onRemove={removeOrUnstack}
                     onClose={() => setEditItem(null)}
+                    stackTiles={editStackTiles}
+                    onStackTile={stackTileOp}
+                    defaultBrowser={settings.browser}
                   />
                 </Suspense>
               )}

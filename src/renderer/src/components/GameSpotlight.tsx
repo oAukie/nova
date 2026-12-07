@@ -8,13 +8,10 @@ import type { LaunchItem, LibraryGame, Section } from '@shared/types'
 import { SOURCE_NAMES } from '@shared/games'
 import { formatAgo, formatPlaytime, GameStatsContext, RunningIds, useLeftOff } from '../state/board'
 import { libraryItem } from '../lib/search'
-import { pinnedByKey } from '../lib/library'
+import { NOT_A_GAME, pinnedByKey, spotlightGame } from '../lib/library'
 import { iconUrl } from '../lib/visuals'
 import { CoverArt } from './CoverArt'
 
-/** Library entries that aren't really games (tools, runtimes, soundtracks). */
-const NOT_A_GAME =
-  /redistributable|steamworks|steamvr|wallpaper engine|soundtrack|dedicated server|\bsdk\b|benchmark|proton|runtime/i
 const DAY = 86_400_000
 const STALE_DAYS = 30
 
@@ -56,24 +53,11 @@ export function GameSpotlight({
     [stats, pinned]
   )
 
-  const recent = useMemo(() => {
-    // A pinned game that's running right now wins ("Playing now").
-    const playing = games.find((g) => {
-      const tile = pinned.get(g.key)
-      return !!tile && running.has(tile.id)
-    })
-    if (playing) return playing
-    let best: LibraryGame | undefined
-    let bestAt = 0
-    for (const g of games) {
-      const t = lastPlayed(g.key)
-      if (t > bestAt) {
-        best = g
-        bestAt = t
-      }
-    }
-    return best
-  }, [games, lastPlayed, pinned, running])
+  // A pinned game that's running right now wins ("Playing now"), else the one played last.
+  const recent = useMemo(
+    () => spotlightGame(games, pinned, running, lastPlayed),
+    [games, lastPlayed, pinned, running]
+  )
 
   const [surprise, setSurprise] = useState<string | null>(null)
   const [spin, setSpin] = useState<string | null>(null) // the cover flashing by during "Surprise me"

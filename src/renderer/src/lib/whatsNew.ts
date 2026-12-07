@@ -9,6 +9,18 @@ export interface WhatsNew {
 }
 
 export const WHATS_NEW: Record<string, WhatsNew> = {
+  '2.6.0': {
+    title: 'Nova 2.6: Make it yours',
+    points: [
+      'Stacks: in edit mode, drag a tile onto another and hold, or right-click → Add to stack….',
+      'Edit mode now arranges your widgets and games shelves too: drag, hide, and pick S / M / L sizes.',
+      'Themes in Settings → Look: seven to start, save your own, share them as .novatheme files, one per profile.',
+      'Follow the art (Settings → Look): the accent takes its colors from your album art or the spotlight game.',
+      'Edit → More options: arguments and a start folder for programs, a browser or an app window for websites.',
+      'Search is faster on big layouts, and your tiles show up sooner.'
+    ],
+    tryThis: 'edit'
+  },
   '2.5.0': {
     title: 'Nova 2.5: Pick up where you left off',
     points: [

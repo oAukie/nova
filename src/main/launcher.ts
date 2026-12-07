@@ -2,9 +2,12 @@
 import { shell } from 'electron'
 import { spawn } from 'child_process'
 import { existsSync } from 'fs'
-import { isAbsolute } from 'path'
+import { dirname, isAbsolute } from 'path'
 import type { GroupProgress, GroupStep, LaunchItem, LaunchResult } from '@shared/types'
-import { GROUP_MAX_STEPS } from '@shared/settings'
+import { GROUP_MAX_STEPS, withDefaults } from '@shared/settings'
+import { isExeTarget, webUrl } from '@shared/launch'
+import { installedBrowsers } from './browsers'
+import { getConfig } from './store'
 import { scanStartApps } from './scanners/apps'
 import { scanGames } from './scanners/games'
 import { riotClient, riotLaunchArgs } from './scanners/riot'
@@ -57,21 +60,79 @@ async function openNovaGame(target: string): Promise<LaunchResult> {
   return { ok: true }
 }
 
-async function openTarget(target: string, kind: LaunchItem['kind']): Promise<LaunchResult> {
+/** Starts a process and resolves once Windows has started it (or failed to). */
+function start(
+  exe: string,
+  args: string[],
+  options: Parameters<typeof spawn>[2] = {}
+): Promise<LaunchResult> {
+  return new Promise((resolve) => {
+    try {
+      const child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false, ...options })
+      child.once('error', (err) => resolve({ ok: false, error: err.message }))
+      child.once('spawn', () => {
+        child.unref()
+        resolve({ ok: true })
+      })
+    } catch (err) {
+      resolve({ ok: false, error: String(err) })
+    }
+  })
+}
+
+/**
+ * A program with its own arguments (2.6): the command line is the exe (quoted by Nova) followed by the arguments
+ * exactly as typed, like a Windows shortcut's Target box, started in its start folder. No shell is involved.
+ */
+function startProgram(exe: string, args: string | undefined, cwd: string): Promise<LaunchResult> {
+  return start(exe, args ? [args] : [], { cwd, windowsVerbatimArguments: true, argv0: `"${exe}"` })
+}
+
+async function openTarget(target: string, item: LaunchItem): Promise<LaunchResult> {
+  const kind = item.kind
   if (kind === 'group') return { ok: false, error: 'A group can’t be opened as one target.' }
   if (BLOCKED_SCHEMES.test(target)) return { ok: false, error: 'That link type isn’t allowed.' }
   if (/^nova-game:/i.test(target)) return openNovaGame(target)
+
+  // 2.6: a website in the browser picked for it (else Settings → Behavior's), or as an app window. Only an
+  // http(s) address ever reaches a browser's command line, as one argument.
+  let note: string | undefined
+  const url = kind === 'web' || isUri(target) ? webUrl(target) : null
+  if (url) {
+    const want = item.browser || withDefaults(getConfig().settings).browser
+    if (want) {
+      const browser = (await installedBrowsers()).find((b) => b.id === want)
+      if (browser) {
+        const app = !!item.appWindow && browser.app
+        if (DRY_LAUNCH) {
+          log('launch (dry): web', url, 'in', browser.name, app ? '(app window)' : '')
+          return { ok: true }
+        }
+        return start(browser.exe, [app ? `--app=${url}` : url])
+      }
+      note = 'The browser picked for it isn’t installed anymore, so it opened in your default browser.'
+    }
+  }
+
+  // 2.6: a program with arguments or its own start folder.
+  const program = isPath(target) && isExeTarget(target) && !!(item.args || item.cwd)
+  const cwd = program ? item.cwd || dirname(target) : ''
   if (DRY_LAUNCH) {
     // Dev test mode: say what would open, open nothing.
-    log('launch (dry):', kind, target)
-    return { ok: true }
+    if (program) log('launch (dry): program', target, 'args:', item.args ?? '(none)', 'in', cwd)
+    else log('launch (dry):', kind, target, note ? `(${note})` : '')
+    return { ok: true, ...(note ? { note } : {}) }
   }
   if (kind === 'web' || isUri(target)) {
     await shell.openExternal(target)
-    return { ok: true }
+    return { ok: true, ...(note ? { note } : {}) }
   }
   if (isPath(target)) {
     if (!existsSync(target)) return { ok: false, error: `Couldn’t find ${target}` }
+    if (program) {
+      if (!existsSync(cwd)) return { ok: false, error: `Couldn’t find its Start in folder, ${cwd}` }
+      return startProgram(target, item.args, cwd)
+    }
     const error = await shell.openPath(target)
     return error ? { ok: false, error } : { ok: true }
   }
@@ -88,15 +149,17 @@ export async function launchItem(item: LaunchItem): Promise<LaunchResult> {
 
 async function openItem(item: LaunchItem): Promise<LaunchResult> {
   if (item.kind === 'group') return launchGroup(item)
+  if (item.kind === 'stack')
+    return { ok: false, error: 'A stack opens in Nova: pick one of its tiles.' }
   const target = item.target.trim()
   if (!target) return { ok: false, error: 'This tile doesn’t point at anything yet.' }
 
-  const result = await openTarget(target, item.kind)
+  const result = await openTarget(target, item)
   if (result.ok || !isPath(target)) return result
 
   const newTarget = await relink(item)
   if (!newTarget || newTarget === target) return result
-  const retry = await openTarget(newTarget, item.kind)
+  const retry = await openTarget(newTarget, item)
   return retry.ok ? { ok: true, newTarget } : retry
 }
 
@@ -116,7 +179,8 @@ const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(
  */
 export function launchGroup(item: LaunchItem): LaunchResult {
   const steps = (item.steps ?? []).slice(0, GROUP_MAX_STEPS)
-  if (!steps.length) return { ok: false, error: 'This group has no steps yet. Right-click → Edit to add some.' }
+  if (!steps.length)
+    return { ok: false, error: 'This group has no steps yet. Right-click → Edit to add some.' }
   if (runningGroups.has(item.id)) return { ok: true }
   runningGroups.add(item.id)
   void runGroup(item.id, steps).finally(() => runningGroups.delete(item.id))

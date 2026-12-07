@@ -2,7 +2,7 @@
 // dialog that adds or edits them. Main sends the Windows notifications (src/main/events.ts); this shows and edits.
 import { useEffect, useMemo, useState } from 'react'
 import { AlarmClock, BellRing, CalendarClock, Pencil, Play, Plus, Repeat, Timer, Trash2 } from 'lucide-react'
-import type { GameEvent, LaunchItem } from '@shared/types'
+import type { GameEvent, LaunchItem, WidgetSize } from '@shared/types'
 import { countdownLabel, EVENT_HEADS_UP, nextStart, onceAt } from '@shared/events'
 import { daysLabel } from '@shared/schedule'
 import { SCHEDULE_TIME } from '@shared/settings'
@@ -16,7 +16,8 @@ import { useClock } from '../state/clock'
 import { newId } from '../state/useNova'
 
 const MINUTE = 60_000
-const SHOWN = 5
+/** Rows shown before "Show all", by widget size (2.6). */
+const SHOWN: Record<WidgetSize, number> = { s: 2, m: 5, l: 10 }
 
 /** The time, moved along every 15 s so the countdowns keep up (kept in state: render stays pure). */
 function useNow(): number {
@@ -140,6 +141,8 @@ interface Props {
   onSave: (event: GameEvent) => void
   onRemove: (event: GameEvent) => void
   onPlay: (item: LaunchItem) => void
+  /** Rows before "Show all": S 2, M 5, L 10 (2.6). */
+  size?: WidgetSize
 }
 
 export function EventsWidget({
@@ -148,7 +151,8 @@ export function EventsWidget({
   games,
   onSave,
   onRemove,
-  onPlay
+  onPlay,
+  size = 'm'
 }: Props): React.JSX.Element | null {
   const events = useMemo(() => (work ? allEvents.filter((e) => e.reminder) : allEvents), [allEvents, work])
   const now = useNow()
@@ -166,7 +170,7 @@ export function EventsWidget({
     [events, now]
   )
   const gameById = useMemo(() => new Map(games.map((g) => [g.id, g])), [games])
-  const shown = all ? rows : rows.slice(0, SHOWN)
+  const shown = all ? rows : rows.slice(0, SHOWN[size])
 
   const add = (
     <button
@@ -262,7 +266,7 @@ export function EventsWidget({
                 </div>
               )
             })}
-            {rows.length > SHOWN && (
+            {rows.length > SHOWN[size] && (
               <button
                 className="mt-1 self-start text-[12px] text-ink-faint hover:text-ink-dim"
                 onClick={() => setAll(!all)}

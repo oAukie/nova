@@ -16,6 +16,7 @@ import {
 import { execFile } from 'child_process'
 import type { AppInfo, Settings } from '@shared/types'
 import { SOLID_BG, withDefaults, type FullSettings } from '@shared/settings'
+import { lookOf } from '@shared/theme'
 import { configWritten, getConfig, paths } from './store'
 import { switchProfile } from './profiles'
 import { setAutoUpdate } from './updater'
@@ -163,8 +164,18 @@ function applySurface(surface: FullSettings['surface']): void {
   const first = appliedSurface === null
   appliedSurface = surface
   if (first) return // createWindow already used it
+  log('look: window background', surface)
   win.setBackgroundMaterial(surface === 'glass' ? 'acrylic' : 'none')
   win.setBackgroundColor(surface === 'glass' ? '#00000000' : SOLID_BG)
+}
+
+/** The background in use: the active profile's theme (2.6), else Settings → Look. */
+function surfaceNow(settings: FullSettings): FullSettings['surface'] {
+  try {
+    return lookOf(getConfig()).surface
+  } catch {
+    return settings.surface
+  }
 }
 
 function applyLoginItem(on: boolean): void {
@@ -180,7 +191,7 @@ export function applySettings(settings: Settings): void {
   refreshTrayMenu()
   applyLoginItem(current.startAtLogin)
   setAutoUpdate(current.autoUpdate)
-  applySurface(current.surface)
+  applySurface(surfaceNow(current))
   setMediaSource(current.mediaSource)
 }
 

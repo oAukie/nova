@@ -3,7 +3,8 @@
 // resources/media-helper.ps1 does the WinRT work in one long-running PowerShell process and prints a JSON line
 // whenever something changes. It only runs while the header bar wants it: a renderer subscribed, the page is
 // visible, and the window is shown and not minimized. Closing its stdin makes it exit by itself.
-import { app, ipcMain } from 'electron'
+import { app, ipcMain, nativeImage } from 'electron'
+import { paletteFrom } from '@shared/palette'
 import { broadcast, isNovaSender, liveFeed } from './windows'
 import { spawn, type ChildProcessWithoutNullStreams } from 'child_process'
 import type { MediaCommand, MediaState, StartApp } from '@shared/types'
@@ -17,6 +18,24 @@ import helperScript from '../../resources/media-helper.ps1?asset&asarUnpack'
 const FAKE_MEDIA = !app.isPackaged && process.env.NOVA_FAKE_MEDIA === '1'
 
 const SIMPLE: MediaCommand[] = ['toggle', 'next', 'prev', 'shuffle', 'repeat']
+
+// Accent colors from the art (2.6), worked out once per picture: 32×32 is plenty for two colors.
+let paletteArt = ''
+let palette: [string, string] | null = null
+function paletteOf(art: string | undefined): [string, string] | null {
+  if (!art) return null
+  if (art === paletteArt) return palette
+  paletteArt = art
+  try {
+    const img = nativeImage.createFromDataURL(art)
+    palette = img.isEmpty()
+      ? null
+      : paletteFrom(img.resize({ width: 32, height: 32, quality: 'good' }).toBitmap(), 'bgra')
+  } catch {
+    palette = null
+  }
+  return palette
+}
 const RESTART_MS = 5000
 const MAX_RESTARTS = 3
 // Opening one of these through the Start menu would start a new browser window, not show the playing tab.
@@ -132,6 +151,8 @@ export function initMedia(): void {
       canOpen: !!startAppFor(appId, name),
       art: art || undefined
     }
+    const colors = paletteOf(art || undefined)
+    if (colors) current.palette = colors
     send()
   }
 

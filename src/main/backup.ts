@@ -11,9 +11,16 @@ import { BrowserWindow, dialog, ipcMain, powerMonitor, type OpenDialogOptions } 
 import { promises as fs } from 'fs'
 import { createHash } from 'crypto'
 import { dirname, isAbsolute, join } from 'path'
-import type { BackupSnapshot, BackupSummary, NotesData, NovaBackup, NovaConfig } from '@shared/types'
-import { allItems, allSections } from '@shared/profiles'
+import type {
+  BackupSnapshot,
+  BackupSummary,
+  NotesData,
+  NovaBackup,
+  NovaConfig
+} from '@shared/types'
+import { allItems, allSections, sectionTiles } from '@shared/profiles'
 import { withDefaults } from '@shared/settings'
+import { picturesInUse } from '@shared/theme'
 import { getConfig, normalizeConfig, paths, saveConfig } from './store'
 import { loadNotes, saveNotes } from './notes'
 import { isNovaSender } from './windows'
@@ -30,10 +37,15 @@ const MAX_BACKGROUND = 25_000_000
 function referencedFiles(config: NovaConfig): string[] {
   const names = new Set<string>()
   for (const i of allItems(config))
-    for (const f of [i.icon, i.cover, i.hero, i.logo, ...(i.steps ?? []).flatMap((s) => [s.icon, s.cover])])
+    for (const f of [
+      i.icon,
+      i.cover,
+      i.hero,
+      i.logo,
+      ...(i.steps ?? []).flatMap((s) => [s.icon, s.cover])
+    ])
       if (f && SAFE_NAME.test(f)) names.add(f)
-  const bg = config.settings?.backgroundImage
-  if (bg && SAFE_NAME.test(bg)) names.add(bg)
+  for (const bg of picturesInUse(config.settings)) if (SAFE_NAME.test(bg)) names.add(bg)
   return [...names]
 }
 
@@ -43,7 +55,8 @@ async function readFiles(dir: string, names: string[]): Promise<Record<string, s
     try {
       const data = await fs.readFile(join(dir, name))
       // Background pictures can be big (4K wallpapers); everything else is a small icon or cover.
-      if (data.length <= (name.startsWith('bg-') ? MAX_BACKGROUND : MAX_FILE)) files[name] = data.toString('base64')
+      if (data.length <= (name.startsWith('bg-') ? MAX_BACKGROUND : MAX_FILE))
+        files[name] = data.toString('base64')
     } catch {
       /* missing icon: the app re-creates app icons and game covers on its own */
     }
@@ -55,7 +68,7 @@ function summarize(b: NovaBackup): BackupSummary {
   const sections = allSections(b.config)
   return {
     sections: sections.length,
-    tiles: sections.reduce((n, s) => n + s.items.length, 0),
+    tiles: sections.reduce((n, s) => n + sectionTiles(s).length, 0),
     todos: b.notes?.todos.length ?? 0,
     hasNotes: !!b.notes?.notes.trim(),
     files: Object.keys(b.files).length,
@@ -175,7 +188,10 @@ async function readState(): Promise<AutoState> {
 
 /** Keep the newest `keep` files whose names match (the date in the name sorts them). */
 async function prune(dir: string, pattern: RegExp, keep: number): Promise<void> {
-  const names = (await fs.readdir(dir)).filter((n) => pattern.test(n)).sort().reverse()
+  const names = (await fs.readdir(dir))
+    .filter((n) => pattern.test(n))
+    .sort()
+    .reverse()
   for (const name of names.slice(keep)) await fs.unlink(join(dir, name)).catch(() => {})
 }
 
@@ -189,7 +205,9 @@ export function runAutoBackup(why: string): Promise<void> {
       const settings = withDefaults(config.settings)
       if (!settings.autoBackup) return
       const notes = await loadNotes()
-      const sig = createHash('sha1').update(JSON.stringify([config, notes])).digest('hex')
+      const sig = createHash('sha1')
+        .update(JSON.stringify([config, notes]))
+        .digest('hex')
       const state = await readState()
       const day = localDay()
       const base: NovaBackup = {
@@ -202,17 +220,32 @@ export function runAutoBackup(why: string): Promise<void> {
       }
       await fs.mkdir(backupsDir(), { recursive: true })
       if (state.local !== sig) {
-        await fs.writeFile(join(backupsDir(), `nova-${day}.novabackup`), JSON.stringify(base), 'utf8')
+        await fs.writeFile(
+          join(backupsDir(), `nova-${day}.novabackup`),
+          JSON.stringify(base),
+          'utf8'
+        )
         await prune(backupsDir(), LOCAL_NAME, KEEP_LOCAL)
         state.local = sig
         log('auto backup written', day, `(${why})`)
       }
       const folder = settings.backupFolder
-      if (folder && isAbsolute(folder) && (state.external !== sig || state.externalFolder !== folder)) {
+      if (
+        folder &&
+        isAbsolute(folder) &&
+        (state.external !== sig || state.externalFolder !== folder)
+      ) {
         try {
           if (!(await fs.stat(folder)).isDirectory()) throw new Error('not a folder')
-          const full: NovaBackup = { ...base, files: await readFiles(paths.icons, referencedFiles(config)) }
-          await fs.writeFile(join(folder, `Nova backup ${day}.novabackup`), JSON.stringify(full), 'utf8')
+          const full: NovaBackup = {
+            ...base,
+            files: await readFiles(paths.icons, referencedFiles(config))
+          }
+          await fs.writeFile(
+            join(folder, `Nova backup ${day}.novabackup`),
+            JSON.stringify(full),
+            'utf8'
+          )
           await prune(folder, EXTERNAL_NAME, KEEP_EXTERNAL)
           state.external = sig
           state.externalFolder = folder
@@ -269,7 +302,9 @@ export function initAutoBackup(): void {
       title: 'Choose a folder for Nova’s backup copies',
       properties: ['openDirectory', 'createDirectory']
     }
-    const res = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const res = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options)
     return res.canceled || !res.filePaths[0] ? null : res.filePaths[0]
   })
 }

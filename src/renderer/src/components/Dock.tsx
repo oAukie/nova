@@ -5,9 +5,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MoreVertical, Pause, Play, SkipForward } from 'lucide-react'
 import type { LaunchItem, MediaState, NovaConfig, TimerState } from '@shared/types'
 import { withDefaults } from '@shared/settings'
-import { activeProfileOf, allItems } from '@shared/profiles'
+import { allItems, sectionTiles } from '@shared/profiles'
 import { isDistraction, workModeReason, workSections } from '@shared/workMode'
-import { ACCENTS } from '../lib/visuals'
+import { lookOf } from '@shared/theme'
 import { recentItems } from '../lib/search'
 import { useRunning } from '../state/board'
 import { useTimerState } from '../state/timer'
@@ -31,7 +31,7 @@ function dockItems(config: NovaConfig | null, work: boolean, habits: Habits): La
   if (kept.length) return kept.slice(0, MAX_TILES)
   const sections = work ? workSections(config.sections) : config.sections
   const recent = recentItems(sections, 6, habits)
-  return recent.length ? recent : sections.flatMap((s) => s.items).slice(0, 6)
+  return recent.length ? recent : sections.flatMap(sectionTiles).slice(0, 6)
 }
 
 function useMedia(enabled: boolean): MediaState | null {
@@ -198,13 +198,15 @@ export function Dock(): React.JSX.Element {
     return window.api.onConfigChanged(setConfig)
   }, [])
   const settings = withDefaults(config?.settings ?? {})
-  const accent = (config ? activeProfileOf(config)?.accent : undefined) ?? settings.accent
+  // The hub's adaptive accent (2.6) when it has one, else the look in use.
+  const [adaptive, setAdaptive] = useState<[string, string] | null>(null)
+  useEffect(() => window.api.onAdaptiveAccent(setAdaptive), [])
+  const [accentA, accentB] = adaptive ?? lookOf(config).accent
 
   useEffect(() => {
-    const [a, b] = (ACCENTS[accent] ?? ACCENTS.nova).colors
-    document.documentElement.style.setProperty('--accent', a)
-    document.documentElement.style.setProperty('--accent-2', b)
-  }, [accent])
+    document.documentElement.style.setProperty('--accent', accentA)
+    document.documentElement.style.setProperty('--accent-2', accentB)
+  }, [accentA, accentB])
 
   const timer = useTimerState()
   const work = workModeReason(config, timer) !== null

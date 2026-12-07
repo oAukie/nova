@@ -11,8 +11,9 @@ import type { LaunchItem, LibraryGame, NovaConfig, StartApp } from '@shared/type
 import { withDefaults } from '@shared/settings'
 import { activeProfileOf, allItems } from '@shared/profiles'
 import { isDistraction, workModeReason, workSections } from '@shared/workMode'
+import { stackNames } from '@shared/stacks'
 import { webTarget } from '@shared/search'
-import { ACCENTS } from '../lib/visuals'
+import { lookOf } from '@shared/theme'
 import { filterSections, findOnPc, foundKey } from '../lib/search'
 import { eventConfirmation, reminderNow, smartQuery, type SmartResult } from '../lib/smart'
 import { clockFormat } from '../lib/time'
@@ -55,12 +56,14 @@ export function QuickBar(): React.JSX.Element {
     return window.api.onConfigChanged(setConfig)
   }, [])
   const settings = withDefaults(config?.settings ?? {})
-  const accent = (config ? activeProfileOf(config)?.accent : undefined) ?? settings.accent
+  // The hub's adaptive accent (2.6) when it has one, else the look in use.
+  const [adaptive, setAdaptive] = useState<[string, string] | null>(null)
+  useEffect(() => window.api.onAdaptiveAccent(setAdaptive), [])
+  const [accentA, accentB] = adaptive ?? lookOf(config).accent
   useEffect(() => {
-    const [a, b] = (ACCENTS[accent] ?? ACCENTS.nova).colors
-    document.documentElement.style.setProperty('--accent', a)
-    document.documentElement.style.setProperty('--accent-2', b)
-  }, [accent])
+    document.documentElement.style.setProperty('--accent', accentA)
+    document.documentElement.style.setProperty('--accent-2', accentB)
+  }, [accentA, accentB])
 
   // Each time it opens: start fresh, focus the box, and refresh the app / game lists (main keeps them cached).
   useEffect(() => {
@@ -94,7 +97,9 @@ export function QuickBar(): React.JSX.Element {
   useEffect(() => {
     const el = panel.current
     if (!el) return
-    const ro = new ResizeObserver(() => window.api.quickFit(Math.ceil(el.getBoundingClientRect().height) + 28))
+    const ro = new ResizeObserver(() =>
+      window.api.quickFit(Math.ceil(el.getBoundingClientRect().height) + 28)
+    )
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
@@ -107,7 +112,13 @@ export function QuickBar(): React.JSX.Element {
   const rows = useMemo((): Row[] => {
     if (!q || !config) return []
     const sections = work ? workSections(config.sections) : config.sections
-    const pinned = filterSections(sections, q).flatMap((s) => s.items.map((item) => ({ item, where: s.title })))
+    const inStack = stackNames(sections)
+    const pinned = filterSections(sections, q).flatMap((s) =>
+      s.items.map((item) => {
+        const stack = inStack.get(item.id)
+        return { item, where: stack ? `${s.title} · ${stack}` : s.title }
+      })
+    )
     const found = findOnPc(q, config.sections, pcApps ?? [], work ? [] : (library ?? []))
       .filter((i) => !work || !isDistraction(i))
       .map((item) => ({ item, where: item.kind === 'game' ? 'Game on this PC' : 'App on this PC' }))
@@ -130,7 +141,17 @@ export function QuickBar(): React.JSX.Element {
     if (smart && !smart.top) out.push({ type: 'smart', result: smart })
     if (webTarget(q, settings.searchEngine)) out.push({ type: 'web' })
     return out
-  }, [q, config, work, pcApps, library, queryAt, settings.showScreenTime, settings.searchEngine, clock.hourCycle])
+  }, [
+    q,
+    config,
+    work,
+    pcApps,
+    library,
+    queryAt,
+    settings.showScreenTime,
+    settings.searchEngine,
+    clock.hourCycle
+  ])
 
   const selIdx = rows.length ? Math.min(sel, rows.length - 1) : 0
   const web = q ? webTarget(q, settings.searchEngine) : null
@@ -173,7 +194,9 @@ export function QuickBar(): React.JSX.Element {
         window.api
           .addEvent(event)
           .then((ok) =>
-            ok ? finish(eventConfirmation(event, at, now, clock.hourCycle), 1400) : fail('Couldn’t add that (30 events at most).')
+            ok
+              ? finish(eventConfirmation(event, at, now, clock.hourCycle), 1400)
+              : fail('Couldn’t add that (30 events at most).')
           )
           .catch(() => fail('Couldn’t add that.'))
         break
@@ -191,9 +214,12 @@ export function QuickBar(): React.JSX.Element {
       case 'timer':
         window.api.timerControl(a.command)
         finish(
-          { start: 'Focus timer started', pause: 'Focus timer paused', reset: 'Focus timer reset', skip: 'Skipped ahead' }[
-            a.command
-          ]
+          {
+            start: 'Focus timer started',
+            pause: 'Focus timer paused',
+            reset: 'Focus timer reset',
+            skip: 'Skipped ahead'
+          }[a.command]
         )
         break
       case 'todo':
@@ -229,7 +255,9 @@ export function QuickBar(): React.JSX.Element {
         window.api
           .copyLastShot()
           .then((r) =>
-            r.ok ? finish(`Screenshot copied${r.game ? ` · ${r.game}` : ''}`, 1200) : fail('No screenshot to copy yet.')
+            r.ok
+              ? finish(`Screenshot copied${r.game ? ` · ${r.game}` : ''}`, 1200)
+              : fail('No screenshot to copy yet.')
           )
           .catch(() => fail('Couldn’t copy that.'))
         break
@@ -260,7 +288,8 @@ export function QuickBar(): React.JSX.Element {
       finish(null)
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      if (rows.length) setSel((selIdx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length)
+      if (rows.length)
+        setSel((selIdx + (e.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length)
     } else if (e.key === 'Enter') {
       e.preventDefault()
       run(rows[selIdx])
@@ -302,8 +331,16 @@ export function QuickBar(): React.JSX.Element {
             <div className="quick-list">
               {rows.map((row, i) =>
                 row.type === 'smart' ? (
-                  <div key="smart" className="quick-smart" onMouseMove={() => i !== selIdx && setSel(i)}>
-                    <SmartRow result={row.result} selected={i === selIdx} onRun={() => runSmart(row.result)} />
+                  <div
+                    key="smart"
+                    className="quick-smart"
+                    onMouseMove={() => i !== selIdx && setSel(i)}
+                  >
+                    <SmartRow
+                      result={row.result}
+                      selected={i === selIdx}
+                      onRun={() => runSmart(row.result)}
+                    />
                   </div>
                 ) : (
                   <button
@@ -316,7 +353,9 @@ export function QuickBar(): React.JSX.Element {
                     {row.type === 'item' ? (
                       <>
                         <ItemIcon item={row.item} size={30} />
-                        <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink">{row.item.name}</span>
+                        <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink">
+                          {row.item.name}
+                        </span>
                         <span className="quick-where">{row.where}</span>
                       </>
                     ) : (
@@ -324,10 +363,14 @@ export function QuickBar(): React.JSX.Element {
                         <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-lg bg-white/[0.06] text-ink-dim">
                           <Search size={15} />
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink">{web?.label}</span>
+                        <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink">
+                          {web?.label}
+                        </span>
                       </>
                     )}
-                    <span className={`kbd flex shrink-0 items-center gap-1 ${i === selIdx ? '' : 'opacity-0'}`}>
+                    <span
+                      className={`kbd flex shrink-0 items-center gap-1 ${i === selIdx ? '' : 'opacity-0'}`}
+                    >
                       <CornerDownLeft size={11} /> Enter
                     </span>
                   </button>

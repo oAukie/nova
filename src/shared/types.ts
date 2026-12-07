@@ -2,7 +2,7 @@
 import type { GameSource } from './games'
 
 /** What a tile opens. */
-export type ItemKind = 'app' | 'game' | 'web' | 'path' | 'group'
+export type ItemKind = 'app' | 'game' | 'web' | 'path' | 'group' | 'stack'
 
 /**
  * One thing a launch group opens. A self-contained copy of a tile (or an app/site picked for the group), so
@@ -11,7 +11,7 @@ export type ItemKind = 'app' | 'game' | 'web' | 'path' | 'group'
 export interface GroupStep {
   id: string
   name: string
-  kind: Exclude<ItemKind, 'group'>
+  kind: Exclude<ItemKind, 'group' | 'stack'>
   target: string
   icon?: string
   glyph?: string
@@ -20,6 +20,14 @@ export interface GroupStep {
   startMenuName?: string
   /** Wait this long before opening this step, in ms (0-10 000). */
   delayMs?: number
+  /** Programs (.exe targets, 2.6): command-line arguments, passed exactly as typed (≤ 500 characters). */
+  args?: string
+  /** Programs: the folder it starts in (absolute). Unset = the program's own folder. */
+  cwd?: string
+  /** Websites (2.6): which browser opens it (an id from listBrowsers()). Unset = Settings → Behavior's choice. */
+  browser?: string
+  /** Websites: open as an app window (Chrome, Edge, Brave, Vivaldi). */
+  appWindow?: boolean
 }
 
 export interface LaunchItem {
@@ -56,6 +64,16 @@ export interface LaunchItem {
   workMode?: 'show' | 'hide'
   /** A global shortcut that opens this tile from anywhere (Electron accelerator, e.g. 'Control+Alt+1'). */
   hotkey?: string
+  /** Stacks (kind 'stack', 2.6): the tiles inside, 1-24, never another stack (src/shared/stacks.ts). */
+  items?: LaunchItem[]
+  /** Programs (.exe targets, 2.6): command-line arguments, passed exactly as typed (≤ 500 characters). */
+  args?: string
+  /** Programs: the folder it starts in (absolute). Unset = the program's own folder. */
+  cwd?: string
+  /** Websites (2.6): which browser opens it (an id from listBrowsers()). Unset = Settings → Behavior's choice. */
+  browser?: string
+  /** Websites: open as an app window (Chrome, Edge, Brave, Vivaldi). */
+  appWindow?: boolean
 }
 
 export interface Section {
@@ -175,7 +193,54 @@ export interface Settings {
   rewindSeen?: string
   /** Global shortcut that copies the newest screenshot (Electron accelerator); '' = off. See SHOT_HOTKEY_CHOICES. */
   shotHotkey?: string
+  /** Widget edit mode (2.6): the side column's order, each widget's size, and the order of the games shelves.
+   *  Hiding still uses the show* switches above. */
+  widgetOrder?: WidgetId[]
+  widgetSize?: Partial<Record<WidgetId, WidgetSize>>
+  shelfOrder?: ShelfId[]
+  /** Themes (2.6): the two colors of the 'custom' accent, and the themes the user saved or imported. */
+  accentCustom?: [string, string]
+  themes?: Theme[]
+  /** Adaptive accent (2.6): the accent follows the album art while music plays, else the spotlight game's cover. */
+  accentFollow?: boolean
+  /** Websites open in this browser (an id from listBrowsers(), 2.6); '' = Windows' default browser. */
+  browser?: string
 }
+
+/** An installed browser (Windows' registered list, src/main/browsers.ts). */
+export interface BrowserInfo {
+  id: string
+  name: string
+  /** Can open a site as an app window. */
+  app: boolean
+  icon?: string
+}
+
+/**
+ * A look (2.6): accent, background and darkness. Built-in ones live in shared/theme.ts; saved and imported ones in
+ * Settings.themes. A profile can use one (ProfileMeta.look).
+ */
+export interface Theme {
+  id: string
+  name: string
+  /** An accent preset key, or 'custom' (then accentCustom). */
+  accent: string
+  accentCustom?: [string, string]
+  surface: 'solid' | 'glass' | 'image'
+  tint: number
+  /** Only for surface 'image': a bg-<hash> file in the icons folder. */
+  backgroundImage?: string
+  backgroundBlur?: number
+}
+
+export type ThemeExport = { ok: true; name: string } | { ok: false; error?: string }
+export type ThemeImport = { ok: true; theme: Theme } | { ok: false; error?: string }
+
+/** The side column's widgets (2.6). */
+export type WidgetId = 'stats' | 'timer' | 'events' | 'screenTime' | 'captures' | 'notes'
+/** The shelves above the first games section (2.6): week/Rewind cards, session recap, spotlight, Up next, Almost 100%. */
+export type ShelfId = 'period' | 'recap' | 'spotlight' | 'upNext' | 'almost'
+export type WidgetSize = 's' | 'm' | 'l'
 
 /**
  * When a game event happens: once (local 'YYYY-MM-DDTHH:MM', or 'YYYY-MM-DDTHH:MM:SS' for timers), or every week on
@@ -245,8 +310,11 @@ export interface ProfileMeta {
   id: string
   name: string
   glyph?: string
-  /** Accent color preset key used while this profile is active (falls back to Settings → accent). */
+  /** Accent color preset key used while this profile is active (falls back to Settings → accent). Before 2.6;
+   *  a look replaces it. */
   accent?: string
+  /** 2.6: a theme id (built-in or saved) used while this profile is active; none = Nova's own look. */
+  look?: string
   /** This profile's sections. Only stored for INACTIVE profiles: the active one's are NovaConfig.sections. */
   sections?: Section[]
   /** Work Mode: hide games and other distractions while this profile is in use. */
@@ -296,6 +364,8 @@ export interface MediaState {
   canOpen: boolean
   /** Album/video art as a data: URL, when the app provides one. */
   art?: string
+  /** 2.6: two accent colors taken from the art (shared/palette.ts), for Settings → Look → Follow the art. */
+  palette?: [string, string]
 }
 
 /** 'seek' takes a position in ms. */
@@ -475,7 +545,7 @@ export interface GameSession {
 export interface ActivitySummary {
   /** false when screen time and session recap are both off (nothing is tracked). */
   tracking: boolean
-  today: { tracked: number; apps: ScreenTimeApp[] }
+  today: { tracked: number; apps: ScreenTimeApp[]; focus?: { rounds: number; minutes: number } }
   /** Last 7 days, oldest first; `tracked` = seconds with at least one app open. */
   week: { days: { date: string; tracked: number }[]; apps: ScreenTimeApp[] }
   /** Newest first. */
@@ -674,6 +744,8 @@ export type LaunchResult =
   | {
       ok: true
       /** Set when the app moved and Nova re-found it in the Start menu. */ newTarget?: string
+      /** Something worth saying even though it opened (e.g. the chosen browser is gone: opened in the default). */
+      note?: string
     }
   | { ok: false; error: string }
 
@@ -691,6 +763,8 @@ export interface NovaApi {
   /** Installed Steam + Epic games with cover art copied into the icons folder. */
   scanGames(force?: boolean): Promise<LibraryGame[]>
   pickPaths(kind: 'folder' | 'file' | 'program'): Promise<PickedPath[]>
+  /** Browsers installed on this PC (2.6), for "Open in". */
+  listBrowsers(): Promise<BrowserInfo[]>
   /** Lets the user choose an image; copies it into the icons folder and returns its file name. */
   pickImage(): Promise<string | null>
   /** Downloads the site's best icon into the icons folder and returns its file name. */
@@ -730,6 +804,16 @@ export interface NovaApi {
   pickBackground(): Promise<string | null>
   /** Copies the current Windows desktop wallpaper into Nova's folder and returns its file name. */
   wallpaperBackground(): Promise<string | null>
+  /** Saves a theme as a .novatheme where the user picks (its picture only when withPicture). */
+  exportTheme(theme: Theme, withPicture: boolean): Promise<ThemeExport>
+  /** Reads a .novatheme the user picks; an embedded picture is checked and copied in. ok false + no error = cancelled. */
+  importTheme(): Promise<ThemeImport>
+  /** Two accent colors from a picture in Nova's icons folder (a game cover), or null when it's mostly grey. */
+  artPalette(file: string): Promise<[string, string] | null>
+  /** The hub's adaptive accent (null = the theme's), passed on to the dock and the Quick bar. */
+  setAdaptiveAccent(colors: [string, string] | null): void
+  /** Dock / Quick bar: the hub's adaptive accent, now and whenever it changes. Returns an unsubscribe function. */
+  onAdaptiveAccent(callback: (colors: [string, string] | null) => void): () => void
   getTimer(): Promise<TimerState>
   timerControl(command: TimerCommand): void
   onTimer(callback: (state: TimerState) => void): () => void
@@ -817,9 +901,14 @@ export interface NovaApi {
   onUnlocked(callback: (notice: UnlockNotice) => void): () => void
   /** A finished week (back: 1 = last week) or a month / year of play; null when Nova has nothing for it (2.5). */
   weekRecap(back: number): Promise<PeriodRecap | null>
-  periodRecap(period: { kind: 'month'; year: number; month: number } | { kind: 'year'; year: number }): Promise<PeriodRecap | null>
+  periodRecap(
+    period: { kind: 'month'; year: number; month: number } | { kind: 'year'; year: number }
+  ): Promise<PeriodRecap | null>
   /** Saves part of the window (the Rewind summary card) as a PNG where the user picks. Returns the file name or null. */
-  saveRewindImage(rect: { x: number; y: number; width: number; height: number }, name: string): Promise<string | null>
+  saveRewindImage(
+    rect: { x: number; y: number; width: number; height: number },
+    name: string
+  ): Promise<string | null>
   /** Screenshots (2.5): star / unstar, albums by game, one album's items, the starred ones, copy the newest one. */
   favoriteCapture(id: string, on: boolean): Promise<boolean>
   captureAlbums(): Promise<CaptureAlbum[]>

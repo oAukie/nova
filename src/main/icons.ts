@@ -59,13 +59,18 @@ function pictureExt(data: Buffer): string | null {
   return null
 }
 
-const MAX_BACKGROUND = 40 * 1024 * 1024
+export const MAX_BACKGROUND = 40 * 1024 * 1024
 
 /** Copies a picture into the icons folder as the window background ('bg-<hash>.<ext>'). Null if it isn't one. */
 export async function importBackground(src: string): Promise<string | null> {
   const stat = await fs.stat(src)
   if (!stat.isFile() || stat.size > MAX_BACKGROUND) return null
-  const data = await fs.readFile(src)
+  return importBackgroundData(await fs.readFile(src))
+}
+
+/** The same for picture bytes (a picture inside an imported .novatheme, 2.6): ≤ 40 MB and a real picture format. */
+export async function importBackgroundData(data: Buffer): Promise<string | null> {
+  if (data.length > MAX_BACKGROUND) return null
   const ext = pictureExt(data)
   if (!ext) return null
   const name = `bg-${hash(data)}${ext}`
@@ -74,15 +79,15 @@ export async function importBackground(src: string): Promise<string | null> {
 }
 
 /**
- * Called when a saved config switched to a different background picture (or none): deletes the other bg-* copies
+ * Called when the pictures in use changed (Settings → Look and saved themes, 2.6): deletes the other bg-* copies
  * so swapping pictures doesn't pile up big files. Only touches bg-* files in Nova's own icons folder.
  */
-export function pruneBackgrounds(current: string): void {
+export function pruneBackgrounds(keep: string[]): void {
   fs.readdir(paths.icons)
     .then((files) =>
       Promise.all(
         files
-          .filter((f) => /^bg-[a-f0-9]+\.\w+$/i.test(f) && f !== current)
+          .filter((f) => /^bg-[a-f0-9]+\.\w+$/i.test(f) && !keep.includes(f))
           .map((f) => fs.unlink(join(paths.icons, f)).catch(() => {}))
       )
     )

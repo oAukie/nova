@@ -7,6 +7,7 @@
 import { app, type JumpListCategory, type JumpListItem } from 'electron'
 import { isAbsolute } from 'path'
 import { recentItems } from '@shared/recent'
+import { sectionTiles } from '@shared/profiles'
 import { findItem, getConfig } from './store'
 import { launchItem } from './launcher'
 import { reportLaunched } from './hotkeys'
@@ -25,7 +26,7 @@ let timer: ReturnType<typeof setTimeout> | undefined
 function build(): JumpListCategory[] {
   const sections = getConfig().sections
   let items = recentItems(sections, COUNT, habitsNow().items)
-  if (!items.length) items = sections.flatMap((s) => s.items).slice(0, COUNT)
+  if (!items.length) items = sections.flatMap(sectionTiles).slice(0, COUNT)
   const tiles: JumpListItem[] = items.map((item) => ({
     type: 'task',
     title: item.name,
@@ -33,12 +34,29 @@ function build(): JumpListCategory[] {
     program: process.execPath,
     args: `${LAUNCH_ARG}${item.id}`,
     // A program tile shows its own icon; everything else Nova's.
-    iconPath: isAbsolute(item.target) && /\.exe$/i.test(item.target) ? item.target : process.execPath,
+    iconPath:
+      isAbsolute(item.target) && /\.exe$/i.test(item.target) ? item.target : process.execPath,
     iconIndex: 0
   }))
   const tasks: JumpListItem[] = [
-    { type: 'task', title: 'Quick search', description: 'Search and open anything', program: process.execPath, args: '--quick', iconPath: process.execPath, iconIndex: 0 },
-    { type: 'task', title: 'Mini dock', description: 'Show the mini dock', program: process.execPath, args: '--dock', iconPath: process.execPath, iconIndex: 0 }
+    {
+      type: 'task',
+      title: 'Quick search',
+      description: 'Search and open anything',
+      program: process.execPath,
+      args: '--quick',
+      iconPath: process.execPath,
+      iconIndex: 0
+    },
+    {
+      type: 'task',
+      title: 'Mini dock',
+      description: 'Show the mini dock',
+      program: process.execPath,
+      args: '--dock',
+      iconPath: process.execPath,
+      iconIndex: 0
+    }
   ]
   return [
     ...(tiles.length ? [{ type: 'custom' as const, name: 'Jump back in', items: tiles }] : []),

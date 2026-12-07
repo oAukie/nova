@@ -12,6 +12,7 @@ import type {
 } from '@shared/types'
 import { libraryKeyOf } from '@shared/games'
 import { withActiveProfile } from '@shared/profiles'
+import { insertTile, mapTiles, removeTile, type TilePlace } from '@shared/stacks'
 import { LEFT_OFF_MAX } from '@shared/types'
 
 export const newId = (): string => crypto.randomUUID()
@@ -26,8 +27,11 @@ export interface NovaActions {
   /** Fills in cover art for pinned Steam/Epic games that don't have any yet. */
   attachGameArt(library: LibraryGame[]): void
   updateSettings(patch: Partial<Settings>): void
-  removeItem(id: string): { item: LaunchItem; sectionId: string; index: number } | null
-  restoreItem(sectionId: string, index: number, item: LaunchItem): void
+  /** Removes a tile (inside a stack too) and returns where it was (for Undo). */
+  removeItem(id: string): { item: LaunchItem; place: TilePlace } | null
+  restoreItem(place: TilePlace, item: LaunchItem): void
+  /** Applies a layout change from src/shared/stacks.ts (merge, unstack, move out, …) to the current sections. */
+  changeSections(fn: (sections: Section[]) => Section[]): void
   /** Replace all sections at once (used by drag-and-drop). */
   setSections(sections: Section[]): void
   addSection(title: string, layout: Section['layout']): string
@@ -40,7 +44,7 @@ export interface NovaActions {
   addProfile(name: string, copyCurrent: boolean): string
   updateProfile(
     id: string,
-    patch: Partial<Pick<ProfileMeta, 'name' | 'glyph' | 'accent' | 'workMode' | 'schedule'>>
+    patch: Partial<Pick<ProfileMeta, 'name' | 'glyph' | 'accent' | 'look' | 'workMode' | 'schedule'>>
   ): void
   /** Removes a profile; removing the active one switches to the first other profile. Never removes the last one. */
   removeProfile(id: string): void
@@ -60,7 +64,11 @@ function cloneSections(sections: Section[]): Section[] {
   return sections.map((s) => ({
     ...s,
     id: newId(),
-    items: s.items.map((i) => ({ ...i, id: newId() }))
+    items: s.items.map((i) => ({
+      ...i,
+      id: newId(),
+      ...(i.items ? { items: i.items.map((k) => ({ ...k, id: newId() })) } : {})
+    }))
   }))
 }
 
@@ -76,6 +84,10 @@ function mapItems(
   return { ...config, sections: config.sections.map((s) => ({ ...s, items: fn(s.items, s) })) }
 }
 
+/** Maps every tile of the current layout, the tiles inside stacks too. */
+const mapEvery = (config: NovaConfig, fn: (i: LaunchItem) => LaunchItem): NovaConfig =>
+  mapItems(config, (list) => mapTiles(list, fn))
+
 export function useNova(): {
   config: NovaConfig | null
   error: string | null
@@ -90,6 +102,7 @@ export function useNova(): {
     window.api
       .getConfig()
       .then((c) => {
+        performance.mark('nova:config') // startup timing (read by scripts over CDP)
         configRef.current = c
         setConfig(c)
       })
@@ -119,72 +132,65 @@ export function useNova(): {
         commit((c) => mapItems(c, (list, s) => (s.id === sectionId ? [...list, ...items] : list))),
 
       updateItem: (id, patch) =>
-        commit((c) =>
-          mapItems(c, (list) => list.map((i) => (i.id === id ? { ...i, ...patch } : i)))
-        ),
+        commit((c) => mapEvery(c, (i) => (i.id === id ? { ...i, ...patch } : i))),
 
       recordLaunch: (id, newTarget) => {
         const at = Date.now()
         commit((c) =>
-          mapItems(c, (list) =>
-            list.map((i) =>
-              i.id === id
-                ? { ...i, launchCount: (i.launchCount ?? 0) + 1, lastLaunchedAt: at, ...(newTarget ? { target: newTarget } : {}) }
-                : i
-            )
+          mapEvery(c, (i) =>
+            i.id === id
+              ? {
+                  ...i,
+                  launchCount: (i.launchCount ?? 0) + 1,
+                  lastLaunchedAt: at,
+                  ...(newTarget ? { target: newTarget } : {})
+                }
+              : i
           )
         )
       },
 
       patchItems: (patches) =>
-        commit((c) =>
-          mapItems(c, (list) => list.map((i) => (patches[i.id] ? { ...i, ...patches[i.id] } : i)))
-        ),
+        commit((c) => mapEvery(c, (i) => (patches[i.id] ? { ...i, ...patches[i.id] } : i))),
 
       attachGameArt: (library) =>
         commit((c) => {
           const byKey = new Map(library.map((g) => [g.key, g]))
           let changed = false
-          const next = mapItems(c, (list) =>
-            list.map((i) => {
-              // cover === '' means the user removed it on purpose; hero means art is already attached.
-              if (i.cover !== undefined || i.hero) return i
-              const key = libraryKeyOf(i.target, library)
-              const g = key ? byKey.get(key) : undefined
-              if (!g || (!g.cover && !g.hero)) return i
-              changed = true
-              return {
-                ...i,
-                cover: g.cover,
-                hero: g.hero,
-                logo: g.logo,
-                source: i.source ?? g.source
-              }
-            })
-          )
+          const next = mapEvery(c, (i) => {
+            // cover === '' means the user removed it on purpose; hero means art is already attached.
+            if (i.cover !== undefined || i.hero) return i
+            const key = libraryKeyOf(i.target, library)
+            const g = key ? byKey.get(key) : undefined
+            if (!g || (!g.cover && !g.hero)) return i
+            changed = true
+            return {
+              ...i,
+              cover: g.cover,
+              hero: g.hero,
+              logo: g.logo,
+              source: i.source ?? g.source
+            }
+          })
           return changed ? next : c
         }),
 
       removeItem: (id) => {
         const c = configRef.current
-        if (!c) return null
-        for (const s of c.sections) {
-          const index = s.items.findIndex((i) => i.id === id)
-          if (index >= 0) {
-            const item = s.items[index]
-            commit((cfg) => mapItems(cfg, (list) => list.filter((i) => i.id !== id)))
-            return { item, sectionId: s.id, index }
-          }
-        }
-        return null
+        const r = c ? removeTile(c.sections, id) : null
+        if (!r) return null
+        commit((cfg) => ({ ...cfg, sections: r.sections }))
+        return { item: r.item, place: r.place }
       },
 
-      restoreItem: (sectionId, index, item) =>
-        commit((c) =>
-          mapItems(c, (list, s) =>
-            s.id === sectionId ? [...list.slice(0, index), item, ...list.slice(index)] : list
-          )
-        ),
+      restoreItem: (place, item) =>
+        commit((c) => ({ ...c, sections: insertTile(c.sections, place, item) })),
+
+      changeSections: (fn) =>
+        commit((c) => {
+          const sections = fn(c.sections)
+          return sections === c.sections ? c : { ...c, sections }
+        }),
 
       setSections: (sections) => commit((c) => ({ ...c, sections })),
 

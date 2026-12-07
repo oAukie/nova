@@ -74,15 +74,8 @@ export const SPARK_PATH =
   'M19.5 1.6C19.8 3.6 20.5 4.3 22.5 4.6C20.5 4.9 19.8 5.6 19.5 7.6C19.2 5.6 18.5 4.9 16.5 4.6C18.5 4.3 19.2 3.6 19.5 1.6Z'
 
 /** App accent presets (Settings → Look). Keys must match ACCENT_KEYS in shared/settings.ts. */
-export const ACCENTS: Record<string, { name: string; colors: [string, string] }> = {
-  nova: { name: 'Nova', colors: ['#8b97ff', '#5fe3d6'] },
-  ocean: { name: 'Ocean', colors: ['#4aa8ff', '#47e0ff'] },
-  mint: { name: 'Mint', colors: ['#3fd3a6', '#b4f07a'] },
-  sunset: { name: 'Sunset', colors: ['#ff8a5c', '#ffcf5c'] },
-  rose: { name: 'Rose', colors: ['#ff6fa8', '#c18bff'] },
-  violet: { name: 'Violet', colors: ['#a88bff', '#ff8bd8'] },
-  mono: { name: 'Mono', colors: ['#c9cfdd', '#ffffff'] }
-}
+// Accent presets moved to shared/theme.ts in 2.6 (main and every window use them).
+export { ACCENTS } from '@shared/theme'
 
 /** Icon size (px) inside square tiles for each tile size setting. */
 export const TILE_ICON_SIZE = { compact: 46, normal: 54, large: 66 } as const

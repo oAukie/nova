@@ -15,6 +15,7 @@ import {
   type Section
 } from '@shared/types'
 import { formatBytes, libraryKeyOf, SOURCE_NAMES } from '@shared/games'
+import { sectionTiles } from '@shared/profiles'
 import { countdownLabel, nextStart } from '@shared/events'
 import { ConfirmDialog, Modal } from './Modal'
 import { CoverArt } from './CoverArt'
@@ -184,7 +185,8 @@ export function GamePage({
     if (!key || !at) return []
     const tileIds = new Set<string>()
     for (const s of sections)
-      for (const i of s.items) if (libraryKeyOf(i.target, library) === key) tileIds.add(i.id)
+      for (const i of sectionTiles(s))
+        if (libraryKeyOf(i.target, library) === key) tileIds.add(i.id)
     return events
       .filter((e) => e.itemId && tileIds.has(e.itemId))
       .map((e) => ({ e, next: nextStart(e, at) }))

@@ -23,6 +23,7 @@ import type {
   ProfileMeta,
   ProfileSchedule,
   Settings,
+  Theme,
   UpdateStatus
 } from '@shared/types'
 import {
@@ -40,6 +41,9 @@ import { Modal } from './Modal'
 import { DayChips } from './DayChips'
 import { GameStorage } from './Storage'
 import { ACCENTS, iconUrl } from '../lib/visuals'
+import { BUILT_IN_THEMES, themeById } from '@shared/theme'
+import { AccentPicker, ThemePicker } from './ThemePicker'
+import { useBrowsers } from '../state/browsers'
 
 export interface ProfileControls {
   profiles: ProfileMeta[]
@@ -48,7 +52,7 @@ export interface ProfileControls {
   onNew: () => void
   onUpdate: (
     id: string,
-    patch: Partial<Pick<ProfileMeta, 'name' | 'accent' | 'workMode' | 'schedule'>>
+    patch: Partial<Pick<ProfileMeta, 'name' | 'accent' | 'look' | 'workMode' | 'schedule'>>
   ) => void
   onRemove: (id: string) => void
 }
@@ -120,10 +124,13 @@ function ScheduleEditor({
 function ProfilesSection({
   controls,
   gamingProfile,
+  themes,
   onChange
 }: {
   controls: ProfileControls
   gamingProfile: string
+  /** Saved themes (Settings.themes), offered next to the built-in ones. */
+  themes: Theme[]
   onChange: (patch: Partial<Settings>) => void
 }): React.JSX.Element {
   const { profiles, active } = controls
@@ -149,18 +156,40 @@ function ProfilesSection({
                 onChange={(e) => controls.onUpdate(p.id, { name: e.target.value })}
               />
               <select
-                className="input h-8 w-[130px] py-0"
-                aria-label={`Accent color for ${p.name}`}
-                title="Accent color while this profile is in use"
-                value={p.accent ?? ''}
-                onChange={(e) => controls.onUpdate(p.id, { accent: e.target.value || undefined })}
+                className="input h-8 w-[150px] py-0"
+                aria-label={`Look for ${p.name}`}
+                title="The theme Nova shows while this profile is in use"
+                value={
+                  p.look && [...BUILT_IN_THEMES, ...themes].some((t) => t.id === p.look)
+                    ? p.look
+                    : ''
+                }
+                onChange={(e) =>
+                  // Picking anything replaces a pre-2.6 profile accent.
+                  controls.onUpdate(p.id, { look: e.target.value || undefined, accent: undefined })
+                }
               >
-                <option value="">Usual accent</option>
-                {Object.entries(ACCENTS).map(([key, { name }]) => (
-                  <option key={key} value={key}>
-                    {name}
-                  </option>
-                ))}
+                <option value="">
+                  {p.accent && ACCENTS[p.accent] && !p.look
+                    ? `Nova’s look, ${ACCENTS[p.accent].name} accent`
+                    : 'Nova’s own look'}
+                </option>
+                <optgroup label="Themes">
+                  {BUILT_IN_THEMES.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </optgroup>
+                {themes.length > 0 && (
+                  <optgroup label="Your themes">
+                    {themes.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
               </select>
               <button
                 className={`icon-btn !h-8 !w-8 shrink-0 ${p.workMode ? 'icon-btn-on' : ''}`}
@@ -839,6 +868,7 @@ export function SettingsDialog({
   focus
 }: Props): React.JSX.Element {
   const [info, setInfo] = useState<AppInfo | null>(null)
+  const browsers = useBrowsers(open)
 
   const refreshInfo = (delay = 0): void => {
     setTimeout(() => {
@@ -870,6 +900,12 @@ export function SettingsDialog({
     )
     return () => clearTimeout(t)
   }, [open, focus])
+
+  // The active profile's own theme (2.6), if it has one: the Look settings then show Nova's usual look.
+  const activeProfile = profiles.profiles.find((p) => p.id === profiles.active)
+  const activeTheme = themeById(settings, activeProfile?.look)
+  const profileTheme =
+    activeProfile && activeTheme ? { profile: activeProfile.name, theme: activeTheme.name } : null
 
   const change = (patch: Partial<Settings>): void => {
     onChange(patch)
@@ -960,27 +996,47 @@ export function SettingsDialog({
         <ProfilesSection
           controls={profiles}
           gamingProfile={settings.gamingProfile}
+          themes={settings.themes}
           onChange={change}
         />
 
         <Section title="Look">
-          <Row label="Accent color">
-            <div className="flex gap-2">
-              {Object.entries(ACCENTS).map(([key, { name, colors }]) => (
-                <button
-                  key={key}
-                  title={name}
-                  aria-label={`${name} accent`}
-                  onClick={() => change({ accent: key })}
-                  className={`h-7 w-7 rounded-full transition-transform hover:scale-110 ${
-                    settings.accent === key
-                      ? 'ring-2 ring-white/85 ring-offset-2 ring-offset-[#171a2b]'
-                      : ''
-                  }`}
-                  style={{ background: `linear-gradient(135deg, ${colors[0]}, ${colors[1]})` }}
-                />
-              ))}
+          <div>
+            <div className="text-[13.5px] text-ink">Theme</div>
+            <div className="mb-2.5 mt-0.5 text-[12px] leading-snug text-ink-faint">
+              A theme sets the accent, background and darkness below. Change any of them after picking one.
             </div>
+            {profileTheme && (
+              <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-white/[0.04] px-3 py-2 text-[12px] leading-snug text-ink-dim">
+                <span className="flex-1">
+                  While {profileTheme.profile} is in use, Nova shows its own theme,{' '}
+                  <span className="text-ink">{profileTheme.theme}</span>. The settings here are Nova’s usual look.
+                </span>
+                <button
+                  className="text-accent hover:underline"
+                  onClick={() => profiles.onUpdate(profiles.active, { look: undefined })}
+                >
+                  Use Nova’s look in {profileTheme.profile}
+                </button>
+              </div>
+            )}
+            <ThemePicker settings={settings} onChange={change} />
+          </div>
+          <Row
+            label="Accent color"
+            hint={settings.accent === 'custom' ? 'Your own two colors: click them to change.' : undefined}
+          >
+            <AccentPicker settings={settings} onChange={change} />
+          </Row>
+          <Row
+            label="Follow the art"
+            hint="While music plays, the accent takes the colors of its album art; otherwise those of the game in the spotlight. Your accent comes back when there's neither."
+          >
+            <Switch
+              label="Accent follows the album art and game covers"
+              on={settings.accentFollow}
+              onChange={(accentFollow) => change({ accentFollow })}
+            />
           </Row>
           <Row
             label="Background"
@@ -1437,6 +1493,31 @@ export function SettingsDialog({
                 { value: 'duckduckgo', label: 'DuckDuckGo' }
               ]}
             />
+          </Row>
+          <Row
+            label="Open websites in"
+            hint={
+              browsers && settings.browser && !browsers.some((b) => b.id === settings.browser)
+                ? 'That browser isn’t installed anymore, so sites open in Windows’ default one.'
+                : 'For your website tiles. Each tile can pick its own in Edit → More options. Web searches use Windows’ default.'
+            }
+          >
+            <select
+              className="input h-8 w-[190px] py-0"
+              aria-label="Open websites in"
+              value={settings.browser}
+              onChange={(e) => change({ browser: e.target.value })}
+            >
+              <option value="">Windows’ default</option>
+              {(browsers ?? []).map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+              {browsers && settings.browser && !browsers.some((b) => b.id === settings.browser) && (
+                <option value={settings.browser}>(not installed)</option>
+              )}
+            </select>
           </Row>
         </Section>
 

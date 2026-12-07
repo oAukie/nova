@@ -66,8 +66,15 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 - **Updates itself** from this repo's releases.
 - **Opens when you sign in**, and **Ctrl+Alt+O** brings it forward from anywhere. Right-click it on the taskbar for a
   jump list of your most used tiles.
-- **Make it yours:** drag tiles between sections, rename anything, pick an accent color, tile size, and a solid,
-  frosted-glass, or picture background.
+- **Make it yours:** drag tiles between sections, rename anything, pick a tile size and a solid, frosted-glass, or
+  picture background. In edit mode, drag, hide and resize (S / M / L) your widgets and games shelves.
+- **Stacks:** put several tiles behind one (drag a tile onto another in edit mode and hold); click it for a small
+  panel of its tiles. Search, shortcuts, the mini dock and Work Mode still see every tile inside.
+- **Themes:** seven to start (accent, background and darkness together), your own colors, saved themes, `.novatheme`
+  files to share, and a different look per profile. Optionally the accent follows your album art or the spotlight
+  game's cover.
+- **Open things your way:** arguments and a start folder for programs; for websites, any installed browser (as your
+  usual one or per tile) or an app window in Chrome, Edge, Brave or Vivaldi.
 - **Back up and restore** your layout to a file, plus automatic daily backups (the last 7 are kept, optionally copied
   to a folder like OneDrive).
 

@@ -1,15 +1,15 @@
 // IPC handlers behind window.api (see src/preload/index.ts and NovaApi in src/shared/types.ts).
-import { app, BrowserWindow, dialog, ipcMain, shell, type OpenDialogOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, type OpenDialogOptions } from 'electron'
 import { promises as fs } from 'fs'
 import { basename, extname, join } from 'path'
 import { applyPendingRestore, exportBackup, readRestoreSource } from './backup'
-import type { HubCommand, LaunchResult, PickedPath } from '@shared/types'
+import type { HubCommand, LaunchResult, PickedPath, ThemeExport, ThemeImport } from '@shared/types'
 import { findItem, getConfig, paths, saveConfig } from './store'
 import { appInfo, showWindow } from './behavior'
 import { launchItem, revealItem } from './launcher'
 import { iconsForPaths, scanStartApps } from './scanners/apps'
 import { scanGames } from './scanners/games'
-import { fetchFavicon, importBackground, importImage } from './icons'
+import { fetchFavicon, importBackground, importBackgroundData, importImage, MAX_BACKGROUND } from './icons'
 import { steamPlaytime, steamWideArt } from './scanners/steam'
 import { achievementDetail, scanAchievements } from './scanners/achievements'
 import { epicWideArt } from './scanners/epic'
@@ -22,11 +22,28 @@ import { existsSync } from 'fs'
 import { addToNotes, loadNotes, saveNotes, saveNotesSync } from './notes'
 import { checkForUpdates, getUpdateStatus, installUpdate } from './updater'
 import { log } from './log'
-import { withDefaults } from '@shared/settings'
+import { DRY_LAUNCH } from './dev'
+import { listBrowsers } from './browsers'
+import { cleanColors, cleanTheme, withDefaults } from '@shared/settings'
+import { paletteFrom } from '@shared/palette'
+import { readThemeFile, THEME_FILE_MAX, themeFileOf } from '@shared/theme'
+import { randomUUID } from 'crypto'
 import { webTarget } from '@shared/search'
 
 const PROGRAM_EXTS = ['.exe', '.lnk', '.bat', '.cmd', '.url', '.appref-ms']
 const FOCUS_PRESETS = ['25/5', '50/10', '90/15']
+
+/** A name usable as a file name (no control characters or <>:"/\|?*), else `fallback`. */
+function fileSafe(name: string, fallback: string): string {
+  return (
+    [...name]
+      .filter((ch) => ch.charCodeAt(0) >= 32 && !'<>:"/\\|?*'.includes(ch))
+      .join('')
+      .trim()
+      .replace(/\.+$/, '')
+      .slice(0, 80) || fallback
+  )
+}
 
 /** Only well-formed commands reach the hub. */
 function cleanCommand(raw: unknown): HubCommand | null {
@@ -275,6 +292,8 @@ export function registerIpc(): void {
   })
 
   ipcMain.handle('favicon:fetch', (_e, url: string) => fetchFavicon(url))
+  // 2.6: installed browsers for "Open in" (ids, names, icons; never the exe paths).
+  ipcMain.handle('browsers:list', (e) => (isNovaSender(e.sender) ? listBrowsers() : []))
 
   // Settings → Background → Image.
   ipcMain.handle('background:pick', async (e) => {
@@ -290,6 +309,95 @@ export function registerIpc(): void {
     if (res.canceled || !res.filePaths[0]) return null
     return importBackground(res.filePaths[0]).catch(() => null)
   })
+  // Themes (2.6): a .novatheme file where the user picks. DRY_LAUNCH: no dialogs; export writes into the data folder
+  // and import reads theme-import.novatheme from there.
+  ipcMain.handle('theme:export', async (e, raw: unknown, withPicture: unknown): Promise<ThemeExport> => {
+    const win = isNovaSender(e.sender) ? BrowserWindow.fromWebContents(e.sender) : null
+    const theme = cleanTheme(raw)
+    if (!win || !theme) return { ok: false, error: 'That theme can’t be exported.' }
+    let picture: string | undefined
+    if (withPicture === true && theme.backgroundImage) {
+      const data = await fs.readFile(join(paths.icons, theme.backgroundImage)).catch(() => null)
+      if (data && data.length <= MAX_BACKGROUND) picture = data.toString('base64')
+    }
+    const base = `${fileSafe(theme.name, 'Nova theme')}.novatheme`
+    let target: string | undefined
+    if (DRY_LAUNCH) target = join(paths.root, base)
+    else {
+      const res = await dialog.showSaveDialog(win, {
+        title: 'Export theme',
+        defaultPath: join(app.getPath('documents'), base),
+        filters: [{ name: 'Nova theme', extensions: ['novatheme'] }]
+      })
+      target = res.canceled ? undefined : res.filePath
+    }
+    if (!target) return { ok: false }
+    await fs.writeFile(target, JSON.stringify(themeFileOf(theme, picture), null, 1), 'utf8')
+    log('theme: exported', theme.name, picture ? '(with its picture)' : '', DRY_LAUNCH ? target : '')
+    return { ok: true, name: basename(target) }
+  })
+  ipcMain.handle('theme:import', async (e): Promise<ThemeImport> => {
+    const win = isNovaSender(e.sender) ? BrowserWindow.fromWebContents(e.sender) : null
+    if (!win) return { ok: false }
+    let file: string | undefined
+    if (DRY_LAUNCH) file = join(paths.root, 'theme-import.novatheme')
+    else {
+      const res = await dialog.showOpenDialog(win, {
+        title: 'Import a theme',
+        properties: ['openFile'],
+        filters: [{ name: 'Nova theme', extensions: ['novatheme'] }]
+      })
+      file = res.canceled ? undefined : res.filePaths[0]
+    }
+    if (!file) return { ok: false }
+    const stat = await fs.stat(file).catch(() => null)
+    if (!stat?.isFile()) return { ok: false, error: 'That file couldn’t be read.' }
+    if (stat.size > THEME_FILE_MAX) return { ok: false, error: 'That file is too big to be a Nova theme.' }
+    let parsed: unknown
+    try {
+      parsed = JSON.parse((await fs.readFile(file, 'utf8')).trimStart())
+    } catch {
+      parsed = null
+    }
+    const read = readThemeFile(parsed, `theme-${randomUUID().slice(0, 8)}`)
+    if (!read) return { ok: false, error: 'That isn’t a Nova theme file.' }
+    if (read.picture) {
+      const name = await importBackgroundData(Buffer.from(read.picture, 'base64')).catch(() => null)
+      if (!name) return { ok: false, error: 'The picture in that theme isn’t one Nova can use.' }
+      read.theme.backgroundImage = name
+    }
+    log('theme: imported', read.theme.name, read.picture ? '(with a picture)' : '')
+    return { ok: true, theme: read.theme }
+  })
+  // Adaptive accent (2.6): colors from a game cover (plain file names in the icons folder only; cached per file),
+  // and the hub's choice passed on to the dock and the Quick bar.
+  const palettes = new Map<string, [string, string] | null>()
+  ipcMain.handle('art:palette', (e, file: unknown) => {
+    if (!isNovaSender(e.sender) || typeof file !== 'string' || !/^[\w.-]{1,160}$/.test(file) || file.startsWith('.'))
+      return null
+    if (palettes.has(file)) return palettes.get(file) ?? null
+    let colors: [string, string] | null = null
+    try {
+      const img = nativeImage.createFromPath(join(paths.icons, file))
+      if (!img.isEmpty())
+        colors = paletteFrom(img.resize({ width: 32, height: 32, quality: 'good' }).toBitmap(), 'bgra')
+    } catch {
+      colors = null
+    }
+    if (palettes.size >= 300) palettes.clear()
+    palettes.set(file, colors)
+    return colors
+  })
+  let adaptive: [string, string] | null = null
+  ipcMain.on('look:accent', (e, raw: unknown) => {
+    if (senderRole(e.sender) !== 'main') return
+    const next = cleanColors(raw) ?? null
+    if (next?.join() === adaptive?.join()) return
+    adaptive = next
+    broadcastOthers(e.sender, 'look:accent', adaptive)
+  })
+  ipcMain.handle('look:get-accent', (e) => (isNovaSender(e.sender) ? adaptive : null))
+
   ipcMain.handle('background:wallpaper', async () => {
     const file = await desktopWallpaper()
     return file ? importBackground(file).catch(() => null) : null
