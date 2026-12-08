@@ -48,3 +48,12 @@ export const FAKE_GAME_KEY = 'steam:999999990'
  * 30 s from the moment Nova starts (in memory; Steam's files are never read or touched for it).
  */
 export const FAKE_UNLOCKS = dev && !!FAKE_GAME_DIR && process.env.NOVA_FAKE_UNLOCKS === '1'
+
+/** NOVA_NEVER_AWAY=1: the day timeline counts the program in front even when nobody has touched the PC for a while. */
+export const NEVER_AWAY = dev && process.env.NOVA_NEVER_AWAY === '1'
+/** NOVA_FAKE_PAD=1: the controller view is driven by window.__novaPad.press('a' | 'down' | …) from tests; a real
+ *  controller is never read. */
+export const FAKE_PAD = dev && process.env.NOVA_FAKE_PAD === '1'
+/** NOVA_SIDE_WINDOWED=1: the side screen is a 960×540 window in its monitor's bottom-right corner instead of the whole
+ *  monitor (tests never cover the user's screen). */
+export const SIDE_WINDOWED = dev && process.env.NOVA_SIDE_WINDOWED === '1'

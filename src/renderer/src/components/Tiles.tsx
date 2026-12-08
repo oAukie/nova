@@ -1,4 +1,4 @@
-import { memo, useContext, useEffect, useRef, useState } from 'react'
+import { Fragment, memo, useContext, useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   DndContext,
@@ -37,13 +37,15 @@ import {
   Download,
   Layers
 } from 'lucide-react'
-import type { LaunchItem, Section } from '@shared/types'
+import type { Block, Column, LaunchItem, Section } from '@shared/types'
 import { downloadLabel, gameKey, SOURCE_NAMES } from '@shared/games'
 import { ItemIcon } from './ItemIcon'
 import { useGroupProgress } from '../state/groups'
 import { CoverArt } from './CoverArt'
 import { TileIconSize } from '../state/tileSize'
 import { RunningIds, StackNames, useAchievements, useStatsLine, useTileGame } from '../state/board'
+import { useDailyStatus } from '../state/gamebook'
+import { tileBookKey } from '@shared/gamebook'
 import { backlogLabel } from '../lib/library'
 import { PeekContext } from '../state/peek'
 import { mergeTiles, STACK_MAX } from '@shared/stacks'
@@ -159,38 +161,56 @@ function GameCoverFace({ item }: { item: LaunchItem }): React.JSX.Element {
   const running = useContext(RunningIds).has(item.id)
   const stats = useStatsLine(item)
   const ach = useAchievements(item)
-  const { download, status, leftOff } = useTileGame(item)
+  const { key, download, status, leftOff } = useTileGame(item)
   const inStack = useContext(StackNames).get(item.id)
   const complete = !!ach && ach.done >= ach.total
+  const dailies = useDailyStatus(key ?? tileBookKey(item.id))
   return (
     <>
       <CoverArt item={item} />
       <div
         className={`${hasArt ? `cover-reveal ${leftOff ? 'h-3/5' : 'h-1/3'} from-black/80 via-black/25` : 'h-2/3 from-black/85 via-black/30'} absolute inset-x-0 bottom-0 bg-gradient-to-t to-transparent`}
       />
-      {(item.source || status || inStack) && (
-        <span
-          className={`${hasArt && !inStack ? 'cover-reveal' : ''} absolute left-2.5 top-2.5 flex gap-1`}
-        >
+      {/* One row: the chips wrap on the left, the Running / update pill keeps its place on the right. A cover is too
+          narrow for "3 dailies left" and "Update waiting" side by side (they used to overlap), so next to a dailies
+          chip the pill shows only its dot / arrow (the bar at the bottom still shows the progress). */}
+      <span className="absolute inset-x-2.5 top-2.5 flex items-start gap-1">
+        <span className="flex min-w-0 flex-1 flex-wrap gap-1">
+          {dailies.left > 0 && (
+            <span
+              className="cover-chip cover-chip-daily"
+              title={`${dailies.left} of ${dailies.total} dailies left before the reset`}
+            >
+              {dailies.left} {dailies.left === 1 ? 'daily' : 'dailies'} left
+            </span>
+          )}
           {inStack && <span className="cover-chip">in {inStack}</span>}
-          {item.source && <span className="cover-chip">{sourceLabel(item.source)}</span>}
-          {status && <span className="cover-chip cover-chip-status">{backlogLabel(status)}</span>}
+          {item.source && (
+            <span className={`cover-chip ${hasArt && !inStack ? 'cover-reveal' : ''}`}>
+              {sourceLabel(item.source)}
+            </span>
+          )}
+          {status && (
+            <span
+              className={`cover-chip cover-chip-status ${hasArt && !inStack ? 'cover-reveal' : ''}`}
+            >
+              {backlogLabel(status)}
+            </span>
+          )}
         </span>
-      )}
-      {running ? (
-        <span className="run-pill absolute right-2.5 top-2.5">
-          <i /> Running
-        </span>
-      ) : (
-        download && (
-          <span
-            className="dl-pill absolute right-2.5 top-2.5"
-            title="Steam isn’t done with this game yet"
-          >
-            <Download size={10} strokeWidth={2.6} /> {downloadLabel(download)}
+        {running ? (
+          <span className={`run-pill shrink-0 ${dailies.left > 0 ? 'is-dot' : ''}`}>
+            <i /> <span className={dailies.left > 0 ? 'sr-only' : ''}>Running</span>
           </span>
-        )
-      )}
+        ) : (
+          download && (
+            <span className={`dl-pill shrink-0 ${dailies.left > 0 ? 'is-dot' : ''}`}>
+              <Download size={10} strokeWidth={2.6} />{' '}
+              <span className={dailies.left > 0 ? 'sr-only' : ''}>{downloadLabel(download)}</span>
+            </span>
+          )
+        )}
+      </span>
       {download?.progress !== undefined && download.state !== 'queued' && (
         <span className="dl-bar" style={{ ['--p' as string]: download.progress }} />
       )}
@@ -331,8 +351,6 @@ interface SectionViewProps {
   onLaunch: (item: LaunchItem) => void
   onContext: (item: LaunchItem, x: number, y: number) => void
   onAdd: (section: Section) => void
-  /** Shown between the heading and the covers (the game spotlight). */
-  banner?: React.ReactNode
   /** How many tiles come before this section on the board (for ENTER_BUDGET). */
   before: number
   /** Changes when the board's arrangement does (see Board): only then do sections and tiles measure themselves. */
@@ -365,7 +383,6 @@ const SectionView = memo(function SectionView({
   onLaunch,
   onContext,
   onAdd,
-  banner,
   before,
   layoutKey
 }: SectionViewProps): React.JSX.Element {
@@ -389,7 +406,6 @@ const SectionView = memo(function SectionView({
           </button>
         )}
       </div>
-      {banner}
       {section.items.length === 0 ? (
         <button className="empty-slot" onClick={() => onAdd(section)}>
           <Plus size={18} strokeWidth={1.8} /> {emptyHint(section)}
@@ -668,7 +684,9 @@ function EditBoard({
   onEditItem,
   onAdd,
   onNewSection,
-  work
+  work,
+  columns,
+  renderBlock
 }: {
   sections: Section[]
   callbacks: SectionEditCallbacks
@@ -678,6 +696,8 @@ function EditBoard({
   onAdd: (section: Section) => void
   onNewSection: () => void
   work?: WorkEdit
+  columns?: Column[]
+  renderBlock?: (b: Block) => React.ReactNode
 }): React.JSX.Element {
   // Working copy while dragging; committed on drop.
   const [local, setLocal] = useState(sections)
@@ -805,23 +825,69 @@ function EditBoard({
         setLocal(sections)
       }}
     >
-      {local.map((s, i) => (
-        <EditSection
-          key={s.id}
-          section={s}
-          index={i}
-          count={local.length}
-          callbacks={callbacks}
-          merge={merge}
-          onRemoveItem={onRemoveItem}
-          onEditItem={onEditItem}
-          onAdd={onAdd}
-          work={work}
-        />
-      ))}
-      <button className="empty-slot mb-8" onClick={onNewSection}>
-        <Plus size={18} strokeWidth={1.8} /> New section
-      </button>
+      {columns ? (
+        // 3.0: the page's columns, with every block in place. One DndContext, so tiles still move between sections
+        // in different columns; the blocks themselves move in the Layout editor.
+        <div className="page-cols">
+          {columns.map((col, ci) => (
+            <div key={col.id} className={`page-col page-col-${col.width} scroll-area`}>
+              {col.blocks.map((b, bi) => {
+                if (b.type !== 'section')
+                  return (
+                    <Fragment key={`${b.type}:${'id' in b ? b.id : ''}`}>
+                      {renderBlock?.(b)}
+                    </Fragment>
+                  )
+                const s = local.find((x) => x.id === b.id)
+                return s ? (
+                  <EditSection
+                    key={s.id}
+                    section={s}
+                    index={bi}
+                    count={col.blocks.length}
+                    callbacks={callbacks}
+                    merge={merge}
+                    onRemoveItem={onRemoveItem}
+                    onEditItem={onEditItem}
+                    onAdd={onAdd}
+                    work={work}
+                  />
+                ) : null
+              })}
+              {/* "New section" sits at the end of the first wide column (else the first column). */}
+              {ci ===
+                Math.max(
+                  0,
+                  columns.findIndex((c) => c.width === 'wide')
+                ) && (
+                <button className="empty-slot mb-8" onClick={onNewSection}>
+                  <Plus size={18} strokeWidth={1.8} /> New section
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <>
+          {local.map((s, i) => (
+            <EditSection
+              key={s.id}
+              section={s}
+              index={i}
+              count={local.length}
+              callbacks={callbacks}
+              merge={merge}
+              onRemoveItem={onRemoveItem}
+              onEditItem={onEditItem}
+              onAdd={onAdd}
+              work={work}
+            />
+          ))}
+          <button className="empty-slot mb-8" onClick={onNewSection}>
+            <Plus size={18} strokeWidth={1.8} /> New section
+          </button>
+        </>
+      )}
       <DragOverlay dropAnimation={{ duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' }}>
         {activeItem ? (
           <div
@@ -854,19 +920,17 @@ export interface BoardProps extends SectionEditCallbacks {
   onRemoveItem: (item: LaunchItem) => void
   onEditItem: (item: LaunchItem) => void
   onNewSection: () => void
-  /** Banner for the first games (covers) section, e.g. the game spotlight. Not shown while searching. */
-  gamesBanner?: React.ReactNode
   /** Work Mode is on: edit mode dims the tiles it hides (they're never dropped from the layout). */
   work?: WorkEdit
+  /** 3.0 edit mode: the current page's columns (sections drawn in place, other blocks through renderBlock). */
+  columns?: Column[]
+  renderBlock?: (b: Block) => React.ReactNode
 }
 
 const pickIn = (s: Section, id: string | null | undefined): string | undefined =>
   id && s.items.some((i) => i.id === id) ? id : undefined
 
 export function Board(props: BoardProps): React.JSX.Element {
-  const bannerFor = props.searching
-    ? undefined
-    : props.sections.find((s) => s.layout === 'covers')?.id
   if (props.editing) {
     return (
       <EditBoard
@@ -878,6 +942,8 @@ export function Board(props: BoardProps): React.JSX.Element {
         onAdd={props.onAdd}
         onNewSection={props.onNewSection}
         work={props.work}
+        columns={props.columns}
+        renderBlock={props.renderBlock}
       />
     )
   }
@@ -904,7 +970,6 @@ export function Board(props: BoardProps): React.JSX.Element {
           onLaunch={props.onLaunch}
           onContext={props.onContext}
           onAdd={props.onAdd}
-          banner={s.id === bannerFor ? props.gamesBanner : undefined}
           before={before[i]}
           layoutKey={layoutKey}
         />

@@ -8,6 +8,7 @@ import type { AchievementDetail, AchievementInfo, AchievementList, Achievements 
 import { child, isKV, num, parseBinaryKV, type KV, type KVValue } from './binkv'
 import { steamRoot } from './steam'
 import { FAKE_GAME_KEY, FAKE_UNLOCKS } from '../dev'
+import { DEMO, demoAchievementDetail, demoAchievements } from '../demo'
 
 interface Bit {
   stat: string
@@ -175,6 +176,7 @@ function fakeGame(): GameResult {
 
 /** Achievement counts for every Steam game that has any, keyed by gameKey ('steam:<appid>'). */
 export async function scanAchievements(): Promise<Achievements> {
+  if (DEMO) return demoAchievements()
   if (FAKE_UNLOCKS) {
     const f = fakeGame()
     const real = await scanReal()
@@ -240,6 +242,7 @@ function statFilesByApp(dir: string): Promise<Map<string, string[]>> {
 
 /** One game's counts plus its newest unlocks (the Edit dialog). */
 export async function achievementDetail(key: string): Promise<AchievementDetail | null> {
+  if (DEMO) return demoAchievementDetail(key)
   if (FAKE_UNLOCKS && key === FAKE_GAME_KEY) return fakeGame()
   const m = /^steam:(\d+)$/.exec(key)
   const dir = m ? await statsDir() : null

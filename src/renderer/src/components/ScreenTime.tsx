@@ -1,28 +1,17 @@
 // Screen time widget: how long apps were open today / this week, and recent game sessions. The numbers come
 // from main's activity tracker (src/main/activity.ts), which counts while Nova runs (open, hidden or in the tray).
-import { memo, useEffect, useState } from 'react'
+import { memo, useState } from 'react'
 import { motion } from 'motion/react'
-import type { ActivitySummary, ScreenTimeApp, WidgetSize } from '@shared/types'
+import type { ScreenTimeApp, WidgetSize } from '@shared/types'
 import { Card } from './Widgets'
 import { ItemIcon } from './ItemIcon'
 import { duration, whenShort } from '../lib/time'
 import { useClock } from '../state/clock'
+import { useActivity } from '../state/activity'
 
 type View = 'today' | 'week' | 'games'
 
 const DAY_NAMES = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
-
-function useActivity(): ActivitySummary | null {
-  const [summary, setSummary] = useState<ActivitySummary | null>(null)
-  useEffect(() => {
-    window.api
-      .getActivity()
-      .then(setSummary)
-      .catch(() => {})
-    return window.api.onActivity(setSummary)
-  }, [])
-  return summary
-}
 
 function AppRows({ apps, max }: { apps: ScreenTimeApp[]; max: number }): React.JSX.Element {
   const top = apps[0]?.seconds || 1

@@ -15,7 +15,15 @@ function Keys({ keys }: { keys: string }): React.JSX.Element {
   )
 }
 
-function Row({ label, keys, note }: { label: string; keys: string | null; note?: string }): React.JSX.Element {
+function Row({
+  label,
+  keys,
+  note
+}: {
+  label: string
+  keys: string | null
+  note?: string
+}): React.JSX.Element {
   return (
     <div className="flex items-center gap-3 py-[5px]">
       <span className="min-w-0 flex-1 truncate text-[13px] text-ink">
@@ -27,10 +35,18 @@ function Row({ label, keys, note }: { label: string; keys: string | null; note?:
   )
 }
 
-function Group({ title, children }: { title: string; children: React.ReactNode }): React.JSX.Element {
+function Group({
+  title,
+  children
+}: {
+  title: string
+  children: React.ReactNode
+}): React.JSX.Element {
   return (
     <section>
-      <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-faint">{title}</h3>
+      <h3 className="mb-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-faint">
+        {title}
+      </h3>
       {children}
     </section>
   )
@@ -60,18 +76,32 @@ export function ShortcutSheet({
       <div className="grid grid-cols-2 gap-x-8 gap-y-5 pb-1">
         <div className="space-y-5">
           <Group title="Anywhere in Windows">
-            <Row label="Show or hide Nova" keys={label(settings.hotkey)} note={info && !info.hotkeyOk ? busy : undefined} />
+            <Row
+              label="Show or hide Nova"
+              keys={label(settings.hotkey)}
+              note={info && !info.hotkeyOk ? busy : undefined}
+            />
             <Row
               label="Quick search"
               keys={label(settings.quickHotkey)}
               note={info && !info.quickHotkeyOk ? busy : undefined}
             />
             <Row label="Mini dock" keys={label(settings.dockHotkey)} />
+            <Row
+              label="In-game panel"
+              keys={label(settings.panelHotkey)}
+              note={info && settings.panelHotkey && !info.panelHotkeyOk ? busy : undefined}
+            />
           </Group>
           <Group title="Your tiles">
             {withKeys.length ? (
               withKeys.map(({ tile, key }) => (
-                <Row key={tile.id} label={tile.name} keys={hotkeyLabel(key)} note={taken.has(key) ? busy : undefined} />
+                <Row
+                  key={tile.id}
+                  label={tile.name}
+                  keys={hotkeyLabel(key)}
+                  note={taken.has(key) ? busy : undefined}
+                />
               ))
             ) : (
               <p className="py-1 text-[12.5px] leading-relaxed text-ink-faint">
@@ -93,6 +123,10 @@ export function ShortcutSheet({
             <Row label="Open the focused tile" keys="Enter" />
             <Row label="Rearrange (edit mode)" keys="Ctrl + E" />
             <Row label="Settings" keys="Ctrl + ," />
+            <Row
+              label="Controller view"
+              keys={settings.padOpens ? 'Any controller button' : null}
+            />
             <Row label="This list" keys="?" />
           </Group>
         </div>

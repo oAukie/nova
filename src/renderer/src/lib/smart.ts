@@ -6,14 +6,26 @@
 //                "shortcuts", "seconds" / "show seconds" / "hide seconds" (the big clock),
 //                "my week" / "last week", "rewind" / "rewind november" / "rewind 2026", "copy last screenshot"
 //   reminders    "remind me in 20 min to …", "timer 5m", "raid at 9pm", "every tue 8pm reset" (lib/reminders.ts)
+//   shortcuts    "yt lofi", "w black holes" (3.0, Settings → Behavior → Search shortcuts; shared/searchKeys.ts)
 // Pure (no window.api): App runs the action it returns. Math is parsed by hand; nothing is ever eval'd.
-import type { GameEvent, RecapAsk } from '@shared/types'
+import type { GameEvent, RecapAsk, SearchShortcut } from '@shared/types'
+import { matchSearchShortcut } from '@shared/searchKeys'
 import { daysLabel } from '@shared/schedule'
 import { parseReminder } from './reminders'
 
 const MONTHS = [
-  'january', 'february', 'march', 'april', 'may', 'june',
-  'july', 'august', 'september', 'october', 'november', 'december'
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december'
 ]
 
 export type SmartAction =
@@ -23,8 +35,14 @@ export type SmartAction =
   | { type: 'storage' }
   | { type: 'edit' }
   | { type: 'dock' }
+  | { type: 'panel' }
+  | { type: 'controller' }
+  | { type: 'game'; key: string }
+  | { type: 'side'; on?: boolean }
   | { type: 'screen-time' }
   | { type: 'profile'; id: string; name: string }
+  /** 3.0: one of the active profile's pages ("page play"). */
+  | { type: 'page'; id: string; name: string }
   | { type: 'timer'; command: 'start' | 'pause' | 'reset' | 'skip' }
   | { type: 'focus'; preset: '25/5' | '50/10' | '90/15' }
   | { type: 'todo'; text: string }
@@ -34,6 +52,12 @@ export type SmartAction =
   | { type: 'clock-seconds'; on: boolean }
   | { type: 'recap'; period: RecapAsk }
   | { type: 'copy-shot' }
+  /** 3.0: a search shortcut. Main matches the same text again and opens the site. */
+  | { type: 'web-shortcut'; query: string; name: string }
+  /** 3.0: a game's notebook or dailies ("notebook valorant", "dailies genshin"). */
+  | { type: 'notebook'; key: string; name: string; part: 'notebook' | 'dailies' }
+  /** 3.0: a habit done today ("done workout"). */
+  | { type: 'habit'; id: string; name: string }
 
 export type SmartResult = (
   | { kind: 'calc'; copy: string }
@@ -65,6 +89,16 @@ export interface SmartContext {
   now: number
   /** The clock's format, for the times reminders show (none = the language's own). */
   hourCycle?: 'h12' | 'h23'
+  /** Search shortcuts (3.0): "yt lofi". */
+  searchShortcuts?: SearchShortcut[]
+  /** Games and programs that can have a notebook (3.0, lib/library bookTargets). */
+  books?: { key: string; name: string }[]
+  /** Habits (3.0 habit tracker): "done workout". */
+  habits?: { id: string; name: string }[]
+  /** The active profile's pages (3.0): "page play". */
+  pages?: { id: string; name: string }[]
+  /** The page on screen. */
+  activePage?: string
 }
 
 /** "3:42 PM" / "15:42" (with seconds for short timers). */
@@ -157,7 +191,9 @@ export function eventConfirmation(
   const time = timeText(at, hourCycle, event.reminder === 'timer' && soon)
   if (event.reminder === 'timer') return `Timer set: goes off at ${time}`
   const label = `${day === 'Today' ? '' : `${day} `}${time}`
-  return event.reminder ? `Reminder set for ${label}: ${event.name}` : `Added ${event.name}: ${label}`
+  return event.reminder
+    ? `Reminder set for ${label}: ${event.name}`
+    : `Added ${event.name}: ${label}`
 }
 
 // ---------------------------------------------------------------- numbers
@@ -511,15 +547,25 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
 
   // 2.5: your week / Rewind, and copying the newest screenshot.
   if (/^(my|this) week$|^week so far$/.test(n))
-    return act('Your week so far', 'Game time, top games, highlights', { type: 'recap', period: { kind: 'week', back: 0 } })
+    return act('Your week so far', 'Game time, top games, highlights', {
+      type: 'recap',
+      period: { kind: 'week', back: 0 }
+    })
   if (/^last week$|^(my )?week(ly)? recap$/.test(n))
-    return act('Your last week', 'Game time, top games, highlights', { type: 'recap', period: { kind: 'week', back: 1 } })
+    return act('Your last week', 'Game time, top games, highlights', {
+      type: 'recap',
+      period: { kind: 'week', back: 1 }
+    })
   const rewind = /^(?:my |monthly )?rewind(?: (\w+))?$|^(\d{4}) rewind$/.exec(n)
   if (rewind) {
     const word = rewind[1] ?? rewind[2]
-    if (!word) return act('Rewind', 'Last month in games', { type: 'recap', period: { kind: 'month' } })
+    if (!word)
+      return act('Rewind', 'Last month in games', { type: 'recap', period: { kind: 'month' } })
     if (/^\d{4}$/.test(word))
-      return act(`Rewind ${word}`, 'Your year in games', { type: 'recap', period: { kind: 'year', year: Number(word) } })
+      return act(`Rewind ${word}`, 'Your year in games', {
+        type: 'recap',
+        period: { kind: 'year', year: Number(word) }
+      })
     const month = word.length >= 3 ? MONTHS.findIndex((m) => m.startsWith(word)) + 1 : 0
     if (month > 0)
       return act(
@@ -528,7 +574,34 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
         { type: 'recap', period: { kind: 'month', month } }
       )
   }
-  if (/^copy (the )?(last|latest|newest|my last) (screenshot|screen ?shot|capture)$|^copy screenshot$/.test(n))
+  // 3.0: a game's notebook / dailies.
+  const book = /^(notebook|game notes|dailies|weeklies)(?: (?:for|of))? (.+)$/.exec(n)
+  if (book && ctx.books?.length) {
+    const g = byName(ctx.books, book[2])
+    const part = book[1] === 'dailies' || book[1] === 'weeklies' ? 'dailies' : 'notebook'
+    if (g)
+      return act(
+        part === 'notebook' ? `${g.name} notebook` : `${g.name} dailies`,
+        part === 'notebook' ? 'Your notes for this game' : 'What’s left before the reset',
+        { type: 'notebook', key: g.key, name: g.name, part }
+      )
+  }
+  // 3.0: a habit done today.
+  const habit = /^(?:done|did|finished|check(?: off)?) (.+)$/.exec(n)
+  if (habit && ctx.habits?.length) {
+    const h = byName(ctx.habits, habit[1])
+    if (h)
+      return act(`Mark “${h.name}” done`, 'Habit · today', {
+        type: 'habit',
+        id: h.id,
+        name: h.name
+      })
+  }
+  if (
+    /^copy (the )?(last|latest|newest|my last) (screenshot|screen ?shot|capture)$|^copy screenshot$/.test(
+      n
+    )
+  )
     return act('Copy my newest screenshot', 'To the clipboard', { type: 'copy-shot' })
   if (/^edit( layout)?$/.test(n))
     return act(
@@ -539,6 +612,44 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
     )
   if (ctx.hasDock && /^(mini )?dock$|^(show|hide|toggle) (the )?(mini )?dock$/.test(n))
     return act('Show or hide the mini dock', 'The floating bar', { type: 'dock' }, n !== 'dock')
+  if (
+    /^(the )?(in[- ]?game |game )?panel$|^(show|open|toggle) (the )?(in[- ]?game |game )?panel$|^game ?overlay$/.test(
+      n
+    )
+  )
+    return act(
+      'Open the in-game panel',
+      'Notes, dailies, timer and music over your game',
+      { type: 'panel' },
+      n !== 'panel'
+    ) // plain "panel": Control Panel & co. stay first
+  if (
+    /^(the )?(controller|gamepad|couch|tv)( view| mode)?$|^(open|show) (the )?(controller|gamepad|tv) (view|mode)$/.test(
+      n
+    )
+  )
+    return act(
+      'Controller view',
+      'Big covers you can drive with a controller',
+      { type: 'controller' },
+      n !== 'controller'
+    )
+  const side =
+    /^(?:(show|open|turn on|hide|close|turn off) )?(?:the )?side ?screen(?: (on|off))?$/.exec(n)
+  if (side) {
+    const word = side[2] ?? side[1]
+    const on = word === undefined ? undefined : /^(show|open|turn on|on)$/.test(word)
+    return act(
+      on === undefined
+        ? 'Side screen'
+        : on
+          ? 'Turn the side screen on'
+          : 'Turn the side screen off',
+      'One of your pages, full size on another monitor',
+      on === undefined ? { type: 'side' } : { type: 'side', on },
+      true
+    )
+  }
   if (ctx.hasScreenTime && /^screen ?time$/.test(n))
     return act('Screen time', 'Jump to the widget', { type: 'screen-time' }, false)
 
@@ -555,6 +666,18 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
       // Bare "work mode" comes after your tiles, so a launch group called "Work mode" still opens on Enter.
       !!work[1]
     )
+  }
+
+  const pg = /^(?:page|go to page|go to) (.+)$/.exec(n)
+  if (pg && ctx.pages?.length) {
+    const p = byName(ctx.pages, pg[1])
+    if (p)
+      return act(
+        p.id === ctx.activePage ? `${p.name} is the page on screen` : `Go to ${p.name}`,
+        'Page',
+        { type: 'page', id: p.id, name: p.name },
+        n.startsWith('page ')
+      )
   }
 
   const prof = /^(?:profile|switch to|use) (.+)$/.exec(n)
@@ -598,7 +721,8 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
     }
   }
 
-  const secs = /^(?:(show|hide) )?(?:the )?(?:clock )?seconds(?: on the clock)?(?: (on|off))?$/.exec(n)
+  const secs =
+    /^(?:(show|hide) )?(?:the )?(?:clock )?seconds(?: on the clock)?(?: (on|off))?$/.exec(n)
   if (secs) {
     const on = secs[1] ? secs[1] === 'show' : secs[2] ? secs[2] === 'on' : !ctx.clockSeconds
     return act(
@@ -636,5 +760,20 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
 /** The smart result for a search, or null. Actions win over math (so "focus 50" isn't arithmetic). */
 export function smartQuery(q: string, ctx: SmartContext): SmartResult | null {
   if (!q.trim() || q.length > 200) return null
-  return action(q, ctx) ?? conversion(q) ?? calc(q)
+  const a = action(q, ctx)
+  if (a?.top) return a
+  return shortcut(q, ctx) ?? a ?? conversion(q) ?? calc(q)
+}
+
+/** "yt lofi" → Search YouTube for “lofi” (first in the results). Nova's own commands always win. */
+function shortcut(q: string, ctx: SmartContext): SmartResult | null {
+  const m = ctx.searchShortcuts?.length ? matchSearchShortcut(q, ctx.searchShortcuts) : null
+  if (!m) return null
+  return {
+    kind: 'action',
+    title: m.label,
+    detail: `Search shortcut · ${m.shortcut.key}`,
+    action: { type: 'web-shortcut', query: q.trim(), name: m.shortcut.name },
+    top: true
+  }
 }

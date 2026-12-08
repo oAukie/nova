@@ -9,6 +9,7 @@ import type { FileEntry } from '@shared/types'
 import { findItem } from './store'
 import { isNovaSender } from './windows'
 import { DRY_LAUNCH } from './dev'
+import { DEMO } from './demo'
 import { log } from './log'
 import appIcon from '../../resources/icon.png?asset'
 
@@ -57,8 +58,14 @@ async function entry(path: string, isDir: boolean, at: number): Promise<FileEntr
   return { id, name: basename(path) || path, isDir, at, icon: await iconFor(id, path) }
 }
 
+/** A file search hit (3.0, fileSearch.ts): an id the page can open / reveal / drag, plus where it lives. */
+export async function fileEntry(path: string, isDir: boolean, at: number, where: string): Promise<FileEntry> {
+  return { ...(await entry(path, isDir, at)), where }
+}
+
 /** The newest things in a folder tile's folder (null: not a folder tile, or the folder is gone). */
 export async function peekFolder(itemId: string): Promise<FileEntry[] | null> {
+  if (DEMO) return [] // screenshot mode never shows real files
   const item = findItem(itemId)
   if (!item || item.kind !== 'path' || !isAbsolute(item.target)) return null
   const dir = item.target
@@ -91,6 +98,7 @@ let recentCache: { at: number; list: FileEntry[] } | null = null
 
 /** Documents opened lately: Windows' Recent folder holds a shortcut per opened file, newest first by its time. */
 export async function recentFiles(): Promise<FileEntry[]> {
+  if (DEMO) return [] // screenshot mode never shows real files
   if (recentCache && Date.now() - recentCache.at < RECENT_TTL) return recentCache.list
   const folder = join(app.getPath('appData'), 'Microsoft', 'Windows', 'Recent')
   const list: FileEntry[] = []

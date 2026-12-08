@@ -10,14 +10,15 @@
 //   node scripts/cdp.mjs type "<text>"               insert text into the focused element
 //   node scripts/cdp.mjs key <Enter|Escape|ArrowDown|...>   (also combos: Ctrl+E, Ctrl+Alt+G, Ctrl+Comma, F5)
 //   node scripts/cdp.mjs shot <file.png>             screenshot of the page content
-// NOVA_CDP_TARGET=dock drives the mini dock's page instead of the hub; NOVA_CDP_TARGET=quick the Quick bar's.
+// NOVA_CDP_TARGET=dock drives the mini dock's page instead of the hub; NOVA_CDP_TARGET=quick the Quick bar's;
+// NOVA_CDP_TARGET=panel the in-game panel's; NOVA_CDP_TARGET=side the side screen's.
 const port = process.env.NOVA_CDP_PORT || '9333'
 const [cmd, ...args] = process.argv.slice(2)
 
 const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-const wantView = ['dock', 'quick'].includes(process.env.NOVA_CDP_TARGET ?? '') ? process.env.NOVA_CDP_TARGET : null
+const wantView = ['dock', 'quick', 'panel', 'side'].includes(process.env.NOVA_CDP_TARGET ?? '') ? process.env.NOVA_CDP_TARGET : null
 const page = targets.find(
-  (t) => t.type === 'page' && !t.url.startsWith('devtools://') && (wantView ? t.url.includes(`view=${wantView}`) : !/view=(dock|quick)/.test(t.url))
+  (t) => t.type === 'page' && !t.url.startsWith('devtools://') && (wantView ? t.url.includes(`view=${wantView}`) : !/view=(dock|quick|panel|side)/.test(t.url))
 )
 if (!page) throw new Error('No Nova page found on the debug port')
 
@@ -104,7 +105,7 @@ try {
     const name = parts.pop()
     const bits = { Alt: 1, Ctrl: 2, Shift: 8 }
     const modifiers = parts.reduce((m, p) => m | bits[p], 0)
-    const named = { Comma: [',', 'Comma', 188], Escape: ['Escape', 'Escape', 27], Backspace: ['Backspace', 'Backspace', 8], Enter: ['Enter', 'Enter', 13] }
+    const named = { Comma: [',', 'Comma', 188], Escape: ['Escape', 'Escape', 27], Backspace: ['Backspace', 'Backspace', 8], Enter: ['Enter', 'Enter', 13], PageUp: ['PageUp', 'PageUp', 33], PageDown: ['PageDown', 'PageDown', 34] }
     const [key, code, vk] =
       named[name] ??
       (/^F\d{1,2}$/.test(name)

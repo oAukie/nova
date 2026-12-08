@@ -119,3 +119,11 @@ export function formatBytes(n: number): string {
   if (n >= 1e6) return `${Math.round(n / 1e6)} MB`
   return `${Math.max(1, Math.round(n / 1e3))} KB`
 }
+
+/**
+ * Library entries that aren't really games (tools, runtimes, soundtracks). The spotlight and Surprise me skip them,
+ * and since 3.0 the activity tracker doesn't count them as games either: a wallpaper tool that's always running
+ * isn't a play session, and mustn't hold the gaming profile or fill the in-game panel.
+ */
+export const NOT_A_GAME =
+  /redistributable|steamworks|steamvr|wallpaper engine|soundtrack|dedicated server|\bsdk\b|benchmark|\b3dmark\b|proton|runtime/i

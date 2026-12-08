@@ -1,9 +1,9 @@
-// Nova's windows: the main hub, the mini dock and the Quick bar. Modules that push live data (media, timer, running
+// Nova's windows: the main hub, the mini dock, the Quick bar, the in-game panel and the side screen (3.0). Modules that push live data (media, timer, running
 // apps) or only run a helper while someone is looking go through here, so every window is served the same way.
 import { BrowserWindow, ipcMain, type WebContents } from 'electron'
 import { watchWindow } from './health'
 
-export type WindowRole = 'main' | 'dock' | 'quick'
+export type WindowRole = 'main' | 'dock' | 'quick' | 'panel' | 'side'
 
 const windows = new Map<WindowRole, BrowserWindow>()
 /** webContents ids whose page reported itself hidden (minimized, fully covered). */

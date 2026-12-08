@@ -1,4 +1,14 @@
-import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  Fragment,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import {
   Clock3,
@@ -10,6 +20,7 @@ import {
   ListMinus,
   LogOut,
   ListPlus,
+  NotebookPen,
   PanelBottom,
   PanelBottomClose,
   Pencil,
@@ -18,15 +29,33 @@ import {
   Plus,
   Settings2,
   Timer,
-  Trash2
+  Trash2,
+  Gamepad2
 } from 'lucide-react'
 import { CloseAskDialog } from './components/CloseAsk'
 import { ShortcutSheet } from './components/ShortcutSheet'
 import { WhatsNewCard } from './components/WhatsNew'
 import { FolderPeekProvider } from './components/FolderPeek'
 import { StackPopover } from './components/StackPopover'
-import { ShelfEditor, WidgetColumn, type BoardPiece } from './components/WidgetBoard'
+import {
+  BlockFrame,
+  BlockStub,
+  LayoutEditor,
+  PageBar,
+  type BlockInfo
+} from './components/PageBoard'
 import { Card } from './components/Widgets'
+import { WebPanelBlock, WebPanelDialog } from './components/WebPanel'
+import {
+  WEB_PANELS_MAX,
+  blockKey,
+  pagesOf,
+  placeBlock,
+  placedKeys,
+  removeBlock,
+  removePage,
+  updateBlock
+} from '@shared/layout'
 import {
   addToStack,
   insertTile,
@@ -51,6 +80,8 @@ import { clockFormat, greetingLine, markIntroPlayed, shouldPlayIntro } from './l
 import { ClockContext } from './state/clock'
 import type {
   AppInfo,
+  Block,
+  Column,
   FileEntry,
   GameEvent,
   LaunchItem,
@@ -67,7 +98,8 @@ import type {
 import { UpdateNotice } from './components/UpdateNotice'
 import { webTarget } from '@shared/search'
 import { filterSections, findOnPc, foundKey, recentItems } from './lib/search'
-import { RecentRow, SmartRow, WebSearchRow } from './components/SearchExtras'
+import { FilesGroup, RecentRow, SmartRow, WebSearchRow } from './components/SearchExtras'
+import { useFileSearch } from './state/fileSearch'
 import { eventConfirmation, reminderNow, smartQuery, type SmartAction } from './lib/smart'
 import { libraryKeyOf } from '@shared/games'
 import { TitleBar } from './components/TitleBar'
@@ -75,6 +107,9 @@ import { Header } from './components/Header'
 import { Board } from './components/Tiles'
 import { FocusWidget, NotesWidget, StatsWidget } from './components/Widgets'
 import { ScreenTimeWidget } from './components/ScreenTime'
+import { TimelineWidget } from './components/Timeline'
+import { HabitsWidget } from './components/Habits'
+import { DailiesWidget, type DailyGame } from './components/Dailies'
 import { EventsWidget } from './components/Events'
 import { CapturesWidget } from './components/Captures'
 import { RecapCard } from './components/SessionRecap'
@@ -107,24 +142,33 @@ import {
   loadGame,
   loadGroup,
   loadRewind,
+  loadController,
+  loadGamebook,
   loadSettings,
   loadWelcome,
   preloadDialogs
 } from './lib/dialogs'
 import { useLatch } from './state/latch'
+import { usePad } from './state/gamepad'
 import { useHabits } from './state/habits'
 import { useToast } from './state/useToast'
 import { newId, useNova } from './state/useNova'
 import { TileIconSize } from './state/tileSize'
-import { withDefaults } from '@shared/settings'
+import { SHELF_IDS, WIDGET_IDS, withDefaults } from '@shared/settings'
 import { iconUrl, TILE_ICON_SIZE } from './lib/visuals'
 import { lookOf } from '@shared/theme'
 import { useArtPalette } from './state/palette'
-import { NOT_A_GAME, pinnedByKey, spotlightGame } from './lib/library'
+import { NOT_A_GAME, bookTargets, pinnedByKey, spotlightGame } from './lib/library'
+import { GamebookContext, useGamebookState } from './state/gamebook'
+import { tileBookKey } from '@shared/gamebook'
+import { sectionTiles } from '@shared/profiles'
+import { todayNow } from '@shared/checkins'
+import { useCheckins } from './state/checkins'
 
 const isPathTarget = (t: string): boolean => /^([a-z]:\\|\\\\)/i.test(t)
 
 const NO_STACKS: ReadonlyMap<string, string> = new Map()
+const NO_LIBRARY: LibraryGame[] = []
 
 // Widget edit mode (2.6): each widget's name and the show* switch that hides it.
 const WIDGETS: Record<WidgetId, { name: string; on: keyof Settings }> = {
@@ -133,10 +177,16 @@ const WIDGETS: Record<WidgetId, { name: string; on: keyof Settings }> = {
   events: { name: 'Events & reminders', on: 'showEvents' },
   screenTime: { name: 'Screen time', on: 'showScreenTime' },
   captures: { name: 'Screenshots & clips', on: 'showCaptures' },
-  notes: { name: 'To-do & notes', on: 'showNotes' }
+  notes: { name: 'To-do & notes', on: 'showNotes' },
+  timeline: { name: 'Day timeline', on: 'showTimeline' },
+  habits: { name: 'Habits', on: 'showHabits' },
+  dailies: { name: 'Dailies', on: 'showDailies' }
 }
 const SHELVES: Record<ShelfId, { name: string; hint: string }> = {
-  period: { name: 'Your week & Rewind', hint: 'Monday’s recap of last week, and each month’s Rewind' },
+  period: {
+    name: 'Your week & Rewind',
+    hint: 'Monday’s recap of last week, and each month’s Rewind'
+  },
   recap: { name: 'Session recap', hint: 'After you play: time, unlocks, screenshots' },
   spotlight: { name: 'Game spotlight', hint: 'The game you played last, or Surprise me' },
   upNext: { name: 'Up next', hint: 'Games you tagged Playing or Up next' },
@@ -150,7 +200,9 @@ const EditDialog = lazy(() => loadEdit().then((m) => ({ default: m.EditDialog })
 const GroupDialog = lazy(() => loadGroup().then((m) => ({ default: m.GroupDialog })))
 const Welcome = lazy(() => loadWelcome().then((m) => ({ default: m.Welcome })))
 const GamePage = lazy(() => loadGame().then((m) => ({ default: m.GamePage })))
+const GamebookDialog = lazy(() => loadGamebook().then((m) => ({ default: m.GamebookDialog })))
 const Rewind = lazy(() => loadRewind().then((m) => ({ default: m.Rewind })))
+const ControllerView = lazy(() => loadController().then((m) => ({ default: m.ControllerView })))
 
 function App(): React.JSX.Element {
   const { config, error, actions } = useNova()
@@ -186,6 +238,11 @@ function App(): React.JSX.Element {
   // 2.4: the game page (a library key) and its lazy chunk.
   const [gamePage, setGamePage] = useState<string | null>(null)
   const gameMounted = useLatch(!!gamePage)
+  // 3.0: the part of the game page to show first, and the notebook of a pinned program that has no game page.
+  const [gameFocus, setGameFocus] = useState<'notebook' | 'dailies' | null>(null)
+  const [bookFor, setBookFor] = useState<{ key: string; name: string } | null>(null)
+  const bookMounted = useLatch(!!bookFor)
+  const gamebook = useGamebookState()
   // 2.5: the Rewind story (a week, month or year) and its lazy chunk.
   const [story, setStory] = useState<RecapPeriod | null>(null)
   const storyMounted = useLatch(!!story)
@@ -194,6 +251,10 @@ function App(): React.JSX.Element {
     setStory(null)
     setGamePage(key)
   }, [])
+  // 3.0: the controller view ('pad' = opened with a controller button, so moving the mouse leaves it).
+  const [padView, setPadView] = useState<'pad' | 'other' | null>(null)
+  const padMounted = useLatch(!!padView)
+  const closePad = useCallback(() => setPadView(null), [])
   const searchRef = useRef<HTMLInputElement>(null)
   const logoRef = useRef<HTMLSpanElement>(null)
 
@@ -316,6 +377,20 @@ function App(): React.JSX.Element {
   )
 
   const sections = useMemo(() => config?.sections ?? [], [config])
+  const books = useMemo(() => bookTargets(sections, library), [sections, library])
+  const { checkins } = useCheckins()
+  // The Dailies widget's names and art by gamebook key (library games, then program tiles).
+  const dailyGames = useMemo(() => {
+    const m = new Map<string, DailyGame>()
+    for (const g of library)
+      m.set(g.key, { key: g.key, name: g.name, icon: g.icon, cover: g.cover })
+    for (const s of sections)
+      for (const i of sectionTiles(s)) {
+        const k = tileBookKey(i.id)
+        if (!m.has(k)) m.set(k, { key: k, name: i.name, icon: i.icon, cover: i.cover })
+      }
+    return m
+  }, [library, sections])
   const searching = !editing && query.trim().length > 0
 
   // Work Mode (the profile's own setting, or a focus round): games and other distractions step aside.
@@ -335,8 +410,7 @@ function App(): React.JSX.Element {
       library.filter((g) => !NOT_A_GAME.test(g.name)),
       pinned,
       running,
-      (key) =>
-        Math.max(gameStats.stats[key]?.lastPlayed ?? 0, pinned.get(key)?.lastLaunchedAt ?? 0)
+      (key) => Math.max(gameStats.stats[key]?.lastPlayed ?? 0, pinned.get(key)?.lastLaunchedAt ?? 0)
     )
     return game?.cover || game?.icon || undefined
   }, [follow, work, sections, library, running, gameStats.stats])
@@ -365,7 +439,16 @@ function App(): React.JSX.Element {
     if (!lookLoaded || root.dataset.lookReady) return
     const t = setTimeout(() => (root.dataset.lookReady = '1'), 150)
     return () => clearTimeout(t)
-  }, [lookLoaded, accentA, accentB, tint, settings.tileSize, surface, backgroundImage, backgroundBlur])
+  }, [
+    lookLoaded,
+    accentA,
+    accentB,
+    tint,
+    settings.tileSize,
+    surface,
+    backgroundImage,
+    backgroundBlur
+  ])
 
   // Search also covers apps and games on the PC that aren't pinned (the Start menu list is read once, on the
   // first search, from the main process's cache).
@@ -391,16 +474,39 @@ function App(): React.JSX.Element {
   }, [stackOpen, editing, sections, shownSections])
   const closeStack = useCallback(() => setStackOpen(null), [])
 
-  // Widget edit mode (2.6): the column's widgets and the games shelves, in their saved order.
-  const widgetPieces = useMemo(
-    (): BoardPiece<WidgetId>[] =>
-      settings.widgetOrder.map((id) => ({
-        id,
-        name: WIDGETS[id].name,
-        shown: settings[WIDGETS[id].on] === true
-      })),
-    [settings]
-  )
+  // Pages and columns (3.0, shared/layout.ts): the active profile's pages, and which one is showing. The page is
+  // remembered per profile in localStorage (it's a view choice, not part of the layout file).
+  const pages = useMemo(() => (config ? pagesOf(config) : []), [config])
+  const activeId = config?.activeProfile ?? ''
+  const [pageByProfile, setPageByProfile] = useState<Record<string, string>>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('nova.pages') ?? '{}') as unknown
+      return raw && typeof raw === 'object' ? (raw as Record<string, string>) : {}
+    } catch {
+      return {}
+    }
+  })
+  const page = pages.find((p) => p.id === pageByProfile[activeId]) ?? pages[0]
+  const pickPage = (id: string): void => {
+    const next = { ...pageByProfile, [activeId]: id }
+    setPageByProfile(next)
+    localStorage.setItem('nova.pages', JSON.stringify(next))
+  }
+  const stepPage = (delta: number): void => {
+    if (pages.length < 2 || !page) return
+    const i = pages.findIndex((p) => p.id === page.id)
+    pickPage(pages[(i + delta + pages.length) % pages.length].id)
+  }
+  // The window key handler is set up once; it reaches the current stepPage through this ref (updated after render).
+  const stepPageRef = useRef(stepPage)
+  useEffect(() => {
+    stepPageRef.current = stepPage
+  })
+  // Edit mode has two halves: Tiles (move tiles, rename sections, size widgets in place) and Layout (move blocks
+  // between columns and pages).
+  const [editHalf, setEditHalf] = useState<'tiles' | 'layout'>('tiles')
+  const [webDialog, setWebDialog] = useState(false)
+  const placed = useMemo(() => placedKeys(pages), [pages])
   const shelfShown = (id: ShelfId): boolean =>
     id === 'period'
       ? settings.showWeekly || settings.showRewind
@@ -411,11 +517,6 @@ function App(): React.JSX.Element {
           : id === 'upNext'
             ? settings.showUpNext
             : settings.showAchievements
-  const shelfPieces: BoardPiece<ShelfId>[] = settings.shelfOrder.map((id) => ({
-    id,
-    ...SHELVES[id],
-    shown: shelfShown(id)
-  }))
   const showShelf = (id: ShelfId, on: boolean): void =>
     actions.updateSettings(
       id === 'period'
@@ -428,10 +529,98 @@ function App(): React.JSX.Element {
               ? { showUpNext: on }
               : { showAchievements: on }
     )
-  const setWidgetSize = (id: WidgetId, size: WidgetSize): void => {
-    const next = { ...settings.widgetSize, [id]: size }
-    if (size === 'm') delete next[id]
-    actions.updateSettings({ widgetSize: next })
+  // What the edit frames and the Layout editor say about each block.
+  const blockInfo = (b: Block): BlockInfo => {
+    switch (b.type) {
+      case 'section': {
+        const s = sections.find((x) => x.id === b.id)
+        const n = s?.items.length ?? 0
+        return {
+          name: s?.title ?? 'Section',
+          sub: `Section · ${n} ${s?.layout === 'covers' ? (n === 1 ? 'cover' : 'covers') : n === 1 ? 'tile' : 'tiles'}`,
+          sizeable: false,
+          removable: false
+        }
+      }
+      case 'widget': {
+        const off = settings[WIDGETS[b.id].on] !== true
+        return {
+          name: WIDGETS[b.id].name,
+          sub: off ? 'Widget · hidden' : 'Widget',
+          off,
+          sizeable: true,
+          removable: true
+        }
+      }
+      case 'shelf': {
+        const off = !shelfShown(b.id)
+        return {
+          name: SHELVES[b.id].name,
+          sub: SHELVES[b.id].hint,
+          off,
+          sizeable: false,
+          removable: true
+        }
+      }
+      case 'recent':
+        return {
+          name: 'Jump back in',
+          sub: 'Your most used tiles and recent files',
+          off: !settings.showRecent,
+          sizeable: false,
+          removable: true
+        }
+      case 'web': {
+        let host = b.url
+        try {
+          host = new URL(b.url).hostname
+        } catch {
+          /* keep the address */
+        }
+        return { name: b.name, sub: `Web panel · ${host}`, sizeable: true, removable: true }
+      }
+    }
+  }
+  const showBlock = (b: Block, on: boolean): void => {
+    if (b.type === 'widget') actions.updateSettings({ [WIDGETS[b.id].on]: on })
+    else if (b.type === 'shelf') showShelf(b.id, on)
+    else if (b.type === 'recent') actions.updateSettings({ showRecent: on })
+  }
+  const sizeBlock = (b: Block, size: WidgetSize): void =>
+    actions.setPages(
+      updateBlock(pages, blockKey(b), (x) =>
+        x.type === 'widget' || x.type === 'web'
+          ? { ...x, size: size === 'm' ? undefined : size }
+          : x
+      )
+    )
+  const takeOffPage = (b: Block): void => actions.setPages(removeBlock(pages, blockKey(b)))
+  /** Widgets, shelves and Jump back in that aren't on any of this profile's pages (the Layout editor's tray). */
+  const tray: Block[] = [
+    ...WIDGET_IDS.filter((id) => !placed.has(`w:${id}`)).map((id): Block => ({
+      type: 'widget',
+      id
+    })),
+    ...SHELF_IDS.filter((id) => !placed.has(`h:${id}`)).map((id): Block => ({ type: 'shelf', id })),
+    ...(placed.has('recent') ? [] : [{ type: 'recent' } as Block])
+  ]
+  const webCount = [...placed].filter((k) => k.startsWith('web:')).length
+  const deletePage = (id: string): void => {
+    const before = pages
+    const gone = pages.find((p) => p.id === id)
+    actions.setPages(removePage(pages, id))
+    if (page?.id === id) {
+      const i = pages.findIndex((p) => p.id === id)
+      const heir = pages[Math.max(0, i - 1)]?.id === id ? pages[i + 1] : pages[Math.max(0, i - 1)]
+      if (heir) pickPage(heir.id)
+    }
+    show(
+      {
+        message: `Deleted the page ${gone?.name ?? ''}; its things moved next door`,
+        action: { label: 'Undo', run: () => actions.setPages(before) }
+      },
+      6000
+    )
   }
   const inStackNow = (id: string): boolean => !!config && !!locateTile(config.sections, id)?.stack
   // The stack being edited, live (its tiles change at once in the editor).
@@ -475,27 +664,50 @@ function App(): React.JSX.Element {
             hasScreenTime: settings.showScreenTime,
             hasTimer: true,
             now: queryAt,
-            hourCycle: clock.hourCycle
+            hourCycle: clock.hourCycle,
+            searchShortcuts: settings.searchShortcuts,
+            books,
+            habits: checkins.habits,
+            pages,
+            activePage: page?.id
           })
         : null,
     [
       searching,
       query,
       config,
+      books,
+      checkins.habits,
+      pages,
+      page?.id,
       settings.showScreenTime,
       settings.clockSeconds,
+      settings.searchShortcuts,
       queryAt,
       clock.hourCycle
     ]
   )
+  // 3.0: files on this PC whose names match (Windows' search index), after the tiles and before the web row.
+  const files = useFileSearch(searching ? query : '', loaded && settings.fileSearch)
   const smartAt = smart ? (smart.top ? 0 : results.length) : -1
-  const resultCount = results.length + (smart ? 1 : 0) + (web ? 1 : 0)
+  const fileStart = results.length + (smart ? 1 : 0)
+  const resultCount = fileStart + files.length + (web ? 1 : 0)
   const selIdx = resultCount ? Math.min(selIndex, resultCount - 1) : 0
   const smartSelected = !!smart && selIdx === smartAt
   const itemIdx = smart?.top ? selIdx - 1 : selIdx
   const selected =
     !smartSelected && itemIdx >= 0 && itemIdx < results.length ? results[itemIdx] : undefined
+  const fileIdx = selIdx - fileStart
+  const selectedFile = fileIdx >= 0 && fileIdx < files.length ? files[fileIdx] : undefined
   const webSelected = !!web && selIdx === resultCount - 1
+  const openFoundFile = (file: FileEntry): void => {
+    window.api
+      .openFile(file.id)
+      .then((ok) =>
+        ok ? setQuery('') : show({ message: `Couldn’t open ${file.name}.`, tone: 'error' }, 3000)
+      )
+      .catch(() => {})
+  }
 
   const habits = useHabits(loaded && settings.showRecent)
   const recent = useMemo(
@@ -503,6 +715,14 @@ function App(): React.JSX.Element {
     [shownSections, settings.showRecent, habits]
   )
   const recentFiles = useRecentFiles(loaded && settings.showRecent && settings.showRecentFiles)
+
+  // 3.0: any controller button opens the controller view (Settings → Behavior → Controller). The controller is only
+  // read while Nova is the active window; the view reads it itself once it's open.
+  usePad(
+    loaded && settings.padOpens && !padView && !editing && boot === 'ready',
+    !!appInfo?.fakePad,
+    useCallback(() => setPadView('pad'), [])
+  )
 
   const runWebSearch = (): void => {
     if (!web) return
@@ -538,6 +758,23 @@ function App(): React.JSX.Element {
   }
 
   /** A smart search command, or one from the Quick bar / a jump list entry (every HubCommand is a SmartAction). */
+  /** A game's notebook / dailies: its game page for a library game, else the small notebook dialog. */
+  // The Dailies widget's rows (stable, so the memo'd widget skips hub re-renders).
+  const openDailies = useCallback((key: string, name: string): void => {
+    if (key.startsWith('tile:')) setBookFor({ key, name })
+    else {
+      setGameFocus('dailies')
+      setGamePage(key)
+    }
+  }, [])
+  const openBook = (key: string, name: string, part: 'notebook' | 'dailies' = 'notebook'): void => {
+    if (key.startsWith('tile:')) setBookFor({ key, name })
+    else {
+      setGameFocus(part)
+      setGamePage(key)
+    }
+  }
+
   const runAction = (a: SmartAction): void => {
     const done = (message: string): void => {
       show({ message, tone: 'success' }, 1800)
@@ -579,6 +816,10 @@ function App(): React.JSX.Element {
         setQuery('')
         window.api.toggleDock()
         break
+      case 'panel':
+        setQuery('')
+        window.api.togglePanel()
+        break
       case 'screen-time':
         setQuery('')
         setTimeout(
@@ -590,6 +831,10 @@ function App(): React.JSX.Element {
       case 'profile':
         setQuery('')
         switchProfile(a.id)
+        break
+      case 'page':
+        setQuery('')
+        if (pages.some((p) => p.id === a.id)) pickPage(a.id)
         break
       case 'work-mode':
         setQuery('')
@@ -637,6 +882,44 @@ function App(): React.JSX.Element {
       case 'recap':
         setQuery('')
         setStory(resolveAskNow(a.period))
+        break
+      case 'controller':
+        setQuery('')
+        setPadView('other')
+        break
+      case 'game':
+        setQuery('')
+        setGamePage(a.key)
+        break
+      case 'side': {
+        const on = a.on ?? !settings.sideScreen
+        actions.updateSettings({ sideScreen: on })
+        done(on ? 'Side screen on' : 'Side screen off')
+        break
+      }
+      case 'notebook':
+        setQuery('')
+        openBook(a.key, a.name, a.part)
+        break
+      case 'habit':
+        window.api
+          .checkHabit(a.id, todayNow(), true)
+          .then((ok) =>
+            ok
+              ? done(`${a.name}: done for today`)
+              : show({ message: 'Couldn’t mark that.', tone: 'error' }, 3000)
+          )
+          .catch(() => show({ message: 'Couldn’t mark that.', tone: 'error' }, 3000))
+        break
+      case 'web-shortcut':
+        window.api
+          .searchShortcut(a.query)
+          .then((ok) =>
+            ok
+              ? done(`Searching ${a.name}…`)
+              : show({ message: 'Couldn’t open that.', tone: 'error' }, 3000)
+          )
+          .catch(() => show({ message: 'Couldn’t open that.', tone: 'error' }, 3000))
         break
       case 'copy-shot':
         setQuery('')
@@ -1021,6 +1304,17 @@ function App(): React.JSX.Element {
         ) : null
       case 'notes':
         return <NotesWidget size={size} />
+      case 'timeline':
+        return <TimelineWidget size={size} />
+      case 'habits':
+        return <HabitsWidget size={size} />
+      case 'dailies':
+        if (!work) return <DailiesWidget size={size} games={dailyGames} onOpen={openDailies} />
+        return editing ? (
+          <Card title="Dailies">
+            <p className="text-[12.5px] text-ink-faint">Hidden while Work Mode is on.</p>
+          </Card>
+        ) : null
     }
   }
   const renderShelf = (id: ShelfId): React.ReactNode => {
@@ -1109,6 +1403,17 @@ function App(): React.JSX.Element {
         setSettingsOpen(true)
         return
       }
+      // Ctrl+PageUp / Ctrl+PageDown: the previous / next page (3.0).
+      if (
+        ctrl &&
+        !e.altKey &&
+        (e.key === 'PageUp' || e.key === 'PageDown') &&
+        (!typing || target === searchRef.current)
+      ) {
+        e.preventDefault()
+        stepPageRef.current(e.key === 'PageUp' ? -1 : 1)
+        return
+      }
       if (editing) return
       if (ctrl && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -1137,11 +1442,182 @@ function App(): React.JSX.Element {
 
   const totalItems = sections.reduce((n, s) => n + s.items.length, 0)
 
+  // ---- The page's columns (3.0) ----
+  // Everything a Board needs besides its sections (each run of sections in a column is one Board).
+  const boardCallbacks = {
+    selectedId: selected?.id,
+    launchingId,
+    onLaunch: launch,
+    onContext: openMenu,
+    onAdd: setAddTo,
+    // Edit mode only gets the current page's sections: put them back among the rest.
+    onSectionsChange: (next: Section[]) => {
+      const byId = new Map(next.map((s) => [s.id, s]))
+      actions.changeSections((all) => all.map((s) => byId.get(s.id) ?? s))
+    },
+    onRemoveItem: removeOrUnstack,
+    onEditItem: setEditItem,
+    onNewSection: () => actions.addSection('New section', 'tiles', page?.id),
+    onRename: (id: string, title: string) => actions.updateSection(id, { title }),
+    onLayout: (id: string, layout: Section['layout']) => actions.updateSection(id, { layout }),
+    onMove: actions.moveSection,
+    onDelete: (s: Section) => (s.items.length ? setDeleteSection(s) : actions.removeSection(s.id)),
+    work: work && editing ? { hidden: isDistraction, onShow: showInWork } : undefined
+  }
+  const sectionById = new Map(sections.map((s) => [s.id, s]))
+  const shownById = new Map(shownSections.map((s) => [s.id, s]))
+  const pageSections = page
+    ? page.columns.flatMap((c) =>
+        c.blocks.flatMap((b) => {
+          const s = b.type === 'section' ? sectionById.get(b.id) : undefined
+          return s ? [s] : []
+        })
+      )
+    : []
+  const firstWide = page
+    ? Math.max(
+        0,
+        page.columns.findIndex((c) => c.width === 'wide')
+      )
+    : 0
+
+  /** A widget, shelf, Jump back in or web panel, as it shows on the board. */
+  const renderBlockLive = (b: Block): React.ReactNode => {
+    switch (b.type) {
+      case 'widget':
+        return settings[WIDGETS[b.id].on] === true ? (
+          <div className="block-gap">{renderWidget(b.id, b.size ?? 'm')}</div>
+        ) : null
+      case 'shelf':
+        return work ? null : renderShelf(b.id)
+      case 'recent':
+        return settings.showRecent && (recent.length > 0 || recentFiles.length > 0) ? (
+          <RecentRow
+            items={recent}
+            habits={habits}
+            files={recentFiles}
+            launchingId={launchingId}
+            onLaunch={launch}
+            onContext={openMenu}
+            onFileContext={(file, x, y) => setFileMenu({ file, x, y })}
+          />
+        ) : null
+      case 'web':
+        if (work) return null // websites step aside in Work Mode, like the other distractions
+        return (
+          <div className="block-gap">
+            <WebPanelBlock name={b.name} url={b.url} size={b.size ?? 'm'} />
+          </div>
+        )
+      default:
+        return null
+    }
+  }
+  /** The same blocks in edit mode (Tiles): framed with their name, size and hide / take off. */
+  const renderBlockEdit = (b: Block): React.ReactNode => {
+    const info = blockInfo(b)
+    const remove = (): void => takeOffPage(b)
+    switch (b.type) {
+      case 'widget':
+        return (
+          <div className="block-gap">
+            <BlockFrame
+              info={info}
+              size={b.size ?? 'm'}
+              onSize={(s) => sizeBlock(b, s)}
+              onShow={(on) => showBlock(b, on)}
+              onRemove={remove}
+            >
+              {renderWidget(b.id, b.size ?? 'm')}
+            </BlockFrame>
+          </div>
+        )
+      case 'shelf':
+        return (
+          <div className="block-gap">
+            <BlockFrame info={info} onShow={(on) => showBlock(b, on)} onRemove={remove}>
+              <BlockStub text={SHELVES[b.id].hint} />
+            </BlockFrame>
+          </div>
+        )
+      case 'recent':
+        return (
+          <div className="block-gap">
+            <BlockFrame info={info} onShow={(on) => showBlock(b, on)} onRemove={remove}>
+              <BlockStub text="Your most used tiles and the documents you opened lately" />
+            </BlockFrame>
+          </div>
+        )
+      case 'web':
+        return (
+          <div className="block-gap">
+            <BlockFrame
+              info={info}
+              size={b.size ?? 'm'}
+              onSize={(s) => sizeBlock(b, s)}
+              onRemove={remove}
+            >
+              <BlockStub text={b.url} />
+            </BlockFrame>
+          </div>
+        )
+      default:
+        return null
+    }
+  }
+  /** One column of the current page: runs of sections become Boards, other blocks render in between. */
+  const renderColumn = (col: Column): React.ReactNode[] => {
+    const nodes: React.ReactNode[] = []
+    let run: Section[] = []
+    const flush = (): void => {
+      if (!run.length) return
+      nodes.push(
+        <Board
+          key={`run:${run[0].id}`}
+          sections={run}
+          editing={false}
+          searching={false}
+          {...boardCallbacks}
+        />
+      )
+      run = []
+    }
+    for (const b of col.blocks) {
+      if (b.type === 'section') {
+        const s = shownById.get(b.id)
+        if (s) run.push(s)
+        continue
+      }
+      flush()
+      nodes.push(<Fragment key={blockKey(b)}>{renderBlockLive(b)}</Fragment>)
+    }
+    flush()
+    return nodes
+  }
+  const addWebPanel = (name: string, url: string): void => {
+    if (!page) return
+    // A new panel goes to the end of the page's last narrow column (placeBlock's choice for widgets).
+    actions.setPages(
+      placeBlock(pages, { type: 'web', id: newId().slice(0, 12), url, name }, page.id)
+    )
+    setWebDialog(false)
+  }
+
   /** Pin an "On this PC" search result: games go to a covers section first, apps to a tiles section. */
   // A library game's extra menu entries: its page, and the Up next tag (2.4).
   const gameMenu = (item: LaunchItem): MenuEntry[] => {
     const key = libraryInfo.keyOf(item.target)
-    if (!key || !library.some((g) => g.key === key)) return []
+    if (!key || !library.some((g) => g.key === key))
+      // 3.0: any pinned program can keep a notebook and dailies (a standalone launcher game, say).
+      return (item.kind === 'app' || item.kind === 'game') && !foundKey(item.id)
+        ? [
+            {
+              label: 'Notebook & dailies…',
+              icon: NotebookPen,
+              onSelect: () => setBookFor({ key: tileBookKey(item.id), name: item.name })
+            }
+          ]
+        : []
     const next = config?.games?.[key]?.status === 'next'
     return [
       { label: 'Details…', icon: Info, onSelect: () => setGamePage(key) },
@@ -1206,628 +1682,717 @@ function App(): React.JSX.Element {
     <RunningIds.Provider value={running}>
       <LibraryContext.Provider value={libraryInfo}>
         <GameStatsContext.Provider value={gameStats}>
-          <ClockContext.Provider value={clock}>
-            <div className="app-shell flex h-full flex-col">
-              <TitleBar
-                editing={editing}
-                onToggleEdit={() => {
-                  setEditing((e) => !e)
-                  setQuery('')
-                }}
-                onSettings={() => openSettings()}
-                logoRef={logoRef}
-                logoHidden={
-                  boot === 'pending' || boot === 'intro' || boot === 'revealing' || previewKey > 0
-                }
-                updateReady={update?.later ? update.version : undefined}
-                onShowUpdate={() => setUpdate((u) => u && { ...u, later: false })}
-                extra={
-                  <button
-                    className={`icon-btn ${dockOpen ? 'icon-btn-on' : ''}`}
-                    title={
-                      dockOpen
-                        ? 'Hide the mini dock'
-                        : 'Show the mini dock (a small bar that floats over other windows)'
-                    }
-                    onClick={() => window.api.toggleDock()}
-                  >
-                    {dockOpen ? (
-                      <PanelBottomClose size={16} strokeWidth={1.8} />
-                    ) : (
-                      <PanelBottom size={16} strokeWidth={1.8} />
-                    )}
-                  </button>
-                }
-                profile={
-                  config && (
-                    <ProfileChip
-                      profiles={config.profiles}
-                      active={config.activeProfile}
-                      workReason={workReason}
-                      onToggleWork={() => setProfileWork(!profile?.workMode)}
-                      onSwitch={switchProfile}
-                      onNew={() => setNewProfileOpen(true)}
-                      onManage={() => openSettings('profiles')}
-                    />
-                  )
-                }
-              />
-
-              {contentVisible && (
-                <motion.div
-                  className="flex min-h-0 flex-1 flex-col"
-                  initial={
-                    playedIntro
-                      ? { opacity: 0, scale: 0.965, filter: 'blur(12px)' }
-                      : { opacity: 0 }
-                  }
-                  animate={{
-                    opacity: 1,
-                    scale: 1,
-                    filter: 'blur(0px)',
-                    transitionEnd: { filter: 'none' }
+          <GamebookContext.Provider value={gamebook}>
+            <ClockContext.Provider value={clock}>
+              <div className="app-shell flex h-full flex-col">
+                <TitleBar
+                  editing={editing}
+                  onToggleEdit={() => {
+                    setEditing((e) => !e)
+                    setQuery('')
                   }}
-                  transition={{ duration: playedIntro ? 0.85 : 0.35, ease: [0.2, 0.8, 0.2, 1] }}
-                >
-                  <Header
-                    name={settings.userName.trim()}
-                    onClockMenu={(x, y) => setClockMenu({ x, y })}
-                    media={mediaPrefs}
-                    query={query}
-                    onQuery={changeQuery}
-                    onSubmit={() =>
-                      smartSelected
-                        ? runSmart()
-                        : selected
-                          ? launch(selected)
-                          : webSelected && runWebSearch()
-                    }
-                    onMove={(d) => {
-                      // ↓ in an empty search box steps down into the board.
-                      if (!searching) {
-                        if (d > 0) moveFocus('down')
-                        return
-                      }
-                      setSelIndex(() =>
-                        resultCount ? (selIdx + d + resultCount) % resultCount : 0
-                      )
-                    }}
-                    topMatch={
-                      smartSelected
-                        ? smart?.title
-                        : (selected?.name ?? (webSelected ? web?.short : undefined))
-                    }
-                    inputRef={searchRef}
-                  />
-
-                  <div className="flex min-h-0 flex-1 gap-7 pb-6 pl-10 pr-8">
-                    <main className="scroll-area min-w-0 flex-1 pr-3">
-                      <AnimatePresence initial={false}>
-                        {config && !editing && !searching && whatsNew && !freshInstall && (
-                          <WhatsNewCard
-                            key="whats-new"
-                            notes={whatsNew}
-                            onTry={(q) => {
-                              actions.updateSettings({ seenVersion: version })
-                              changeQuery(q)
-                              searchRef.current?.focus()
-                            }}
-                            onDismiss={() => actions.updateSettings({ seenVersion: version })}
-                          />
+                  onSettings={() => openSettings()}
+                  logoRef={logoRef}
+                  logoHidden={
+                    boot === 'pending' || boot === 'intro' || boot === 'revealing' || previewKey > 0
+                  }
+                  updateReady={update?.later ? update.version : undefined}
+                  onShowUpdate={() => setUpdate((u) => u && { ...u, later: false })}
+                  extra={
+                    <>
+                      <button
+                        className="icon-btn"
+                        title="Controller view: big covers for the couch (any controller button opens it too)"
+                        aria-label="Controller view"
+                        onClick={() => setPadView('other')}
+                      >
+                        <Gamepad2 size={16} strokeWidth={1.8} />
+                      </button>
+                      <button
+                        className={`icon-btn ${dockOpen ? 'icon-btn-on' : ''}`}
+                        title={
+                          dockOpen
+                            ? 'Hide the mini dock'
+                            : 'Show the mini dock (a small bar that floats over other windows)'
+                        }
+                        onClick={() => window.api.toggleDock()}
+                      >
+                        {dockOpen ? (
+                          <PanelBottomClose size={16} strokeWidth={1.8} />
+                        ) : (
+                          <PanelBottom size={16} strokeWidth={1.8} />
                         )}
-                        {config &&
-                          !editing &&
-                          !searching &&
-                          (recent.length > 0 || recentFiles.length > 0) && (
-                            <RecentRow
-                              key="recent"
-                              items={recent}
-                              habits={habits}
-                              files={recentFiles}
-                              launchingId={launchingId}
-                              onLaunch={launch}
-                              onContext={openMenu}
-                              onFileContext={(file, x, y) => setFileMenu({ file, x, y })}
-                            />
-                          )}
-                      </AnimatePresence>
-                      {smart?.top && (
-                        <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />
-                      )}
-                      {config && (
+                      </button>
+                    </>
+                  }
+                  profile={
+                    config && (
+                      <ProfileChip
+                        profiles={config.profiles}
+                        active={config.activeProfile}
+                        workReason={workReason}
+                        onToggleWork={() => setProfileWork(!profile?.workMode)}
+                        onSwitch={switchProfile}
+                        onNew={() => setNewProfileOpen(true)}
+                        onManage={() => openSettings('profiles')}
+                      />
+                    )
+                  }
+                />
+
+                {contentVisible && (
+                  <motion.div
+                    className="flex min-h-0 flex-1 flex-col"
+                    initial={
+                      playedIntro
+                        ? { opacity: 0, scale: 0.965, filter: 'blur(12px)' }
+                        : { opacity: 0 }
+                    }
+                    animate={{
+                      opacity: 1,
+                      scale: 1,
+                      filter: 'blur(0px)',
+                      transitionEnd: { filter: 'none' }
+                    }}
+                    transition={{ duration: playedIntro ? 0.85 : 0.35, ease: [0.2, 0.8, 0.2, 1] }}
+                  >
+                    <Header
+                      name={settings.userName.trim()}
+                      onClockMenu={(x, y) => setClockMenu({ x, y })}
+                      media={mediaPrefs}
+                      query={query}
+                      onQuery={changeQuery}
+                      onSubmit={() =>
+                        smartSelected
+                          ? runSmart()
+                          : selected
+                            ? launch(selected)
+                            : selectedFile
+                              ? openFoundFile(selectedFile)
+                              : webSelected && runWebSearch()
+                      }
+                      onMove={(d) => {
+                        // ↓ in an empty search box steps down into the board.
+                        if (!searching) {
+                          if (d > 0) moveFocus('down')
+                          return
+                        }
+                        setSelIndex(() =>
+                          resultCount ? (selIdx + d + resultCount) % resultCount : 0
+                        )
+                      }}
+                      topMatch={
+                        smartSelected
+                          ? smart?.title
+                          : (selected?.name ??
+                            selectedFile?.name ??
+                            (webSelected ? web?.short : undefined))
+                      }
+                      inputRef={searchRef}
+                    />
+
+                    {config && page && !searching && (
+                      <div className="pl-10 pr-8">
+                        <PageBar
+                          pages={pages}
+                          current={page.id}
+                          editing={editing}
+                          mode={editHalf}
+                          onPick={pickPage}
+                          onMode={setEditHalf}
+                          onChange={actions.setPages}
+                          onDelete={deletePage}
+                          newId={newId}
+                        />
+                      </div>
+                    )}
+
+                    <div className="page-area min-h-0 flex-1 pb-6 pl-10 pr-8">
+                      {config && page && (
                         <TileIconSize.Provider value={TILE_ICON_SIZE[settings.tileSize]}>
                           <FolderPeekProvider onOpenFolder={launch}>
-                            {editing && !searching && (
-                              <ShelfEditor
-                                pieces={shelfPieces}
-                                order={settings.shelfOrder}
-                                onOrder={(shelfOrder) => actions.updateSettings({ shelfOrder })}
-                                onShow={showShelf}
-                              />
-                            )}
                             <StackNames.Provider value={inStack}>
-                              <Board
-                                sections={visible}
-                                editing={editing}
-                                searching={searching}
-                                selectedId={selected?.id}
-                                launchingId={launchingId}
-                                onLaunch={launch}
-                                onContext={openMenu}
-                                onAdd={setAddTo}
-                                onSectionsChange={actions.setSections}
-                                onRemoveItem={removeOrUnstack}
-                                onEditItem={setEditItem}
-                                onNewSection={() => actions.addSection('New section', 'tiles')}
-                                onRename={(id, title) => actions.updateSection(id, { title })}
-                                onLayout={(id, layout) => actions.updateSection(id, { layout })}
-                                onMove={actions.moveSection}
-                                onDelete={(s) =>
-                                  s.items.length ? setDeleteSection(s) : actions.removeSection(s.id)
-                                }
-                                work={
-                                  work && editing
-                                    ? { hidden: isDistraction, onShow: showInWork }
-                                    : undefined
-                                }
-                                gamesBanner={
-                                  !work &&
-                                  (settings.showRecap ||
-                                    settings.showWeekly ||
-                                    settings.showRewind ||
-                                    library.length > 0) && (
-                                    <>
-                                      {settings.shelfOrder.map((id) => (
-                                        <Fragment key={id}>{renderShelf(id)}</Fragment>
-                                      ))}
-                                    </>
-                                  )
-                                }
-                              />
+                              {searching && (
+                                // Search: the matches from every page, in one column.
+                                <div className="page-cols">
+                                  <main className="page-col page-col-wide scroll-area">
+                                    {smart?.top && (
+                                      <SmartRow
+                                        result={smart}
+                                        selected={smartSelected}
+                                        onRun={runSmart}
+                                      />
+                                    )}
+                                    <Board
+                                      sections={visible}
+                                      editing={false}
+                                      searching
+                                      {...boardCallbacks}
+                                    />
+                                    {smart && !smart.top && (
+                                      <SmartRow
+                                        result={smart}
+                                        selected={smartSelected}
+                                        onRun={runSmart}
+                                      />
+                                    )}
+                                    {files.length > 0 && (
+                                      <FilesGroup
+                                        files={files}
+                                        selected={fileIdx}
+                                        now={queryAt}
+                                        onOpen={openFoundFile}
+                                        onContext={(file, x, y) => setFileMenu({ file, x, y })}
+                                        onHover={(i) => setSelIndex(fileStart + i)}
+                                      />
+                                    )}
+                                    {web && (
+                                      <WebSearchRow
+                                        target={web}
+                                        selected={webSelected}
+                                        nothingElse={
+                                          results.length === 0 && !smart && files.length === 0
+                                        }
+                                        onRun={runWebSearch}
+                                      />
+                                    )}
+                                  </main>
+                                </div>
+                              )}
+                              {editing && editHalf === 'layout' ? (
+                                <div className="scroll-area h-full pr-3">
+                                  <LayoutEditor
+                                    pages={pages}
+                                    pageId={page.id}
+                                    info={blockInfo}
+                                    tray={tray}
+                                    webCount={webCount}
+                                    webMax={WEB_PANELS_MAX}
+                                    onChange={actions.setPages}
+                                    onShow={showBlock}
+                                    onAddWeb={() => setWebDialog(true)}
+                                    onNewSection={boardCallbacks.onNewSection}
+                                    newId={newId}
+                                  />
+                                </div>
+                              ) : editing ? (
+                                <Board
+                                  sections={pageSections}
+                                  editing
+                                  searching={false}
+                                  columns={page.columns}
+                                  renderBlock={renderBlockEdit}
+                                  {...boardCallbacks}
+                                />
+                              ) : (
+                                // Kept mounted (only hidden) while searching, so widgets and web panels don't
+                                // start over after every search.
+                                <div
+                                  className="page-cols"
+                                  style={searching ? { display: 'none' } : undefined}
+                                >
+                                  {page.columns.map((col, ci) =>
+                                    // An empty column is only a drop target: edit mode shows it, the page gives
+                                    // its room to the others.
+                                    !col.blocks.length && ci !== firstWide ? null : (
+                                      <div
+                                        key={col.id}
+                                        className={`page-col page-col-${col.width} scroll-area`}
+                                      >
+                                        {ci === firstWide && (
+                                          <AnimatePresence initial={false}>
+                                            {whatsNew && !freshInstall && (
+                                              <WhatsNewCard
+                                                key="whats-new"
+                                                notes={whatsNew}
+                                                onTry={(q) => {
+                                                  actions.updateSettings({ seenVersion: version })
+                                                  changeQuery(q)
+                                                  searchRef.current?.focus()
+                                                }}
+                                                onDismiss={() =>
+                                                  actions.updateSettings({ seenVersion: version })
+                                                }
+                                              />
+                                            )}
+                                          </AnimatePresence>
+                                        )}
+                                        {renderColumn(col)}
+                                        {ci === firstWide && totalItems <= 3 && (
+                                          <p className="-mt-2 mb-8 text-[12.5px] text-ink-faint">
+                                            Tip: press <span className="kbd">+ Add</span> on a
+                                            section to pin apps, games, websites, and folders.
+                                            Right-click any tile to edit it, or use the grid button
+                                            at the top to rearrange.
+                                          </p>
+                                        )}
+                                      </div>
+                                    )
+                                  )}
+                                </div>
+                              )}
                             </StackNames.Provider>
                           </FolderPeekProvider>
                         </TileIconSize.Provider>
                       )}
-                      {smart && !smart.top && (
-                        <SmartRow result={smart} selected={smartSelected} onRun={runSmart} />
-                      )}
-                      {web && (
-                        <WebSearchRow
-                          target={web}
-                          selected={webSelected}
-                          nothingElse={results.length === 0 && !smart}
-                          onRun={runWebSearch}
-                        />
-                      )}
-                      {config && !editing && !searching && totalItems <= 3 && (
-                        <p className="-mt-2 mb-8 text-[12.5px] text-ink-faint">
-                          Tip: press <span className="kbd">+ Add</span> on a section to pin apps,
-                          games, websites, and folders. Right-click any tile to edit it, or use the
-                          grid button at the top to rearrange.
-                        </p>
-                      )}
-                    </main>
-
-                    {(editing || widgetPieces.some((w) => w.shown)) && (
-                      <aside className="scroll-area flex w-[300px] shrink-0 flex-col gap-4">
-                        <WidgetColumn
-                          pieces={widgetPieces}
-                          order={settings.widgetOrder}
-                          sizes={settings.widgetSize}
-                          editing={editing}
-                          render={renderWidget}
-                          onOrder={(widgetOrder) => actions.updateSettings({ widgetOrder })}
-                          onSize={setWidgetSize}
-                          onShow={(id, on) => actions.updateSettings({ [WIDGETS[id].on]: on })}
-                        />
-                      </aside>
-                    )}
-                  </div>
-                </motion.div>
-              )}
-
-              {/* Dark boot screen while the layout loads (matches the opening animation's first frame). */}
-              <AnimatePresence>
-                {boot === 'pending' && (
-                  <motion.div
-                    key="boot"
-                    className="intro-backdrop fixed inset-0 z-[80]"
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.3 }}
-                  />
+                    </div>
+                  </motion.div>
                 )}
-              </AnimatePresence>
 
-              {(boot === 'intro' || boot === 'revealing') && (
-                <Intro
-                  greeting={introGreeting}
-                  targetRef={logoRef}
-                  onReveal={() => {
-                    markIntroPlayed()
-                    setBoot('revealing')
-                  }}
-                  onDone={() => setBoot('ready')}
-                />
-              )}
-              {previewKey > 0 && (
-                <Intro
-                  key={previewKey}
-                  greeting={introGreeting}
-                  targetRef={logoRef}
-                  onReveal={() => {}}
-                  onDone={() => setPreviewKey(0)}
-                />
-              )}
-
-              <AnimatePresence>
-                {openStack && stackOpen && (
-                  <StackPopover
-                    key={openStack.id}
-                    stack={openStack}
-                    anchor={stackOpen.rect}
-                    onLaunch={launch}
-                    onContext={openMenu}
-                    onEdit={setEditItem}
-                    onClose={closeStack}
-                  />
-                )}
-              </AnimatePresence>
-
-              {stackPick && (
-                <ContextMenu
-                  x={stackPick.x}
-                  y={stackPick.y}
-                  onClose={() => setStackPick(null)}
-                  entries={[
-                    ...stackChoices
-                      .filter(
-                        (s) =>
-                          s.id !== stackPick.item.id &&
-                          !s.items?.some((k) => k.id === stackPick.item.id)
-                      )
-                      .map((s) => ({
-                        label: `${s.name} (${s.items?.length ?? 0})`,
-                        icon: Layers,
-                        onSelect: () => putInStack(stackPick.item, s.id)
-                      })),
-                    {
-                      label: 'New stack with this tile',
-                      icon: Plus,
-                      onSelect: () => putInStack(stackPick.item, null)
-                    }
-                  ]}
-                />
-              )}
-
-              {menu && (
-                <ContextMenu
-                  x={menu.x}
-                  y={menu.y}
-                  onClose={() => setMenu(null)}
-                  entries={
-                    foundKey(menu.item.id)
-                      ? [
-                          { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
-                          ...gameMenu(menu.item),
-                          ...pinTargets(menu.item).map((s) => ({
-                            label: `Pin to ${s.title}`,
-                            icon: Pin,
-                            onSelect: () => pinFound(menu.item, s)
-                          }))
-                        ]
-                      : menu.item.kind === 'stack'
-                        ? [
-                            { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
-                            {
-                              label: 'Edit stack…',
-                              icon: Pencil,
-                              onSelect: () => setEditItem(menu.item)
-                            },
-                            {
-                              label: 'Unstack',
-                              icon: Layers,
-                              onSelect: () => unstackWithUndo(menu.item)
-                            },
-                            {
-                              label: 'Remove stack and its tiles',
-                              icon: Trash2,
-                              danger: true,
-                              onSelect: () => removeWithUndo(menu.item)
-                            }
-                          ]
-                        : [
-                            { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
-                            ...gameMenu(menu.item),
-                            {
-                              label: 'Edit…',
-                              icon: Pencil,
-                              onSelect: () => setEditItem(menu.item)
-                            },
-                            ...(inStackNow(menu.item.id)
-                              ? [
-                                  {
-                                    label: 'Move out of stack',
-                                    icon: LogOut,
-                                    onSelect: () => moveOutWithUndo(menu.item)
-                                  }
-                                ]
-                              : [
-                                  {
-                                    label: 'Add to stack…',
-                                    icon: Layers,
-                                    onSelect: () => {
-                                      const { item, x, y } = menu
-                                      setTimeout(() => setStackPick({ item, x, y }), 0)
-                                    }
-                                  }
-                                ]),
-                            {
-                              label: inDock(menu.item.id)
-                                ? 'Remove from the dock'
-                                : 'Keep in the dock',
-                              icon: inDock(menu.item.id) ? PanelBottomClose : PanelBottom,
-                              onSelect: () => toggleInDock(menu.item)
-                            },
-                            {
-                              label: isDistraction(menu.item)
-                                ? 'Show in Work Mode'
-                                : 'Hide in Work Mode',
-                              icon: isDistraction(menu.item) ? Eye : EyeOff,
-                              onSelect: () => setTileWork(menu.item, !isDistraction(menu.item))
-                            },
-                            {
-                              label: 'Show in folder',
-                              icon: FolderSearch,
-                              onSelect: () => window.api.reveal(menu.item.id),
-                              hidden: !isPathTarget(menu.item.target)
-                            },
-                            {
-                              label: 'Remove from Nova',
-                              icon: Trash2,
-                              danger: true,
-                              onSelect: () => removeWithUndo(menu.item)
-                            }
-                          ]
-                  }
-                />
-              )}
-
-              {clockMenu && (
-                <ContextMenu
-                  x={clockMenu.x}
-                  y={clockMenu.y}
-                  onClose={() => setClockMenu(null)}
-                  entries={[
-                    {
-                      label: settings.clockSeconds ? 'Hide seconds' : 'Show seconds',
-                      icon: Timer,
-                      onSelect: () =>
-                        actions.updateSettings({ clockSeconds: !settings.clockSeconds })
-                    },
-                    {
-                      label: clock.hourCycle === 'h23' ? 'Use 12-hour time' : 'Use 24-hour time',
-                      icon: Clock3,
-                      onSelect: () =>
-                        actions.updateSettings({
-                          clockHours: clock.hourCycle === 'h23' ? '12' : '24'
-                        })
-                    },
-                    {
-                      label: 'Clock settings…',
-                      icon: Settings2,
-                      onSelect: () => openSettings('clock')
-                    }
-                  ]}
-                />
-              )}
-
-              {fileMenu && (
-                <ContextMenu
-                  x={fileMenu.x}
-                  y={fileMenu.y}
-                  onClose={() => setFileMenu(null)}
-                  entries={[
-                    {
-                      label: 'Open',
-                      icon: Play,
-                      onSelect: () => void window.api.openFile(fileMenu.file.id)
-                    },
-                    {
-                      label: 'Show in folder',
-                      icon: FolderSearch,
-                      onSelect: () => window.api.revealFile(fileMenu.file.id)
-                    }
-                  ]}
-                />
-              )}
-
-              <CloseAskDialog
-                open={closeAsk}
-                onChoose={answerClose}
-                onCancel={() => setCloseAsk(false)}
-              />
-              <ShortcutSheet
-                open={shortcutsOpen}
-                onClose={() => setShortcutsOpen(false)}
-                settings={settings}
-                info={appInfo}
-                tiles={tiles}
-              />
-
-              {addMounted && (
-                <Suspense fallback={null}>
-                  <AddDialog
-                    section={addSection}
-                    tiles={tiles}
-                    onAdd={(items) => {
-                      if (!addSection || items.length === 0) return
-                      actions.addItems(addSection.id, items)
-                      // Games picked from the Start menu list get their Steam/Epic cover art right away.
-                      if (items.some((i) => i.kind === 'game' && !i.cover)) {
-                        window.api
-                          .scanGames()
-                          .then((library) => actions.attachGameArt(library))
-                          .catch(() => {})
-                      }
-                      show({
-                        message: `Added ${items.length === 1 ? items[0].name : `${items.length} items`} to ${addSection.title}`,
-                        tone: 'success'
-                      })
-                    }}
-                    onUpdateItem={actions.updateItem}
-                    onError={(message) => show({ message, tone: 'error' }, 5000)}
-                    onClose={() => setAddTo(null)}
-                  />
-                </Suspense>
-              )}
-
-              {groupMounted && (
-                <Suspense fallback={null}>
-                  <GroupDialog
-                    item={editItem?.kind === 'group' ? editItem : null}
-                    tiles={tiles}
-                    shortcuts={shortcutScope}
-                    onSave={(id, d) =>
-                      actions.updateItem(id, {
-                        name: d.name,
-                        glyph: d.glyph,
-                        colors: d.colors,
-                        steps: d.steps,
-                        hotkey: d.hotkey
-                      })
-                    }
-                    onClose={() => setEditItem(null)}
-                  />
-                </Suspense>
-              )}
-
-              {editMounted && (
-                <Suspense fallback={null}>
-                  <EditDialog
-                    item={editItem?.kind === 'group' ? null : editItem}
-                    showCover={
-                      !!editItem &&
-                      (editItem.kind === 'game' ||
-                        (editItem.kind !== 'stack' &&
-                          sections.some(
-                            (s) =>
-                              s.layout === 'covers' &&
-                              withChildren(s.items).some((i) => i.id === editItem.id)
-                          )))
-                    }
-                    libraryGame={
-                      editItem
-                        ? library.find((g) => g.key === libraryKeyOf(editItem.target, library))
-                        : undefined
-                    }
-                    shortcuts={shortcutScope}
-                    onSave={actions.updateItem}
-                    onRemove={removeOrUnstack}
-                    onClose={() => setEditItem(null)}
-                    stackTiles={editStackTiles}
-                    onStackTile={stackTileOp}
-                    defaultBrowser={settings.browser}
-                  />
-                </Suspense>
-              )}
-
-              {gameMounted && (
-                <Suspense fallback={null}>
-                  <GamePage
-                    gameKey={gamePage}
-                    library={library}
-                    sections={sections}
-                    events={config?.events ?? []}
-                    meta={config?.games}
-                    launchingId={launchingId}
-                    onLaunch={launch}
-                    onStatus={actions.setGameStatus}
-                    onLeftOff={actions.setLeftOff}
-                    onClose={() => setGamePage(null)}
-                  />
-                </Suspense>
-              )}
-
-              {storyMounted && (
-                <Suspense fallback={null}>
-                  <Rewind period={story} onClose={closeStory} onGame={storyGame} />
-                </Suspense>
-              )}
-
-              <ConfirmDialog
-                open={!!deleteSection}
-                title={`Delete “${deleteSection?.title ?? ''}”?`}
-                message={`This removes the section and its ${deleteSection?.items.length ?? 0} tiles from Nova. Your apps and files aren’t touched.`}
-                confirmLabel="Delete section"
-                onConfirm={() => deleteSection && actions.removeSection(deleteSection.id)}
-                onClose={() => setDeleteSection(null)}
-              />
-
-              {settingsMounted && (
-                <Suspense fallback={null}>
-                  <SettingsDialog
-                    open={settingsOpen}
-                    focus={settingsFocus}
-                    settings={settings}
-                    onChange={actions.updateSettings}
-                    onClose={() => setSettingsOpen(false)}
-                    onPreviewIntro={() => {
-                      setSettingsOpen(false)
-                      // Let the dialog fade first, then play the show.
-                      setTimeout(() => setPreviewKey(Date.now()), 250)
-                    }}
-                    profiles={{
-                      profiles: config?.profiles ?? [],
-                      active: config?.activeProfile ?? '',
-                      onSwitch: switchProfile,
-                      onNew: () => setNewProfileOpen(true),
-                      onUpdate: actions.updateProfile,
-                      onRemove: actions.removeProfile
-                    }}
-                  />
-                </Suspense>
-              )}
-
-              <NewProfileDialog
-                open={newProfileOpen}
-                currentName={profile?.name ?? 'Main'}
-                onCreate={(name, copy) => {
-                  // The save reaches main before the switch (IPC keeps order), so main knows the new profile.
-                  const id = actions.addProfile(name, copy)
-                  setEditing(false)
-                  setQuery('')
-                  actions.switchProfile(id)
-                  show({ message: `Switched to ${name}`, tone: 'success' }, 1600)
-                }}
-                onClose={() => setNewProfileOpen(false)}
-              />
-
-              <Suspense fallback={null}>
+                {/* Dark boot screen while the layout loads (matches the opening animation's first frame). */}
                 <AnimatePresence>
-                  {showWelcome && (
-                    <Welcome
-                      key="welcome"
-                      settings={settings}
-                      onSettings={actions.updateSettings}
-                      onFinish={finishWelcome}
-                      onSkip={() => actions.updateSettings({ welcomed: true })}
+                  {boot === 'pending' && (
+                    <motion.div
+                      key="boot"
+                      className="intro-backdrop fixed inset-0 z-[80]"
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.3 }}
                     />
                   )}
                 </AnimatePresence>
-              </Suspense>
 
-              <UpdateNotice
-                version={update?.version ?? ''}
-                open={
-                  !!update && !update.later && boot === 'ready' && previewKey === 0 && !showWelcome
-                }
-                onRestart={() => window.api.installUpdate()}
-                onLater={() => setUpdate((u) => u && { ...u, later: true })}
-              />
+                {(boot === 'intro' || boot === 'revealing') && (
+                  <Intro
+                    greeting={introGreeting}
+                    targetRef={logoRef}
+                    onReveal={() => {
+                      markIntroPlayed()
+                      setBoot('revealing')
+                    }}
+                    onDone={() => setBoot('ready')}
+                  />
+                )}
+                {previewKey > 0 && (
+                  <Intro
+                    key={previewKey}
+                    greeting={introGreeting}
+                    targetRef={logoRef}
+                    onReveal={() => {}}
+                    onDone={() => setPreviewKey(0)}
+                  />
+                )}
 
-              <Toast toast={toast} onHide={hide} />
-            </div>
-          </ClockContext.Provider>
+                <AnimatePresence>
+                  {openStack && stackOpen && (
+                    <StackPopover
+                      key={openStack.id}
+                      stack={openStack}
+                      anchor={stackOpen.rect}
+                      onLaunch={launch}
+                      onContext={openMenu}
+                      onEdit={setEditItem}
+                      onClose={closeStack}
+                    />
+                  )}
+                </AnimatePresence>
+
+                {stackPick && (
+                  <ContextMenu
+                    x={stackPick.x}
+                    y={stackPick.y}
+                    onClose={() => setStackPick(null)}
+                    entries={[
+                      ...stackChoices
+                        .filter(
+                          (s) =>
+                            s.id !== stackPick.item.id &&
+                            !s.items?.some((k) => k.id === stackPick.item.id)
+                        )
+                        .map((s) => ({
+                          label: `${s.name} (${s.items?.length ?? 0})`,
+                          icon: Layers,
+                          onSelect: () => putInStack(stackPick.item, s.id)
+                        })),
+                      {
+                        label: 'New stack with this tile',
+                        icon: Plus,
+                        onSelect: () => putInStack(stackPick.item, null)
+                      }
+                    ]}
+                  />
+                )}
+
+                {menu && (
+                  <ContextMenu
+                    x={menu.x}
+                    y={menu.y}
+                    onClose={() => setMenu(null)}
+                    entries={
+                      foundKey(menu.item.id)
+                        ? [
+                            { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
+                            ...gameMenu(menu.item),
+                            ...pinTargets(menu.item).map((s) => ({
+                              label: `Pin to ${s.title}`,
+                              icon: Pin,
+                              onSelect: () => pinFound(menu.item, s)
+                            }))
+                          ]
+                        : menu.item.kind === 'stack'
+                          ? [
+                              { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
+                              {
+                                label: 'Edit stack…',
+                                icon: Pencil,
+                                onSelect: () => setEditItem(menu.item)
+                              },
+                              {
+                                label: 'Unstack',
+                                icon: Layers,
+                                onSelect: () => unstackWithUndo(menu.item)
+                              },
+                              {
+                                label: 'Remove stack and its tiles',
+                                icon: Trash2,
+                                danger: true,
+                                onSelect: () => removeWithUndo(menu.item)
+                              }
+                            ]
+                          : [
+                              { label: 'Open', icon: Play, onSelect: () => launch(menu.item) },
+                              ...gameMenu(menu.item),
+                              {
+                                label: 'Edit…',
+                                icon: Pencil,
+                                onSelect: () => setEditItem(menu.item)
+                              },
+                              ...(inStackNow(menu.item.id)
+                                ? [
+                                    {
+                                      label: 'Move out of stack',
+                                      icon: LogOut,
+                                      onSelect: () => moveOutWithUndo(menu.item)
+                                    }
+                                  ]
+                                : [
+                                    {
+                                      label: 'Add to stack…',
+                                      icon: Layers,
+                                      onSelect: () => {
+                                        const { item, x, y } = menu
+                                        setTimeout(() => setStackPick({ item, x, y }), 0)
+                                      }
+                                    }
+                                  ]),
+                              {
+                                label: inDock(menu.item.id)
+                                  ? 'Remove from the dock'
+                                  : 'Keep in the dock',
+                                icon: inDock(menu.item.id) ? PanelBottomClose : PanelBottom,
+                                onSelect: () => toggleInDock(menu.item)
+                              },
+                              {
+                                label: isDistraction(menu.item)
+                                  ? 'Show in Work Mode'
+                                  : 'Hide in Work Mode',
+                                icon: isDistraction(menu.item) ? Eye : EyeOff,
+                                onSelect: () => setTileWork(menu.item, !isDistraction(menu.item))
+                              },
+                              {
+                                label: 'Show in folder',
+                                icon: FolderSearch,
+                                onSelect: () => window.api.reveal(menu.item.id),
+                                hidden: !isPathTarget(menu.item.target)
+                              },
+                              {
+                                label: 'Remove from Nova',
+                                icon: Trash2,
+                                danger: true,
+                                onSelect: () => removeWithUndo(menu.item)
+                              }
+                            ]
+                    }
+                  />
+                )}
+
+                {clockMenu && (
+                  <ContextMenu
+                    x={clockMenu.x}
+                    y={clockMenu.y}
+                    onClose={() => setClockMenu(null)}
+                    entries={[
+                      {
+                        label: settings.clockSeconds ? 'Hide seconds' : 'Show seconds',
+                        icon: Timer,
+                        onSelect: () =>
+                          actions.updateSettings({ clockSeconds: !settings.clockSeconds })
+                      },
+                      {
+                        label: clock.hourCycle === 'h23' ? 'Use 12-hour time' : 'Use 24-hour time',
+                        icon: Clock3,
+                        onSelect: () =>
+                          actions.updateSettings({
+                            clockHours: clock.hourCycle === 'h23' ? '12' : '24'
+                          })
+                      },
+                      {
+                        label: 'Clock settings…',
+                        icon: Settings2,
+                        onSelect: () => openSettings('clock')
+                      }
+                    ]}
+                  />
+                )}
+
+                {fileMenu && (
+                  <ContextMenu
+                    x={fileMenu.x}
+                    y={fileMenu.y}
+                    onClose={() => setFileMenu(null)}
+                    entries={[
+                      {
+                        label: 'Open',
+                        icon: Play,
+                        onSelect: () => void window.api.openFile(fileMenu.file.id)
+                      },
+                      {
+                        label: 'Show in folder',
+                        icon: FolderSearch,
+                        onSelect: () => window.api.revealFile(fileMenu.file.id)
+                      }
+                    ]}
+                  />
+                )}
+
+                <CloseAskDialog
+                  open={closeAsk}
+                  onChoose={answerClose}
+                  onCancel={() => setCloseAsk(false)}
+                />
+                <ShortcutSheet
+                  open={shortcutsOpen}
+                  onClose={() => setShortcutsOpen(false)}
+                  settings={settings}
+                  info={appInfo}
+                  tiles={tiles}
+                />
+
+                {addMounted && (
+                  <Suspense fallback={null}>
+                    <AddDialog
+                      section={addSection}
+                      tiles={tiles}
+                      onAdd={(items) => {
+                        if (!addSection || items.length === 0) return
+                        actions.addItems(addSection.id, items)
+                        // Games picked from the Start menu list get their Steam/Epic cover art right away.
+                        if (items.some((i) => i.kind === 'game' && !i.cover)) {
+                          window.api
+                            .scanGames()
+                            .then((library) => actions.attachGameArt(library))
+                            .catch(() => {})
+                        }
+                        show({
+                          message: `Added ${items.length === 1 ? items[0].name : `${items.length} items`} to ${addSection.title}`,
+                          tone: 'success'
+                        })
+                      }}
+                      onUpdateItem={actions.updateItem}
+                      onError={(message) => show({ message, tone: 'error' }, 5000)}
+                      onClose={() => setAddTo(null)}
+                    />
+                  </Suspense>
+                )}
+
+                {groupMounted && (
+                  <Suspense fallback={null}>
+                    <GroupDialog
+                      item={editItem?.kind === 'group' ? editItem : null}
+                      tiles={tiles}
+                      shortcuts={shortcutScope}
+                      onSave={(id, d) =>
+                        actions.updateItem(id, {
+                          name: d.name,
+                          glyph: d.glyph,
+                          colors: d.colors,
+                          steps: d.steps,
+                          hotkey: d.hotkey
+                        })
+                      }
+                      onClose={() => setEditItem(null)}
+                    />
+                  </Suspense>
+                )}
+
+                {editMounted && (
+                  <Suspense fallback={null}>
+                    <EditDialog
+                      item={editItem?.kind === 'group' ? null : editItem}
+                      showCover={
+                        !!editItem &&
+                        (editItem.kind === 'game' ||
+                          (editItem.kind !== 'stack' &&
+                            sections.some(
+                              (s) =>
+                                s.layout === 'covers' &&
+                                withChildren(s.items).some((i) => i.id === editItem.id)
+                            )))
+                      }
+                      libraryGame={
+                        editItem
+                          ? library.find((g) => g.key === libraryKeyOf(editItem.target, library))
+                          : undefined
+                      }
+                      shortcuts={shortcutScope}
+                      onSave={actions.updateItem}
+                      onRemove={removeOrUnstack}
+                      onClose={() => setEditItem(null)}
+                      stackTiles={editStackTiles}
+                      onStackTile={stackTileOp}
+                      defaultBrowser={settings.browser}
+                    />
+                  </Suspense>
+                )}
+
+                {gameMounted && (
+                  <Suspense fallback={null}>
+                    <GamePage
+                      gameKey={gamePage}
+                      library={library}
+                      sections={sections}
+                      events={config?.events ?? []}
+                      meta={config?.games}
+                      launchingId={launchingId}
+                      onLaunch={launch}
+                      onStatus={actions.setGameStatus}
+                      onLeftOff={actions.setLeftOff}
+                      focus={gameFocus}
+                      onClose={() => {
+                        setGamePage(null)
+                        setGameFocus(null)
+                      }}
+                    />
+                  </Suspense>
+                )}
+
+                {bookMounted && (
+                  <Suspense fallback={null}>
+                    <GamebookDialog target={bookFor} onClose={() => setBookFor(null)} />
+                  </Suspense>
+                )}
+
+                {storyMounted && (
+                  <Suspense fallback={null}>
+                    <Rewind period={story} onClose={closeStory} onGame={storyGame} />
+                  </Suspense>
+                )}
+
+                {padMounted && (
+                  <Suspense fallback={null}>
+                    <ControllerView
+                      open={!!padView}
+                      viaPad={padView === 'pad'}
+                      fake={!!appInfo?.fakePad}
+                      covered={
+                        !!gamePage ||
+                        !!bookFor ||
+                        !!story ||
+                        settingsOpen ||
+                        !!addTo ||
+                        !!editItem ||
+                        shortcutsOpen ||
+                        closeAsk
+                      }
+                      work={work}
+                      sections={shownSections}
+                      library={work ? NO_LIBRARY : library}
+                      running={running}
+                      meta={config?.games}
+                      habits={habits}
+                      onClose={closePad}
+                      onLaunch={launch}
+                      onGamePage={setGamePage}
+                      onStatus={actions.setGameStatus}
+                      onBook={openBook}
+                    />
+                  </Suspense>
+                )}
+
+                <ConfirmDialog
+                  open={!!deleteSection}
+                  title={`Delete “${deleteSection?.title ?? ''}”?`}
+                  message={`This removes the section and its ${deleteSection?.items.length ?? 0} tiles from Nova. Your apps and files aren’t touched.`}
+                  confirmLabel="Delete section"
+                  onConfirm={() => deleteSection && actions.removeSection(deleteSection.id)}
+                  onClose={() => setDeleteSection(null)}
+                />
+
+                <WebPanelDialog
+                  open={webDialog}
+                  onClose={() => setWebDialog(false)}
+                  onAdd={addWebPanel}
+                />
+
+                {settingsMounted && (
+                  <Suspense fallback={null}>
+                    <SettingsDialog
+                      open={settingsOpen}
+                      focus={settingsFocus}
+                      settings={settings}
+                      onChange={actions.updateSettings}
+                      onClose={() => setSettingsOpen(false)}
+                      onPreviewIntro={() => {
+                        setSettingsOpen(false)
+                        // Let the dialog fade first, then play the show.
+                        setTimeout(() => setPreviewKey(Date.now()), 250)
+                      }}
+                      profiles={{
+                        profiles: config?.profiles ?? [],
+                        active: config?.activeProfile ?? '',
+                        onSwitch: switchProfile,
+                        onNew: () => setNewProfileOpen(true),
+                        onUpdate: actions.updateProfile,
+                        onRemove: actions.removeProfile
+                      }}
+                    />
+                  </Suspense>
+                )}
+
+                <NewProfileDialog
+                  open={newProfileOpen}
+                  currentName={profile?.name ?? 'Main'}
+                  onCreate={(name, copy) => {
+                    // The save reaches main before the switch (IPC keeps order), so main knows the new profile.
+                    const id = actions.addProfile(name, copy)
+                    setEditing(false)
+                    setQuery('')
+                    actions.switchProfile(id)
+                    show({ message: `Switched to ${name}`, tone: 'success' }, 1600)
+                  }}
+                  onClose={() => setNewProfileOpen(false)}
+                />
+
+                <Suspense fallback={null}>
+                  <AnimatePresence>
+                    {showWelcome && (
+                      <Welcome
+                        key="welcome"
+                        settings={settings}
+                        onSettings={actions.updateSettings}
+                        onFinish={finishWelcome}
+                        onSkip={() => actions.updateSettings({ welcomed: true })}
+                      />
+                    )}
+                  </AnimatePresence>
+                </Suspense>
+
+                <UpdateNotice
+                  version={update?.version ?? ''}
+                  open={
+                    !!update &&
+                    !update.later &&
+                    boot === 'ready' &&
+                    previewKey === 0 &&
+                    !showWelcome
+                  }
+                  onRestart={() => window.api.installUpdate()}
+                  onLater={() => setUpdate((u) => u && { ...u, later: true })}
+                />
+
+                <Toast toast={toast} onHide={hide} />
+              </div>
+            </ClockContext.Provider>
+          </GamebookContext.Provider>
         </GameStatsContext.Provider>
       </LibraryContext.Provider>
     </RunningIds.Provider>

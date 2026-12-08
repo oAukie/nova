@@ -112,3 +112,16 @@ export function whenShort(ms: number, today: string, hourCycle?: ClockFormat['ho
   if (days < 6) return `${d.toLocaleDateString([], { weekday: 'short' })} ${t}`
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' })
 }
+
+/** "2 h ago", "3 days ago", "Mar 4" (a file's last change, for the Files group). */
+export function changedLabel(at: number, now: number): string {
+  if (!at) return ''
+  const min = Math.max(0, Math.round((now - at) / 60_000))
+  if (min < 1) return 'just now'
+  if (min < 60) return `${min} min ago`
+  const h = Math.round(min / 60)
+  if (h < 24) return `${h} h ago`
+  const d = Math.round(h / 24)
+  if (d < 14) return d === 1 ? 'yesterday' : `${d} days ago`
+  return new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric', year: d > 300 ? 'numeric' : undefined })
+}

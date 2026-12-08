@@ -6,33 +6,42 @@
 // screen (Settings, edit mode, screen time, the shortcut sheet) or its saved settings (a focus preset, Work Mode) is
 // passed to the hub with hubCommand.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, CornerDownLeft, Search, TriangleAlert } from 'lucide-react'
-import type { LaunchItem, LibraryGame, NovaConfig, StartApp } from '@shared/types'
+import { Check, CornerDownLeft, FileText, Search, TriangleAlert } from 'lucide-react'
+import type { FileEntry, LaunchItem, LibraryGame, NovaConfig, StartApp } from '@shared/types'
 import { withDefaults } from '@shared/settings'
 import { activeProfileOf, allItems } from '@shared/profiles'
 import { isDistraction, workModeReason, workSections } from '@shared/workMode'
 import { stackNames } from '@shared/stacks'
 import { webTarget } from '@shared/search'
 import { lookOf } from '@shared/theme'
+import { pagesOf } from '@shared/layout'
 import { filterSections, findOnPc, foundKey } from '../lib/search'
 import { eventConfirmation, reminderNow, smartQuery, type SmartResult } from '../lib/smart'
 import { clockFormat } from '../lib/time'
 import { useTimerState } from '../state/timer'
+import { useFileSearch } from '../state/fileSearch'
+import { bookTargets } from '../lib/library'
+import { useCheckins } from '../state/checkins'
+import { todayNow } from '@shared/checkins'
 import { ItemIcon } from './ItemIcon'
 import { NovaLogo } from './TitleBar'
 import { SmartRow } from './SearchExtras'
 
 const MAX_ITEMS = 7
+/** File search (3.0): a few files under the tiles and apps. */
+const MAX_FILES = 4
 
 type Row =
   | { type: 'item'; item: LaunchItem; where: string }
   | { type: 'smart'; result: SmartResult }
+  | { type: 'file'; file: FileEntry }
   | { type: 'web' }
 
 type Status = { tone: 'ok' | 'error'; text: string } | null
 
 export function QuickBar(): React.JSX.Element {
   const [config, setConfig] = useState<NovaConfig | null>(null)
+  const { checkins } = useCheckins()
   const [query, setQuery] = useState('')
   const [queryAt, setQueryAt] = useState(0)
   const [sel, setSel] = useState(0)
@@ -108,6 +117,7 @@ export function QuickBar(): React.JSX.Element {
   const work = workModeReason(config, timer) !== null
   const clock = clockFormat(settings.clockHours, settings.clockSeconds, windows24h)
   const q = query.trim()
+  const files = useFileSearch(q, !!config && settings.fileSearch)
 
   const rows = useMemo((): Row[] => {
     if (!q || !config) return []
@@ -135,10 +145,15 @@ export function QuickBar(): React.JSX.Element {
       hasScreenTime: settings.showScreenTime,
       hasTimer: true,
       now: queryAt,
-      hourCycle: clock.hourCycle
+      hourCycle: clock.hourCycle,
+      searchShortcuts: settings.searchShortcuts,
+      books: bookTargets(config.sections, library ?? []),
+      habits: checkins.habits,
+      pages: pagesOf(config)
     })
     const out = smart?.top ? [{ type: 'smart', result: smart } as Row, ...items] : items
     if (smart && !smart.top) out.push({ type: 'smart', result: smart })
+    for (const file of files.slice(0, MAX_FILES)) out.push({ type: 'file', file })
     if (webTarget(q, settings.searchEngine)) out.push({ type: 'web' })
     return out
   }, [
@@ -147,9 +162,12 @@ export function QuickBar(): React.JSX.Element {
     work,
     pcApps,
     library,
+    files,
     queryAt,
     settings.showScreenTime,
     settings.searchEngine,
+    settings.searchShortcuts,
+    checkins.habits,
     clock.hourCycle
   ])
 
@@ -205,6 +223,14 @@ export function QuickBar(): React.JSX.Element {
         window.api.toggleDock()
         finish(null)
         break
+      case 'panel':
+        finish(null)
+        window.api.togglePanel()
+        break
+      case 'page':
+        window.api.hubCommand({ type: 'page', id: a.id, name: a.name })
+        finish(null)
+        break
       case 'profile':
         window.api
           .switchProfile(a.id)
@@ -247,9 +273,27 @@ export function QuickBar(): React.JSX.Element {
         window.api.hubCommand(a)
         finish(a.on ? 'Work Mode on' : 'Work Mode off')
         break
+      case 'side':
+        window.api.hubCommand(a)
+        finish(
+          a.on === undefined ? 'Side screen switched' : a.on ? 'Side screen on' : 'Side screen off'
+        )
+        break
       case 'clock-seconds':
         window.api.hubCommand(a)
         finish(a.on ? 'The clock shows seconds' : 'Seconds hidden')
+        break
+      case 'web-shortcut':
+        window.api
+          .searchShortcut(a.query)
+          .then((ok) => (ok ? finish(null) : fail('Couldn’t open that.')))
+          .catch(() => fail('Couldn’t open that.'))
+        break
+      case 'habit':
+        window.api
+          .checkHabit(a.id, todayNow(), true)
+          .then((ok) => (ok ? finish(`${a.name}: done for today`) : fail('Couldn’t mark that.')))
+          .catch(() => fail('Couldn’t mark that.'))
         break
       case 'copy-shot':
         window.api
@@ -279,6 +323,11 @@ export function QuickBar(): React.JSX.Element {
     if (!row) return
     if (row.type === 'item') launch(row.item)
     else if (row.type === 'smart') runSmart(row.result)
+    else if (row.type === 'file')
+      window.api
+        .openFile(row.file.id)
+        .then((ok) => (ok ? finish(null) : fail(`Couldn’t open ${row.file.name}.`)))
+        .catch(() => fail(`Couldn’t open ${row.file.name}.`))
     else runWeb()
   }
 
@@ -344,13 +393,39 @@ export function QuickBar(): React.JSX.Element {
                   </div>
                 ) : (
                   <button
-                    key={row.type === 'item' ? row.item.id : 'web'}
+                    key={
+                      row.type === 'item'
+                        ? row.item.id
+                        : row.type === 'file'
+                          ? `file:${row.file.id}`
+                          : 'web'
+                    }
                     className="quick-row"
                     data-match={i === selIdx}
+                    draggable={row.type === 'file'}
+                    onDragStart={(e) => {
+                      if (row.type !== 'file') return
+                      e.preventDefault()
+                      window.api.dragFile(row.file.id)
+                    }}
                     onMouseMove={() => i !== selIdx && setSel(i)}
                     onClick={() => run(row)}
                   >
-                    {row.type === 'item' ? (
+                    {row.type === 'file' ? (
+                      <>
+                        <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-lg bg-white/[0.05]">
+                          {row.file.icon ? (
+                            <img src={row.file.icon} alt="" className="h-5 w-5" draggable={false} />
+                          ) : (
+                            <FileText size={15} className="text-ink-dim" />
+                          )}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink">
+                          {row.file.name}
+                        </span>
+                        <span className="quick-where">{row.file.where ?? 'File'}</span>
+                      </>
+                    ) : row.type === 'item' ? (
                       <>
                         <ItemIcon item={row.item} size={30} />
                         <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink">

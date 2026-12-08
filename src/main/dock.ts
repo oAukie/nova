@@ -12,7 +12,7 @@ import { allItems } from '@shared/profiles'
 import { getConfig, paths, saveConfig } from './store'
 import { broadcast, getWindow, isNovaSender, registerWindow, senderRole } from './windows'
 import { getFullscreen, onFullscreenChange, setDockWatching, type Fullscreen } from './activity'
-import { refreshTrayMenu, setTrayExtras, showWindow } from './behavior'
+import { addTrayExtras, refreshTrayMenu, showWindow } from './behavior'
 import { log } from './log'
 import icon from '../../resources/icon.png?asset'
 
@@ -284,7 +284,7 @@ export function initDock(main: BrowserWindow): void {
     if (isNovaSender(e.sender)) showWindow()
   })
 
-  setTrayExtras(() => [{ label: 'Mini dock', type: 'checkbox', checked: wanted, click: () => toggleDock() }])
+  addTrayExtras(() => [{ label: 'Mini dock', type: 'checkbox', checked: wanted, click: () => toggleDock() }])
   applyDockSettings(withDefaults(getConfig().settings))
   if (state.open) setWanted(true)
 }

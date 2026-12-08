@@ -374,11 +374,11 @@ function GamesStep({
   return (
     <>
       <div className="flex items-start justify-between gap-4">
-        <StepTitle title="Your games, with their covers" sub="Installed Steam and Epic games. They go in Games." />
+        <StepTitle title="Your games, with their covers" sub="Installed Steam, Epic, Xbox app and Riot games. They go in Games." />
         {!!games?.length && <SearchBox value={query} onChange={setQuery} placeholder={`Search ${games.length} games…`} />}
       </div>
       {!games ? (
-        <Loading text="Reading your Steam and Epic libraries…" />
+        <Loading text="Reading your game libraries…" />
       ) : games.length === 0 ? (
         <div className="grid flex-1 place-items-center px-10 text-center text-[13.5px] text-ink-faint">
           No Steam or Epic games found on this PC. You can add games from any launcher later with + Add in the Games

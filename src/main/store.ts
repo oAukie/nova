@@ -26,6 +26,7 @@ import { EVENT_HEADS_UP, EVENTS_MAX, onceAt } from '@shared/events'
 import { allItems, MAIN_PROFILE, tidyProfiles } from '@shared/profiles'
 import { STACK_MAX } from '@shared/stacks'
 import { cleanLaunchOptions, withLaunchOptions } from '@shared/launch'
+import { cleanPages } from '@shared/layout'
 import { log } from './log'
 
 export const paths = {
@@ -58,7 +59,7 @@ function defaultConfig(): NovaConfig {
     colors
   })
   return {
-    version: 2,
+    version: 3,
     settings: {},
     profiles: [{ id: MAIN_PROFILE, name: 'Main' }],
     activeProfile: MAIN_PROFILE,
@@ -238,7 +239,9 @@ function normalizeProfiles(raw: unknown): ProfileMeta[] {
       ...(typeof p.look === 'string' && /^[\w:.-]{1,80}$/.test(p.look) ? { look: p.look } : {}),
       ...(p.workMode === true ? { workMode: true } : {}),
       ...(schedule ? { schedule } : {}),
-      sections: normalizeSections(p.sections)
+      sections: normalizeSections(p.sections),
+      // Cleaned in normalizeConfig, once the active profile's sections are known (shared/layout.ts cleanPages).
+      ...(p.pages !== undefined ? { pages: p.pages } : {})
     })
   }
   return out.slice(0, 12)
@@ -290,11 +293,18 @@ export function normalizeConfig(raw: unknown): NovaConfig {
       : profiles[0].id
   const events = normalizeEvents(obj.events)
   const games = normalizeGames(obj.games)
+  const sections = normalizeSections(obj.sections)
+  const settings = cleanSettings(obj.settings)
+  // 3.0: every profile's pages, made valid against its own sections (a 2.x file gets its old layout as page 1).
+  const withPages = tidyProfiles(profiles, active).map((p) => ({
+    ...p,
+    pages: cleanPages(p.pages, p.id === active ? sections : (p.sections ?? []), settings)
+  }))
   return {
-    version: 2,
-    sections: normalizeSections(obj.sections),
-    settings: cleanSettings(obj.settings),
-    profiles: tidyProfiles(profiles, active),
+    version: 3,
+    sections,
+    settings,
+    profiles: withPages,
     activeProfile: active,
     ...(events.length ? { events } : {}),
     ...(Object.keys(games).length ? { games } : {})
@@ -306,13 +316,17 @@ export async function loadConfig(): Promise<NovaConfig> {
   try {
     const text = await fs.readFile(paths.config, 'utf8')
     const raw = JSON.parse(text) as { version?: number }
-    if (raw?.version !== 2) {
-      // First start of Nova 2: keep the old file once, in case anyone goes back to Nova 1.x.
-      const backup = join(paths.root, 'config.v1-backup.json')
+    if (raw?.version !== 3) {
+      // First start of a new major version: keep the old file once (flag wx), in case anyone goes back.
+      // Nova 2.x files → config.v2-backup.json (3.0 pages); older ones → config.v1-backup.json (2.0 profiles).
+      const name = raw?.version === 2 ? 'config.v2-backup.json' : 'config.v1-backup.json'
+      const backup = join(paths.root, name)
       await fs.writeFile(backup, text, { encoding: 'utf8', flag: 'wx' }).catch(() => {})
-      log('config: upgrading from version', raw?.version, '(kept a copy as config.v1-backup.json)')
+      log('config: upgrading from version', raw?.version, `(kept a copy as ${name})`)
     }
     current = normalizeConfig(raw)
+    // Write the upgraded file at once, so the next start doesn't upgrade (and log) it again.
+    if (raw?.version !== 3) await saveConfig(current)
     log(
       'config loaded',
       paths.config,

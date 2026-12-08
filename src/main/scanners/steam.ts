@@ -10,6 +10,7 @@ import { promisify } from 'util'
 import type { GameDownloads, GameStats, LibraryGame } from '@shared/types'
 import { steamDownloadState } from '@shared/games'
 import { paths } from '../store'
+import { DEMO, demoPlaytime } from '../demo'
 
 const execFileP = promisify(execFile)
 
@@ -220,6 +221,7 @@ let statsCache: { at: number; data: GameStats } | null = null
  * the newest. Cached for a minute. Steam writes this file as you play, sometimes only when a game closes.
  */
 export async function steamPlaytime(): Promise<GameStats> {
+  if (DEMO) return demoPlaytime()
   if (statsCache && Date.now() - statsCache.at < 60_000) return statsCache.data
   const data: GameStats = {}
   const root = await steamRoot()

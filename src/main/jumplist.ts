@@ -13,6 +13,7 @@ import { launchItem } from './launcher'
 import { reportLaunched } from './hotkeys'
 import { habitsNow } from './habits'
 import { toggleQuick } from './quick'
+import { togglePanel } from './panel'
 import { toggleDock } from './dock'
 import { DRY_LAUNCH } from './dev'
 import { log } from './log'
@@ -104,6 +105,10 @@ export function handleArgs(argv: string[]): boolean {
   }
   if (argv.includes('--quick')) {
     toggleQuick(true)
+    return true
+  }
+  if (argv.includes('--panel')) {
+    togglePanel(true)
     return true
   }
   if (argv.includes('--dock')) {

@@ -140,6 +140,15 @@ async function openTarget(target: string, item: LaunchItem): Promise<LaunchResul
   return { ok: true }
 }
 
+/**
+ * A web address that isn't a tile (a search shortcut, 3.0): opened the way websites open (Settings → Behavior's
+ * browser, else Windows' default). http(s) only; dev test mode only logs it.
+ */
+export function openWebAddress(url: string, name: string): Promise<LaunchResult> {
+  if (!webUrl(url)) return Promise.resolve({ ok: false, error: 'That isn’t a web address.' })
+  return openTarget(url, { id: 'web-address', kind: 'web', name, target: url })
+}
+
 export async function launchItem(item: LaunchItem): Promise<LaunchResult> {
   const r = await openItem(item)
   // 2.5: when in the week you open it (Jump back in favors the usual ones).

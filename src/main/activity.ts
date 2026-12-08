@@ -16,17 +16,21 @@ import { join, win32 as path } from 'path'
 import { randomUUID } from 'crypto'
 import type {
   ActivitySummary,
+  ActivityTimeline,
   GameSession,
   LaunchItem,
   LibraryGame,
+  PanelGame,
   ScreenTimeApp,
   SessionRecap,
   StartApp,
   UnlockNotice
 } from '@shared/types'
-import { gameKey, libraryKeyOf } from '@shared/games'
+import { gameKey, libraryKeyOf, NOT_A_GAME } from '@shared/games'
 import { withDefaults } from '@shared/settings'
 import { allItems } from '@shared/profiles'
+import { pagesOf, placedKeys } from '@shared/layout'
+import { addTimelineSpan, timelineHours } from '@shared/timeline'
 import { getConfig, paths } from './store'
 import { scanStartApps } from './scanners/apps'
 import { scanGames } from './scanners/games'
@@ -39,7 +43,9 @@ import { archiveHistory, clearHistory, initHistory } from './history'
 import { clearHabits, noteGameSession } from './habits'
 import { RECENT_DAYS } from '@shared/history'
 import { showNotification } from './notify'
-import { FAST_EVENTS, QUIET } from './dev'
+import { FAST_EVENTS, NEVER_AWAY, QUIET } from './dev'
+import { DEMO, demoPlaying } from './demo'
+import { bookKeysNow } from './gamebook'
 import helperScript from '../../resources/running-helper.ps1?asset&asarUnpack'
 
 const FAST_MS = 3000
@@ -58,6 +64,8 @@ const KEEP_SESSIONS = 200
 /** Recap cards are offered for sessions that ended this recently. */
 const RECAP_DAYS = 3
 const SAVE_EVERY_MS = 60_000
+/** Day timeline (3.0): no input for this long and no game or full-screen window in front = away, not counted. */
+const IDLE_S = 300
 const PUSH_EVERY_MS = 60_000
 /** While Nova is on screen and a Steam game runs: look for new achievements this often (2.5). */
 const UNLOCK_CHECK_MS = 30_000
@@ -138,14 +146,16 @@ function buildTrackables(apps: StartApp[], games: LibraryGame[], items: LaunchIt
 
   for (const g of games) {
     const m = g.installDir ? folderMatcher(g.installDir) : null
+    // A tool from a game library (a wallpaper app, a runtime) counts like any other program, not as a game.
+    const isGame = !NOT_A_GAME.test(g.name)
     if (m)
       out.push({
         key: `game:${g.key}`,
         name: g.name,
         cover: g.cover,
         icon: g.icon,
-        isGame: true,
-        gameKey: g.key,
+        isGame,
+        ...(isGame ? { gameKey: g.key } : {}),
         match: m
       })
   }
@@ -200,6 +210,11 @@ interface DayData {
   apps: Record<string, number>
   /** Finished focus rounds and their minutes (2.5, for the weekly recap / Rewind). */
   focus?: { n: number; m: number }
+  /**
+   * Day timeline (3.0): for each hour 0–23, seconds per program in front (a tile/app key, 'nova', or 'other').
+   * Only the 14 recent days keep it; the long-term history never does.
+   */
+  hours?: Record<string, number>[]
 }
 
 interface ActivityFile {
@@ -256,6 +271,25 @@ export function setDockWatching(on: boolean): void {
   if (dockWatching === on) return
   dockWatching = on
   refresh?.()
+}
+
+/** The in-game panel (3.0) is open: look every 3 s, and say when the game being played changes. */
+let panelWatching = false
+let pickGame: () => PanelGame | null = () => null
+const gameHooks = new Set<() => void>()
+
+export function setPanelWatching(on: boolean): void {
+  if (panelWatching === on) return
+  panelWatching = on
+  refresh?.()
+}
+
+/** What's being played right now (the panel's header): null when nothing Nova knows is running. */
+export const currentGame = (): PanelGame | null => (DEMO ? demoPlaying() : pickGame())
+
+export function onCurrentGameChange(cb: () => void): () => void {
+  gameHooks.add(cb)
+  return () => gameHooks.delete(cb)
 }
 
 /** The profile that was in use before a game switched to the gaming profile (null when no game switch is active). */
@@ -382,13 +416,39 @@ function summary(): ActivitySummary {
     },
     week: { days, apps: toApps(weekApps) },
     sessions: data.sessions.slice(0, 20),
-    playing: Object.entries(data.open).map(([key, o]) => ({ key, name: o.name, start: o.start }))
+    playing: Object.entries(data.open).map(([key, o]) => ({ key, name: o.name, start: o.start })),
+    ...(timelineOn() ? { timeline: timeline(now) } : {})
   }
+}
+
+/** Today's and yesterday's hours for the Day timeline widget, with the names of what's in them. */
+function timeline(now: number): ActivityTimeline {
+  const today = timelineHours(data.days[localDate(now)]?.hours)
+  const yesterday = timelineHours(data.days[daysBack(now, 1)]?.hours)
+  const names: ActivityTimeline['names'] = {}
+  for (const h of [...today, ...yesterday])
+    for (const key of Object.keys(h)) {
+      const n = data.names[key]
+      if (n && !names[key]) names[key] = n
+    }
+  return { hour: new Date(now).getHours(), today, yesterday, names }
+}
+
+/** The Day timeline widget is switched on and placed on one of the profiles' pages (cached per config). */
+let timelineCache: { config: object; on: boolean } | null = null
+function timelineOn(): boolean {
+  const c = getConfig()
+  if (timelineCache?.config === c) return timelineCache.on
+  const on =
+    !!withDefaults(c.settings).showTimeline &&
+    c.profiles.some((p) => placedKeys(pagesOf(c, p.id)).has('w:timeline'))
+  timelineCache = { config: c, on }
+  return on
 }
 
 function trackingOn(): boolean {
   const s = withDefaults(getConfig().settings)
-  return s.showScreenTime || s.showRecap || s.gameLimitMin > 0 || autoSwitchOn()
+  return s.showScreenTime || s.showRecap || s.gameLimitMin > 0 || autoSwitchOn() || timelineOn()
 }
 
 /** Seconds of games on `date` (from the screen time counts). */
@@ -435,10 +495,108 @@ export function initActivity(): void {
   let listsLoaded = false
   /** The app lists are read and a process list has been matched against them: only then can a game "close". */
   let matched = false
+  /** Day timeline: the program in front (F lines) and what it counts as. '' = nothing (the desktop, unknown). */
+  let foreground = ''
+  let front: { key: string; track: Trackable | null } = { key: '', track: null }
+  let locked = false
+  const novaExe = process.execPath.toLowerCase()
+  /** When each running program showed up (0 = it was already running when Nova started looking). */
+  const firstSeen = new Map<string, number>()
+  let firstLook = true
+  let gameSignature = ''
+  const noteRunning = (): void => {
+    if (!trackables.length) return // the lists aren't read yet: nothing can be matched
+    const now = Date.now()
+    const keys = new Set(running.map((t) => t.key))
+    for (const k of [...firstSeen.keys()]) if (!keys.has(k)) firstSeen.delete(k)
+    for (const t of running) if (!firstSeen.has(t.key)) firstSeen.set(t.key, firstLook ? 0 : now)
+    firstLook = false
+  }
+  /** Tell the panel when what's being played changes (only while it's open: picking reads every tile). */
+  const noteGame = (): void => {
+    if (!panelWatching || !gameHooks.size) return
+    const g = pickGame()
+    const sig = g ? `${g.bookKey}|${g.since ?? ''}` : ''
+    if (sig === gameSignature) return
+    gameSignature = sig
+    for (const h of gameHooks) h()
+  }
+  pickGame = () => {
+    const now = Date.now()
+    const today = data.days[localDate(now)]?.apps ?? {}
+    const items = allItems(getConfig())
+    const fromTrack = (t: Trackable | undefined): Pick<PanelGame, 'since' | 'todaySec'> => {
+      if (!t) return {}
+      const open = t.gameKey ? data.open[t.gameKey] : undefined
+      const since = open?.start ?? firstSeen.get(t.key)
+      const sec = today[t.key] ?? 0
+      return { ...(since ? { since } : {}), ...(sec >= 60 ? { todaySec: Math.round(sec) } : {}) }
+    }
+    const found: { game: PanelGame; front: boolean }[] = []
+    for (const t of running) {
+      if (!t.isGame) continue
+      let bookKey = t.gameKey
+      if (!bookKey) {
+        // A pinned game that's just an exe (exe:<path>): its notebook is the tile's.
+        const exe = t.key.slice(4)
+        const tile = items.find((i) => i.kind === 'game' && lower(path.normalize(i.target)) === exe)
+        if (!tile) continue
+        bookKey = `tile:${tile.id}`
+      }
+      found.push({
+        game: {
+          bookKey,
+          ...(t.gameKey ? { libraryKey: t.gameKey } : {}),
+          name: t.name,
+          ...(t.icon ? { icon: t.icon } : {}),
+          ...(t.cover ? { cover: t.cover } : {}),
+          ...fromTrack(t)
+        },
+        front: front.track?.key === t.key
+      })
+    }
+    if (!found.length) {
+      // No game: a pinned program you keep a notebook or dailies for (a game Nova doesn't know as one).
+      const keys = bookKeysNow()
+      for (const i of items) {
+        if (!keys.has(`tile:${i.id}`)) continue
+        const m = matcherFor(i, apps, games)
+        const hits = m ? paths.filter((p) => m([p])) : []
+        if (!hits.length) continue
+        const t = running.find((x) => x.match(hits))
+        found.push({
+          game: {
+            bookKey: `tile:${i.id}`,
+            name: i.name,
+            ...(i.icon ? { icon: i.icon } : {}),
+            ...(i.cover ? { cover: i.cover } : {}),
+            ...fromTrack(t)
+          },
+          front: !!foreground && hits.includes(foreground)
+        })
+      }
+    }
+    // The one in front, else the newest.
+    found.sort((a, b) => Number(b.front) - Number(a.front) || (b.game.since ?? 0) - (a.game.since ?? 0))
+    return found[0]?.game ?? null
+  }
+  const pickFront = (): void => {
+    if (!foreground) front = { key: '', track: null }
+    else if (foreground === novaExe) front = { key: 'nova', track: null }
+    else {
+      const one = [foreground]
+      // A game's own exe can also be a Start menu app: the game wins.
+      const t = trackables.find((x) => x.isGame && x.match(one)) ?? trackables.find((x) => x.match(one))
+      front = { key: t?.key ?? 'other', track: t ?? null }
+    }
+  }
 
   const rebuild = (): void => {
     trackables = buildTrackables([...apps.values()], [...games.values()], allItems(getConfig()))
     running = paths.length ? trackables.filter((t) => t.match(paths)) : []
+    pickFront()
+    noteRunning()
+    noteGame()
   }
 
   const sendDots = (): void => {
@@ -509,6 +667,19 @@ export function initActivity(): void {
       dirty = true
       if (s.gameLimitMin > 0) checkGameLimit(now, s.gameLimitMin)
     }
+    // Day timeline (3.0): the program in front, by hour. Away time (idle 5 min with no game or full-screen window
+    // in front, or the screen locked) isn't counted.
+    if (front.key && !locked && elapsed > 0 && elapsed <= MAX_GAP_MS && timelineOn()) {
+      const away =
+        !NEVER_AWAY && powerMonitor.getSystemIdleTime() >= IDLE_S && !front.track?.isGame && !fs.on
+      if (!away) {
+        addTimelineSpan(now - elapsed, now, front.key, (date) => (data.days[date] ??= { tracked: 0, apps: {} }), localDate)
+        const t = front.track
+        if (t)
+          data.names[t.key] = { name: t.name, icon: t.icon, cover: t.cover, ...(t.isGame ? { isGame: true } : {}) }
+        dirty = true
+      }
+    }
     if (s.showRecap || autoSwitchOn()) {
       let ended = false
       for (const g of running) {
@@ -532,9 +703,15 @@ export function initActivity(): void {
       paths = line.slice(2).split('|').filter(Boolean)
       running = trackables.filter((t) => t.match(paths))
       if (trackables.length) matched = true
+      noteRunning()
       sendDots()
+      noteGame()
     } else if (line.startsWith('W ')) {
       windowed = line.slice(2).split('|').filter(Boolean)
+    } else if (line.startsWith('F ')) {
+      foreground = line.slice(2).trim()
+      pickFront()
+      noteGame()
     } else if (line.startsWith('T ')) {
       // "T 0", or "T 1 x,y|x,y" (the centres of monitors with a full-screen window on top)
       const monitors = [...line.slice(4).matchAll(/(-?\d+),(-?\d+)/g)].map((m) => ({
@@ -557,7 +734,8 @@ export function initActivity(): void {
   )
 
   const desired = (): number => {
-    if (dotsWanted() || dockWatching) return FAST_MS
+    if (DEMO) return 0 // screenshot mode: only the made-up week in activity.json, nothing real is tracked
+    if (dotsWanted() || dockWatching || panelWatching) return FAST_MS
     if (trackingOn()) return SLOW_MS
     return 0
   }
@@ -583,6 +761,7 @@ export function initActivity(): void {
     proc = p
     interval = ms
     lastTick = 0
+    firstLook = true
     let buf = ''
     p.stdout.setEncoding('utf8')
     p.stdout.on('data', (chunk: string) => {
@@ -623,6 +802,7 @@ export function initActivity(): void {
   }
 
   refresh = () => {
+    if (!panelWatching) gameSignature = ''
     rebuild()
     sendDots()
     autoProfile()
@@ -721,6 +901,12 @@ export function initActivity(): void {
 
   powerMonitor.on('suspend', () => {
     lastTick = 0 // the time asleep is never counted
+  })
+  powerMonitor.on('lock-screen', () => {
+    locked = true
+  })
+  powerMonitor.on('unlock-screen', () => {
+    locked = false
   })
   // A new day: yesterday goes into the long-term history, and days past KEEP_DAYS leave this file.
   let lastDate = localDate(Date.now())

@@ -81,8 +81,47 @@ async function addEvent(raw: unknown): Promise<boolean> {
   return !!added
 }
 
+/**
+ * An event edited on a page that doesn't own the config (the side screen, 3.0): replaces the one with its id, else
+ * is added. The config save checks it like any other.
+ */
+async function saveEvent(raw: unknown): Promise<boolean> {
+  if (!raw || typeof raw !== 'object') return false
+  const id = (raw as { id?: unknown }).id
+  if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id)) return false
+  const list = events()
+  const at = list.findIndex((e) => e.id === id)
+  if (at < 0 && list.length >= EVENTS_MAX) return false
+  const next =
+    at >= 0
+      ? list.map((e, i) => (i === at ? ({ ...(raw as object), id } as typeof e) : e))
+      : [...list, { ...(raw as object), id }]
+  const saving = saveConfig({ ...getConfig(), events: next })
+  broadcast('config:changed', getConfig())
+  await saving
+  return events().some((e) => e.id === id)
+}
+
+async function removeEvent(id: unknown): Promise<boolean> {
+  if (typeof id !== 'string') return false
+  const list = events()
+  if (!list.some((e) => e.id === id)) return false
+  const saving = saveConfig({ ...getConfig(), events: list.filter((e) => e.id !== id) })
+  broadcast('config:changed', getConfig())
+  await saving
+  return true
+}
+
 export function initEvents(): void {
-  ipcMain.handle('events:add', (e, event: unknown) => (isNovaSender(e.sender) ? addEvent(event) : false))
+  ipcMain.handle('events:add', (e, event: unknown) =>
+    isNovaSender(e.sender) ? addEvent(event) : false
+  )
+  ipcMain.handle('events:save', (e, event: unknown) =>
+    isNovaSender(e.sender) ? saveEvent(event) : false
+  )
+  ipcMain.handle('events:remove', (e, id: unknown) =>
+    isNovaSender(e.sender) ? removeEvent(id) : false
+  )
   lastCheck = Date.now()
   pruneFinished(lastCheck)
   planEvents()

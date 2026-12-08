@@ -12,6 +12,7 @@ import { scanXbox } from './xbox'
 import { scanRiot } from './riot'
 import { scanStartApps } from './apps'
 import { FAKE_GAME_DIR } from '../dev'
+import { DEMO, demoLibrary } from '../demo'
 import { paths } from '../store'
 import { broadcast } from '../windows'
 import { log } from '../log'
@@ -32,6 +33,7 @@ const SCANNERS: [string, () => Promise<LibraryGame[]>][] = [
 ]
 
 async function scanAll(): Promise<LibraryGame[]> {
+  if (DEMO) return demoLibrary() // screenshot mode: made-up games only, no launcher is read
   const started = Date.now()
   const results = await Promise.allSettled(SCANNERS.map(([, scan]) => scan()))
   const games: LibraryGame[] = []

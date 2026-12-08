@@ -22,7 +22,9 @@ import type {
   CaptureSource,
   ProfileMeta,
   ProfileSchedule,
+  Page,
   Settings,
+  SideDisplay,
   Theme,
   UpdateStatus
 } from '@shared/types'
@@ -32,12 +34,14 @@ import {
   GAME_LIMITS,
   HOTKEY_CHOICES,
   QUICK_HOTKEY_CHOICES,
+  PANEL_HOTKEY_CHOICES,
   TINT_RANGE,
   type FullSettings
 } from '@shared/settings'
 import { DEFAULT_SCHEDULE, scheduleLabel } from '@shared/schedule'
 import { useDockOpen } from '../state/dock'
 import { Modal } from './Modal'
+import { SearchShortcutsEditor } from './SearchShortcuts'
 import { DayChips } from './DayChips'
 import { GameStorage } from './Storage'
 import { ACCENTS, iconUrl } from '../lib/visuals'
@@ -447,6 +451,83 @@ function DockSection({
   )
 }
 
+/** 3.0: one page of the active profile on another monitor (src/main/side.ts). */
+function SideSection({
+  settings,
+  change,
+  pages
+}: {
+  settings: FullSettings
+  change: (patch: Partial<Settings>) => void
+  pages: Page[]
+}): React.JSX.Element {
+  const [displays, setDisplays] = useState<SideDisplay[] | null>(null)
+  useEffect(() => {
+    window.api
+      .sideDisplays()
+      .then(setDisplays)
+      .catch(() => setDisplays([]))
+  }, [])
+  const missing =
+    !!settings.sideDisplay && !!displays && !displays.some((d) => d.id === settings.sideDisplay)
+  return (
+    <Section title="Side screen" id="settings-side">
+      <Row
+        label="Side screen"
+        hint="One of your pages, full size on another monitor, like a dashboard: tiles open from there and widgets stay live. Rearranging still happens here. ✕ or Alt+F4 on it turns it off; the tray and searching “side screen” turn it back on."
+      >
+        <Switch
+          label="Show a page on another monitor"
+          on={settings.sideScreen}
+          onChange={(sideScreen) => change({ sideScreen })}
+        />
+      </Row>
+      <Row
+        label="Monitor"
+        hint={
+          displays && displays.length < 2
+            ? 'Only one monitor is connected right now. The side screen waits for another one.'
+            : 'If that monitor is unplugged or turned off, the side screen comes back with it.'
+        }
+      >
+        <select
+          className="input w-[220px]"
+          aria-label="Monitor for the side screen"
+          value={settings.sideDisplay}
+          onChange={(e) => change({ sideDisplay: e.target.value })}
+        >
+          <option value="">Another monitor (automatic)</option>
+          {(displays ?? []).map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.label} · {d.width}×{d.height}
+              {d.primary ? ' (main)' : ''}
+            </option>
+          ))}
+          {missing && <option value={settings.sideDisplay}>A monitor that isn’t connected</option>}
+        </select>
+      </Row>
+      <Row
+        label="Page"
+        hint="A page of the profile you’re using (another profile shows its first page)."
+      >
+        <select
+          className="input w-[220px]"
+          aria-label="Page for the side screen"
+          value={pages.some((p) => p.id === settings.sidePage) ? settings.sidePage : ''}
+          onChange={(e) => change({ sidePage: e.target.value })}
+        >
+          <option value="">First page</option>
+          {pages.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </Row>
+    </Section>
+  )
+}
+
 function Row({
   label,
   hint,
@@ -682,7 +763,10 @@ function DataSection({
         />
       </Row>
       {settings.autoBackup && snapshots.length > 0 && (
-        <Row label="Go back to" hint="Restores the layout, settings and notes from that day. Today’s state is saved first.">
+        <Row
+          label="Go back to"
+          hint="Restores the layout, settings and notes from that day. Today’s state is saved first."
+        >
           <div className="flex gap-2">
             <select
               className="input h-8 w-[170px] py-0"
@@ -692,7 +776,10 @@ function DataSection({
             >
               {snapshots.map((b) => (
                 <option key={b.file} value={b.file}>
-                  {new Date(b.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                  {new Date(b.at).toLocaleString(undefined, {
+                    dateStyle: 'medium',
+                    timeStyle: 'short'
+                  })}
                 </option>
               ))}
             </select>
@@ -914,6 +1001,7 @@ export function SettingsDialog({
       'hotkey' in patch ||
       'quickHotkey' in patch ||
       'shotHotkey' in patch ||
+      'panelHotkey' in patch ||
       'startAtLogin' in patch ||
       'closeToTray' in patch
     )
@@ -927,7 +1015,8 @@ export function SettingsDialog({
         'Checking…'
       ) : info.shotHotkeyOk ? (
         <span className="flex items-center gap-1 text-accent-2">
-          <Check size={12} /> Active. Copies your newest screenshot, ready to paste (search “copy last screenshot” works too).
+          <Check size={12} /> Active. Copies your newest screenshot, ready to paste (search “copy
+          last screenshot” works too).
         </span>
       ) : (
         <span className="flex items-center gap-1 text-[#ff8a94]">
@@ -952,6 +1041,25 @@ export function SettingsDialog({
       )
     ) : (
       'A small search bar over any app: open things, do math, set reminders.'
+    )
+
+  const panelStatus =
+    info && settings.panelHotkey ? (
+      info.panelHotkey !== settings.panelHotkey ? (
+        'Checking…'
+      ) : info.panelHotkeyOk ? (
+        <span className="flex items-center gap-1 text-accent-2">
+          <Check size={12} /> Active. A side panel with your notes, dailies, timer and music slides
+          in over your game. Works over windowed and borderless games (a game in exclusive full
+          screen can’t show it).
+        </span>
+      ) : (
+        <span className="flex items-center gap-1 text-[#ff8a94]">
+          <AlertCircle size={12} /> Another app already uses this shortcut. Pick a different one.
+        </span>
+      )
+    ) : (
+      'A side panel over your game: where you left off, dailies, notebook, timer and music. Search “game panel” opens it too.'
     )
 
   const hotkeyStatus =
@@ -1004,13 +1112,15 @@ export function SettingsDialog({
           <div>
             <div className="text-[13.5px] text-ink">Theme</div>
             <div className="mb-2.5 mt-0.5 text-[12px] leading-snug text-ink-faint">
-              A theme sets the accent, background and darkness below. Change any of them after picking one.
+              A theme sets the accent, background and darkness below. Change any of them after
+              picking one.
             </div>
             {profileTheme && (
               <div className="mb-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-white/[0.04] px-3 py-2 text-[12px] leading-snug text-ink-dim">
                 <span className="flex-1">
                   While {profileTheme.profile} is in use, Nova shows its own theme,{' '}
-                  <span className="text-ink">{profileTheme.theme}</span>. The settings here are Nova’s usual look.
+                  <span className="text-ink">{profileTheme.theme}</span>. The settings here are
+                  Nova’s usual look.
                 </span>
                 <button
                   className="text-accent hover:underline"
@@ -1024,7 +1134,11 @@ export function SettingsDialog({
           </div>
           <Row
             label="Accent color"
-            hint={settings.accent === 'custom' ? 'Your own two colors: click them to change.' : undefined}
+            hint={
+              settings.accent === 'custom'
+                ? 'Your own two colors: click them to change.'
+                : undefined
+            }
           >
             <AccentPicker settings={settings} onChange={change} />
           </Row>
@@ -1311,6 +1425,36 @@ export function SettingsDialog({
             />
           </Row>
           <Row
+            label="Day timeline"
+            hint="Hour by hour, which program was in front. While this widget is on a page, Nova notes the program in front (time away isn’t counted) and keeps 14 days on this PC. Off = nothing is noted."
+          >
+            <Switch
+              label="Show the day timeline"
+              on={settings.showTimeline}
+              onChange={(showTimeline) => change({ showTimeline })}
+            />
+          </Row>
+          <Row
+            label="Habits"
+            hint="Tick off a few daily habits and keep streaks going. Each habit can remind you at a time (off unless you set one)."
+          >
+            <Switch
+              label="Show habits"
+              on={settings.showHabits}
+              onChange={(showHabits) => change({ showHabits })}
+            />
+          </Row>
+          <Row
+            label="Dailies"
+            hint="Games with daily or weekly tasks still to do, the soonest reset first."
+          >
+            <Switch
+              label="Show dailies"
+              on={settings.showDailies}
+              onChange={(showDailies) => change({ showDailies })}
+            />
+          </Row>
+          <Row
             label="Game-time reminder"
             hint={
               settings.gameLimitMin
@@ -1330,6 +1474,16 @@ export function SettingsDialog({
                 </option>
               ))}
             </select>
+          </Row>
+          <Row
+            label="Dailies reminder"
+            hint="A Windows notification an hour before a game’s daily reset, while some of its dailies aren’t ticked. Set dailies on a game’s page, or right-click a program → Notebook & dailies."
+          >
+            <Switch
+              label="Dailies reminder"
+              on={settings.dailiesAlert}
+              onChange={(dailiesAlert) => change({ dailiesAlert })}
+            />
           </Row>
           <Row
             label="Session recap"
@@ -1406,7 +1560,10 @@ export function SettingsDialog({
                 <option
                   key={c.value}
                   value={c.value}
-                  disabled={!!c.value && [settings.hotkey, settings.quickHotkey, settings.dockHotkey].includes(c.value)}
+                  disabled={
+                    !!c.value &&
+                    [settings.hotkey, settings.quickHotkey, settings.dockHotkey].includes(c.value)
+                  }
                 >
                   {c.label}
                 </option>
@@ -1455,7 +1612,12 @@ export function SettingsDialog({
                 <option
                   key={c.value}
                   value={c.value}
-                  disabled={!!c.value && [settings.quickHotkey, settings.dockHotkey, settings.shotHotkey].includes(c.value)}
+                  disabled={
+                    !!c.value &&
+                    [settings.quickHotkey, settings.dockHotkey, settings.shotHotkey].includes(
+                      c.value
+                    )
+                  }
                 >
                   {c.label}
                 </option>
@@ -1473,12 +1635,40 @@ export function SettingsDialog({
                 <option
                   key={c.value}
                   value={c.value}
-                  disabled={!!c.value && [settings.hotkey, settings.dockHotkey, settings.shotHotkey].includes(c.value)}
+                  disabled={
+                    !!c.value &&
+                    [settings.hotkey, settings.dockHotkey, settings.shotHotkey].includes(c.value)
+                  }
                 >
                   {c.label}
                 </option>
               ))}
             </select>
+          </Row>
+          <Row label="In-game panel" hint={panelStatus}>
+            <select
+              className="input w-[200px]"
+              aria-label="Shortcut for the in-game panel"
+              value={settings.panelHotkey}
+              onChange={(e) => change({ panelHotkey: e.target.value })}
+            >
+              {PANEL_HOTKEY_CHOICES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </Row>
+          <Row
+            label="Controller"
+            id="controller"
+            hint="Press any button on a controller while Nova is the active window and the controller view opens: big covers you can browse from the couch. Nova only reads the controller while it’s in front. Search “controller” or the gamepad button in the title bar opens it too."
+          >
+            <Switch
+              label="Open the controller view when I press a button"
+              on={settings.padOpens}
+              onChange={(padOpens) => change({ padOpens })}
+            />
           </Row>
           <Row
             label="Web search"
@@ -1492,6 +1682,29 @@ export function SettingsDialog({
                 { value: 'bing', label: 'Bing' },
                 { value: 'duckduckgo', label: 'DuckDuckGo' }
               ]}
+            />
+          </Row>
+          <div className="flex flex-col gap-2">
+            <div>
+              <div className="text-[13.5px] text-ink">Search shortcuts</div>
+              <div className="mt-0.5 text-[12px] leading-snug text-ink-faint">
+                Type a key, a space and what you want, like “yt lofi”, and Enter searches that site.
+                Works in the hub and quick search.
+              </div>
+            </div>
+            <SearchShortcutsEditor
+              list={settings.searchShortcuts}
+              onChange={(searchShortcuts) => change({ searchShortcuts })}
+            />
+          </div>
+          <Row
+            label="Search files on this PC"
+            hint="Shows matching files from your user folders under the search results, using Windows’ own search index. Nothing is sent anywhere."
+          >
+            <Switch
+              label="Search files on this PC"
+              on={settings.fileSearch}
+              onChange={(fileSearch) => change({ fileSearch })}
             />
           </Row>
           <Row
@@ -1522,6 +1735,12 @@ export function SettingsDialog({
         </Section>
 
         <DockSection settings={settings} change={change} />
+
+        <SideSection
+          settings={settings}
+          change={change}
+          pages={profiles.profiles.find((p) => p.id === profiles.active)?.pages ?? []}
+        />
 
         <UpdatesSection
           auto={settings.autoUpdate}

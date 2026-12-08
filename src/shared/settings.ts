@@ -1,5 +1,6 @@
 // Settings defaults and validation, shared by the main process (behavior) and the renderer (looks).
 import type { Settings, ShelfId, Theme, WidgetId, WidgetSize } from './types'
+import { DEFAULT_SEARCH_SHORTCUTS, cleanSearchShortcuts } from './searchKeys'
 
 export type FullSettings = Required<Settings>
 
@@ -59,16 +60,29 @@ export const DEFAULT_SETTINGS: FullSettings = {
   weekSeen: '',
   rewindSeen: '',
   shotHotkey: '',
+  panelHotkey: 'Control+Alt+G',
   widgetOrder: ['stats', 'timer', 'events', 'screenTime', 'captures', 'notes'],
   widgetSize: {},
   shelfOrder: ['period', 'recap', 'spotlight', 'upNext', 'almost'],
   accentCustom: ['#8b97ff', '#5fe3d6'],
   themes: [],
   accentFollow: false,
-  browser: ''
+  browser: '',
+  searchShortcuts: DEFAULT_SEARCH_SHORTCUTS,
+  fileSearch: true,
+  dailiesAlert: false,
+  showTimeline: false,
+  showHabits: false,
+  showDailies: false,
+  padOpens: true,
+  sideScreen: false,
+  sideDisplay: '',
+  sidePage: ''
 }
 
-export const WIDGET_IDS: WidgetId[] = ['stats', 'timer', 'events', 'screenTime', 'captures', 'notes']
+/** The 2.x widgets: the only ones the old widgetOrder setting (read for the v3 migration) can hold. */
+export const LEGACY_WIDGET_IDS: WidgetId[] = ['stats', 'timer', 'events', 'screenTime', 'captures', 'notes']
+export const WIDGET_IDS: WidgetId[] = [...LEGACY_WIDGET_IDS, 'timeline', 'habits', 'dailies']
 export const SHELF_IDS: ShelfId[] = ['period', 'recap', 'spotlight', 'upNext', 'almost']
 const WIDGET_SIZES: WidgetSize[] = ['s', 'm', 'l']
 
@@ -118,6 +132,14 @@ export const SHOT_HOTKEY_CHOICES: { label: string; value: string }[] = [
   { label: 'Ctrl + Alt + C', value: 'Control+Alt+C' },
   { label: 'Ctrl + Alt + P', value: 'Control+Alt+P' },
   { label: 'Alt + Shift + C', value: 'Alt+Shift+C' }
+]
+
+/** Shortcuts offered for the in-game panel (3.0). '' = off. */
+export const PANEL_HOTKEY_CHOICES: { label: string; value: string }[] = [
+  { label: 'Off', value: '' },
+  { label: 'Ctrl + Alt + G', value: 'Control+Alt+G' },
+  { label: 'Ctrl + Alt + J', value: 'Control+Alt+J' },
+  { label: 'Alt + Shift + G', value: 'Alt+Shift+G' }
 ]
 
 /** Game-time reminder choices, in minutes (0 = off). */
@@ -276,7 +298,14 @@ export function cleanSettings(raw: unknown): Settings {
     'closeAsked',
     'showWeekly',
     'showRewind',
-    'accentFollow'
+    'accentFollow',
+    'fileSearch',
+    'dailiesAlert',
+    'showTimeline',
+    'showHabits',
+    'showDailies',
+    'padOpens',
+    'sideScreen'
   ] as const) {
     if (typeof s[key] === 'boolean') out[key] = s[key] as boolean
   }
@@ -314,6 +343,10 @@ export function cleanSettings(raw: unknown): Settings {
   if (typeof s.rewindSeen === 'string' && /^(\d{4}-\d{2})?$/.test(s.rewindSeen)) out.rewindSeen = s.rewindSeen
   if (typeof s.shotHotkey === 'string' && SHOT_HOTKEY_CHOICES.some((c) => c.value === s.shotHotkey))
     out.shotHotkey = s.shotHotkey
+  if (typeof s.panelHotkey === 'string' && PANEL_HOTKEY_CHOICES.some((c) => c.value === s.panelHotkey))
+    out.panelHotkey = s.panelHotkey
+  if (typeof s.sideDisplay === 'string' && /^\d{0,20}$/.test(s.sideDisplay)) out.sideDisplay = s.sideDisplay
+  if (typeof s.sidePage === 'string' && /^[\w-]{0,64}$/.test(s.sidePage)) out.sidePage = s.sidePage
   if (typeof s.backupFolder === 'string' && (s.backupFolder === '' || ABS_PATH.test(s.backupFolder)))
     out.backupFolder = s.backupFolder
   if (typeof s.browser === 'string' && (s.browser === '' || /^[a-z0-9-]{1,40}$/.test(s.browser)))
@@ -327,11 +360,13 @@ export function cleanSettings(raw: unknown): Settings {
           max
         )
       : undefined
+  const searchShortcuts = cleanSearchShortcuts(s.searchShortcuts)
+  if (searchShortcuts) out.searchShortcuts = searchShortcuts
   const dockItems = ids(s.dockItems, 16)
   if (dockItems) out.dockItems = dockItems
   const captureOff = ids(s.captureOff, 32)
   if (captureOff) out.captureOff = captureOff
-  if (s.widgetOrder !== undefined) out.widgetOrder = cleanOrder(s.widgetOrder, WIDGET_IDS)
+  if (s.widgetOrder !== undefined) out.widgetOrder = cleanOrder(s.widgetOrder, LEGACY_WIDGET_IDS)
   if (s.shelfOrder !== undefined) out.shelfOrder = cleanOrder(s.shelfOrder, SHELF_IDS)
   if (s.widgetSize && typeof s.widgetSize === 'object') {
     const sizes: Partial<Record<WidgetId, WidgetSize>> = {}

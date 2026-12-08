@@ -6,7 +6,7 @@ import { cleanHotkey, type FullSettings } from '@shared/settings'
 export interface ShortcutScope {
   /** Every tile (all profiles): a shortcut belongs to one tile only. */
   tiles: LaunchItem[]
-  /** Nova's own shortcuts (hub, Quick bar, dock), which always win. */
+  /** Nova's own shortcuts (hub, Quick bar, dock, copy screenshot, in-game panel), which always win. */
   reserved: { key: string; label: string }[]
 }
 
@@ -15,7 +15,8 @@ export function reservedShortcuts(s: FullSettings): ShortcutScope['reserved'] {
     { key: s.hotkey, label: 'Nova’s own shortcut' },
     { key: s.quickHotkey, label: 'the Quick search shortcut' },
     { key: s.dockHotkey, label: 'the mini dock shortcut' },
-    { key: s.shotHotkey, label: 'the copy-screenshot shortcut' }
+    { key: s.shotHotkey, label: 'the copy-screenshot shortcut' },
+    { key: s.panelHotkey, label: 'the in-game panel shortcut' }
   ].filter((r) => !!r.key)
 }
 

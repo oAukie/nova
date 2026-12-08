@@ -144,6 +144,20 @@ export interface Settings {
   showScreenTime?: boolean
   /** Screenshots & clips widget. */
   showCaptures?: boolean
+  /** 3.0 widgets: Day timeline (also turns on the hour-by-hour tracking while it's placed), Habits, Dailies. */
+  showTimeline?: boolean
+  showHabits?: boolean
+  showDailies?: boolean
+  /** 3.0: pressing a controller button while Nova is the active window opens the controller view. */
+  padOpens?: boolean
+  /**
+   * 3.0 side screen: one page of the active profile shown full-size on another monitor (its own window, display and
+   * launching only). sideDisplay = Electron display id ('' = the first monitor that isn't the main one); sidePage =
+   * page id ('' = the profile's first page).
+   */
+  sideScreen?: boolean
+  sideDisplay?: string
+  sidePage?: string
   /** Capture folders Nova found by itself but the user switched off (source ids, see CaptureSource). */
   captureOff?: string[]
   /** Extra capture folders the user added (absolute paths). */
@@ -193,8 +207,11 @@ export interface Settings {
   rewindSeen?: string
   /** Global shortcut that copies the newest screenshot (Electron accelerator); '' = off. See SHOT_HOTKEY_CHOICES. */
   shotHotkey?: string
+  /** 3.0: global shortcut for the in-game panel (a side panel over the game); '' = off. See PANEL_HOTKEY_CHOICES. */
+  panelHotkey?: string
   /** Widget edit mode (2.6): the side column's order, each widget's size, and the order of the games shelves.
-   *  Hiding still uses the show* switches above. */
+   *  Hiding still uses the show* switches above. Since 3.0 only read once, to build a profile's first page
+   *  (shared/layout.ts defaultPages); the layout itself is ProfileMeta.pages. */
   widgetOrder?: WidgetId[]
   widgetSize?: Partial<Record<WidgetId, WidgetSize>>
   shelfOrder?: ShelfId[]
@@ -205,6 +222,78 @@ export interface Settings {
   accentFollow?: boolean
   /** Websites open in this browser (an id from listBrowsers(), 2.6); '' = Windows' default browser. */
   browser?: string
+  /** Search shortcuts (3.0): "yt lofi" searches that site. Unset = the starter set (shared/searchKeys.ts). */
+  searchShortcuts?: SearchShortcut[]
+  /** Search files on this PC (3.0): Windows' own search index, read-only, your user folder only. */
+  fileSearch?: boolean
+  /** Dailies (3.0): a Windows notification an hour before a game's daily reset while some are left. Off by default. */
+  dailiesAlert?: boolean
+}
+
+/**
+ * When a game's dailies and weeklies reset (3.0). Times are 'HH:MM' in local time, or UTC when utc is set (many
+ * games reset at a fixed UTC hour). The weekly reset is on weekDay (0 = Sunday … 6 = Saturday) at weekTime.
+ */
+export interface ResetRule {
+  dayTime: string
+  weekDay: number
+  weekTime: string
+  utc: boolean
+}
+
+/** One thing to do every day or every week; done while doneAt is after the last reset. */
+export interface DailyItem {
+  id: string
+  text: string
+  every: 'day' | 'week'
+  doneAt?: number
+}
+
+export interface Dailies {
+  rule: ResetRule
+  items: DailyItem[]
+}
+
+/** A game's notebook and dailies (3.0). */
+export interface GamebookEntry {
+  notes: string
+  notesAt?: number
+  dailies?: Dailies
+}
+
+/**
+ * gamebook.json (3.0), owned by main. Keys are library keys ("steam:730") or "tile:<id>" for a pinned program that
+ * isn't a library game (a standalone Roblox, say).
+ */
+export interface Gamebook {
+  version: 1
+  games: Record<string, GamebookEntry>
+}
+
+/** A habit (3.0 habit tracker): the days it's meant for (0 = Sunday), an optional glyph and reminder time. */
+export interface Habit {
+  id: string
+  name: string
+  days: number[]
+  glyph?: string
+  /** 'HH:MM': a Windows notification then, if it isn't done yet that day. */
+  remindAt?: string
+}
+
+/** checkins.json (3.0), owned by main: the habits and the local dates each was done (newest first). */
+export interface Checkins {
+  version: 1
+  habits: Habit[]
+  done: Record<string, string[]>
+  /** The day each habit's reminder last went off (once a day). */
+  reminded?: Record<string, string>
+}
+
+/** A search shortcut (3.0): key "yt", name "YouTube", url with %s where the search goes. */
+export interface SearchShortcut {
+  key: string
+  name: string
+  url: string
 }
 
 /** An installed browser (Windows' registered list, src/main/browsers.ts). */
@@ -237,10 +326,43 @@ export type ThemeExport = { ok: true; name: string } | { ok: false; error?: stri
 export type ThemeImport = { ok: true; theme: Theme } | { ok: false; error?: string }
 
 /** The side column's widgets (2.6). */
-export type WidgetId = 'stats' | 'timer' | 'events' | 'screenTime' | 'captures' | 'notes'
+export type WidgetId =
+  | 'stats'
+  | 'timer'
+  | 'events'
+  | 'screenTime'
+  | 'captures'
+  | 'notes'
+  /** 3.0: the day timeline, habit tracker and dailies widgets (not placed until the user adds them). */
+  | 'timeline'
+  | 'habits'
+  | 'dailies'
 /** The shelves above the first games section (2.6): week/Rewind cards, session recap, spotlight, Up next, Almost 100%. */
 export type ShelfId = 'period' | 'recap' | 'spotlight' | 'upNext' | 'almost'
 export type WidgetSize = 's' | 'm' | 'l'
+
+/**
+ * 3.0 layout (shared/layout.ts): each profile has pages; a page has 1–3 columns; a column is a list of blocks.
+ * Every section of the profile is placed exactly once; a widget, shelf or "Jump back in" at most once per profile.
+ */
+export type ColumnWidth = 'wide' | 'narrow'
+export type Block =
+  | { type: 'section'; id: string }
+  | { type: 'widget'; id: WidgetId; size?: WidgetSize }
+  | { type: 'shelf'; id: ShelfId }
+  | { type: 'recent' }
+  /** A website live inside the board (3.0 web panels). */
+  | { type: 'web'; id: string; url: string; name: string; size?: WidgetSize }
+export interface Column {
+  id: string
+  width: ColumnWidth
+  blocks: Block[]
+}
+export interface Page {
+  id: string
+  name: string
+  columns: Column[]
+}
 
 /**
  * When a game event happens: once (local 'YYYY-MM-DDTHH:MM', or 'YYYY-MM-DDTHH:MM:SS' for timers), or every week on
@@ -277,6 +399,16 @@ export type HubCommand =
   | { type: 'clock-seconds'; on: boolean }
   | { type: 'recap'; period: RecapAsk }
   | { type: 'copy-shot' }
+  /** 3.0: open a game's notebook or dailies in the hub. */
+  | { type: 'notebook'; key: string; name: string; part: 'notebook' | 'dailies' }
+  /** 3.0: the controller view. */
+  | { type: 'controller' }
+  /** 3.0: a game's page in the hub (from the side screen). */
+  | { type: 'game'; key: string }
+  /** 3.0: turn the side screen on / off (no on = switch it). */
+  | { type: 'side'; on?: boolean }
+  /** 3.0: show one of the active profile's pages in the hub. */
+  | { type: 'page'; id: string; name: string }
 
 /**
  * Which recap to open (2.5): a week counted back from this one (0 = this week so far), a month (no month = last
@@ -296,6 +428,8 @@ export interface FileEntry {
   at: number
   /** Windows' icon for it, as a data: URL. */
   icon?: string
+  /** File search (3.0): the folder it's in, shortened ("Documents › Taxes"). */
+  where?: string
 }
 
 /** One automatic backup in Nova's backups folder. */
@@ -317,6 +451,8 @@ export interface ProfileMeta {
   look?: string
   /** This profile's sections. Only stored for INACTIVE profiles: the active one's are NovaConfig.sections. */
   sections?: Section[]
+  /** 3.0: this profile's pages (every profile, the active one too). Missing = built from the old layout. */
+  pages?: Page[]
   /** Work Mode: hide games and other distractions while this profile is in use. */
   workMode?: boolean
   /** Switch to this profile during a weekly time window (src/main/schedule.ts). */
@@ -391,12 +527,21 @@ export interface AppInfo {
   /** 2.5: the copy-last-screenshot shortcut as asked for ('' if none), and false when another app uses it. */
   shotHotkey: string
   shotHotkeyOk: boolean
+  /** 3.0: the in-game panel's shortcut as asked for ('' if none), and false when another app uses it. */
+  panelHotkey: string
+  panelHotkeyOk: boolean
   /** Tile shortcuts that couldn't be registered (another app, or another Nova shortcut, uses them). */
   tileHotkeysTaken: string[]
+  /** Dev only (NOVA_FAST_EVENTS): web panels sleep after seconds instead of minutes. */
+  fastEvents?: boolean
+  /** Dev only (NOVA_FAKE_PAD): the controller view takes pretend button presses (window.__novaPad) instead of a
+   *  real controller, which is then never read. */
+  fakePad?: boolean
 }
 
 export interface NovaConfig {
-  version: 2
+  /** 3 since Nova 3.0 (pages); 2 = profiles (2.0); 1 = a single layout. */
+  version: 3
   /** The ACTIVE profile's layout. Kept at the top level so most code (and older Nova versions) just reads it. */
   sections: Section[]
   settings: Settings
@@ -485,6 +630,27 @@ export interface GameDetail {
   uninstall: 'launcher' | 'windows' | null
 }
 
+/** The in-game panel (3.0): the game you're playing right now, as far as Nova can tell. */
+export interface PanelGame {
+  /** Notebook & dailies key: the library key, else tile:<id> for a pinned game that isn't in a library. */
+  bookKey: string
+  /** The library key (where you left off, achievements, screenshots, art); none for a pinned exe game. */
+  libraryKey?: string
+  name: string
+  icon?: string
+  cover?: string
+  /** When this play session started (epoch ms); unknown when Nova only just started looking. */
+  since?: number
+  /** Seconds of it today (screen time counts), when Nova counts them. */
+  todaySec?: number
+}
+
+export interface PanelState {
+  game: PanelGame | null
+  /** When main worked it out (epoch ms): "for 42 min" counts from here, so render stays pure. */
+  at: number
+}
+
 export interface AchievementList extends AchievementInfo {
   list: { name: string; desc?: string; at: number; hidden?: boolean }[]
 }
@@ -552,6 +718,20 @@ export interface ActivitySummary {
   sessions: GameSession[]
   /** Games running right now. */
   playing: { key: string; name: string; start: number }[]
+  /** The Day timeline widget's data (3.0), only while it's switched on and placed on a page. */
+  timeline?: ActivityTimeline
+}
+
+/**
+ * Day timeline (3.0): for each hour 0–23 of today and yesterday, whole seconds per program in front. Keys are screen
+ * time keys (names in `names`), 'nova' (Nova itself) or 'other' (a program without a tile or Start menu entry).
+ */
+export interface ActivityTimeline {
+  /** The hour it is now (0–23, local), so the page can mark it without reading the clock while drawing. */
+  hour: number
+  today: Record<string, number>[]
+  yesterday: Record<string, number>[]
+  names: Record<string, { name: string; icon?: string; cover?: string; isGame?: boolean }>
 }
 
 /** The session recap card: the newest game session not dismissed yet, and what was captured during it. */
@@ -719,6 +899,10 @@ export interface NovaBackup {
   exportedAt: string
   config: NovaConfig
   notes: NotesData | null
+  /** 3.0: game notebooks and dailies (missing in older backups). */
+  gamebook?: Gamebook | null
+  /** 3.0: habits and their check-ins (missing in older backups). */
+  checkins?: Checkins | null
   files: Record<string, string>
 }
 
@@ -758,6 +942,8 @@ export interface NovaApi {
   launchFound(kind: 'app' | 'game', key: string): Promise<LaunchResult>
   /** Opens the query as a site, or searches the web for it with the chosen engine. */
   webSearch(query: string): Promise<boolean>
+  /** A search shortcut ("yt lofi", 3.0): main matches the text against its own settings and opens the site. */
+  searchShortcut(query: string): Promise<boolean>
   reveal(itemId: string): Promise<void>
   scanApps(force?: boolean): Promise<StartApp[]>
   /** Installed Steam + Epic games with cover art copied into the icons folder. */
@@ -867,6 +1053,26 @@ export interface NovaApi {
   /** Opens Steam's own uninstall dialog, or Windows' Installed apps page for other launchers. Deletes nothing. */
   uninstallGame(key: string): Promise<boolean>
 
+  /** Game notebooks and dailies (3.0). Main owns them; every window gets 'gamebook:changed' with the new entry. */
+  getGamebook(): Promise<Gamebook>
+  /** Saves a game's notebook text (≤ 20,000 characters). */
+  setGameNotes(key: string, text: string): Promise<void>
+  /** Replaces a game's dailies (rule + items); null removes them. Main cleans what it gets. */
+  setDailies(key: string, dailies: Dailies | null): Promise<void>
+  /** Ticks a daily on (done now) or off. */
+  tickDaily(key: string, id: string, done: boolean): Promise<void>
+  onGamebookChanged(callback: (key: string, entry: GamebookEntry | null) => void): () => void
+
+  /** Habit tracker (3.0). Main owns checkins.json; every window gets 'checkins:changed' with all of it. */
+  getCheckins(): Promise<Checkins>
+  /** Replaces the habit list (add / edit / remove / reorder); main cleans it. */
+  setHabits(habits: Habit[]): Promise<void>
+  /** Done / not done on a local date (today or up to 60 days back). false = refused. */
+  checkHabit(id: string, date: string, done: boolean): Promise<boolean>
+  onCheckinsChanged(callback: (checkins: Checkins) => void): () => void
+  /** A web panel's "Open in browser" (http(s) only; opens the way websites open). */
+  openWebPanel(url: string): Promise<boolean>
+
   /** Something was added outside the Notes widget (smart search "todo …" / "note …"); the widget applies it. */
   onNotesChanged(callback: (change: NotesChange) => void): () => void
   addTodo(text: string): Promise<void>
@@ -889,6 +1095,24 @@ export interface NovaApi {
   quickFit(height: number): void
   /** Quick bar page only: the bar was just shown (start fresh, focus the box). Returns an unsubscribe. */
   onQuickShown(callback: () => void): () => void
+  /** 3.0 in-game panel: open it, or put it away when it's open. */
+  togglePanel(): void
+  /** Panel page only: put the panel away (Esc, ✕). */
+  panelHide(): void
+  /** Panel page only: the game being played (null = none) for the panel's header. */
+  getPanelState(): Promise<PanelState | null>
+  /** Panel page only: the panel was just shown / what's being played changed. Returns an unsubscribe. */
+  onPanelState(callback: (state: PanelState, shown: boolean) => void): () => void
+  /** Where you left off, saved by main (the panel has no config of its own to save). */
+  saveLeftOff(key: string, text: string | null): Promise<boolean>
+  /** 3.0 side screen: the monitors it can go on (Settings). */
+  sideDisplays(): Promise<SideDisplay[]>
+  /** Settings a page that doesn't own the config may change (the side screen's focus timer): main saves them. */
+  patchSettings(patch: Partial<Settings>): Promise<boolean>
+  /** A game event saved from a page that doesn't own the config (the side screen): added, or replaced by id. */
+  saveEventMain(event: GameEvent): Promise<boolean>
+  /** Removes a game event by id (side screen). */
+  removeEventMain(id: string): Promise<boolean>
   /** Ask the hub to do something (main shows the hub and passes it on). */
   hubCommand(command: HubCommand): void
   /** Hub page only: commands from the Quick bar or a jump list entry. Returns an unsubscribe. */
@@ -921,6 +1145,8 @@ export interface NovaApi {
   peekFolder(itemId: string): Promise<FileEntry[] | null>
   /** Files opened lately (Windows' Recent list), newest first. */
   recentFiles(): Promise<FileEntry[]>
+  /** File search (3.0): up to 8 files whose names match, from Windows' search index. null = off or unavailable. */
+  searchFiles(text: string): Promise<FileEntry[] | null>
   openFile(id: string): Promise<boolean>
   revealFile(id: string): void
   /** Start dragging the file out of Nova (into another app). Call from a dragstart handler. */
@@ -935,4 +1161,13 @@ export interface NovaApi {
   chooseSnapshot(file: string): Promise<BackupSummary | null>
   /** Pick the folder for the extra full backup copy. */
   pickBackupFolder(): Promise<string | null>
+}
+
+/** A monitor the side screen can use (3.0). */
+export interface SideDisplay {
+  id: string
+  label: string
+  width: number
+  height: number
+  primary: boolean
 }

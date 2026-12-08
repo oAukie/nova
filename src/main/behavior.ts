@@ -24,10 +24,11 @@ import { setMediaSource } from './media'
 import { setQuitReason } from './health'
 import { timerRunning } from './timer'
 import { quickHotkeyState } from './quick'
+import { panelHotkeyState, togglePanel } from './panel'
 import { shotHotkeyState } from './captures'
 import { tileHotkeysTaken } from './hotkeys'
 import { isNovaSender } from './windows'
-import { QUIET } from './dev'
+import { FAKE_PAD, FAST_EVENTS, QUIET } from './dev'
 import { log } from './log'
 import trayIcon from '../../resources/tray.png?asset'
 
@@ -73,12 +74,13 @@ function quitForReal(): void {
   app.quit()
 }
 
-/** Extra tray entries other modules add (the mini dock's toggle). */
-let trayExtras: () => MenuItemConstructorOptions[] = () => []
+/** Extra tray entries other modules add (the mini dock's and the side screen's switches). */
+const trayExtraFns: (() => MenuItemConstructorOptions[])[] = []
+const trayExtras = (): MenuItemConstructorOptions[] => trayExtraFns.flatMap((fn) => fn())
 let traySignature = ''
 
-export function setTrayExtras(fn: () => MenuItemConstructorOptions[]): void {
-  trayExtras = fn
+export function addTrayExtras(fn: () => MenuItemConstructorOptions[]): void {
+  trayExtraFns.push(fn)
   refreshTrayMenu()
 }
 
@@ -113,6 +115,7 @@ export function refreshTrayMenu(): void {
       { label: 'Open Nova', click: showWindow },
       ...profiles,
       ...extras,
+      { label: 'In-game panel', click: () => togglePanel(true) },
       { type: 'separator' },
       { label: 'Quit Nova', click: quitForReal }
     ])
@@ -297,9 +300,12 @@ export async function appInfo(): Promise<AppInfo> {
     hotkeyOk,
     ...quickHotkeyState(),
     ...shotHotkeyState(),
+    ...panelHotkeyState(),
     tileHotkeysTaken: tileHotkeysTaken(),
     loginItem: app.isPackaged ? app.getLoginItemSettings().openAtLogin : null,
     dataPath: paths.root,
-    windows24h: await windows24h()
+    windows24h: await windows24h(),
+    ...(FAST_EVENTS ? { fastEvents: true } : {}),
+    ...(FAKE_PAD ? { fakePad: true } : {})
   }
 }

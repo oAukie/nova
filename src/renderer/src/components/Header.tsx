@@ -45,7 +45,7 @@ function useNow(everySecond: boolean): Date {
   return now
 }
 
-function Clock({
+export function Clock({
   name,
   onMenu
 }: {

@@ -14,6 +14,8 @@ import { dirname, isAbsolute, join } from 'path'
 import type {
   BackupSnapshot,
   BackupSummary,
+  Checkins,
+  Gamebook,
   NotesData,
   NovaBackup,
   NovaConfig
@@ -23,6 +25,8 @@ import { withDefaults } from '@shared/settings'
 import { picturesInUse } from '@shared/theme'
 import { getConfig, normalizeConfig, paths, saveConfig } from './store'
 import { loadNotes, saveNotes } from './notes'
+import { getGamebook, replaceGamebook } from './gamebook'
+import { getCheckins, replaceCheckins } from './checkins'
 import { isNovaSender } from './windows'
 import { log } from './log'
 
@@ -84,6 +88,8 @@ export async function exportBackup(file: string): Promise<BackupSummary> {
     exportedAt: new Date().toISOString(),
     config,
     notes: await loadNotes(),
+    gamebook: await getGamebook(),
+    checkins: await getCheckins(),
     files: await readFiles(paths.icons, referencedFiles(config))
   }
   await fs.writeFile(file, JSON.stringify(backup), 'utf8')
@@ -107,6 +113,8 @@ export async function readRestoreSource(file: string): Promise<BackupSummary> {
       exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : new Date().toISOString(),
       config: normalizeConfig(raw.config),
       notes: (raw.notes as NotesData | null) ?? null,
+      gamebook: (raw.gamebook as Gamebook | null) ?? null,
+      checkins: (raw.checkins as Checkins | null) ?? null,
       files: raw.files && typeof raw.files === 'object' ? (raw.files as Record<string, string>) : {}
     }
   } else if (Array.isArray(raw.sections)) {
@@ -119,12 +127,26 @@ export async function readRestoreSource(file: string): Promise<BackupSummary> {
     } catch {
       /* no notes there */
     }
+    let gamebook: Gamebook | null = null
+    try {
+      gamebook = JSON.parse((await fs.readFile(join(dir, 'gamebook.json'), 'utf8')).trimStart()) as Gamebook
+    } catch {
+      /* no notebooks there (or an older Nova) */
+    }
+    let checkins: Checkins | null = null
+    try {
+      checkins = JSON.parse((await fs.readFile(join(dir, 'checkins.json'), 'utf8')).trimStart()) as Checkins
+    } catch {
+      /* no habits there (or an older Nova) */
+    }
     backup = {
       format: 'nova-backup',
       version: 1,
       exportedAt: (await fs.stat(file)).mtime.toISOString(),
       config,
       notes,
+      gamebook,
+      checkins,
       files: await readFiles(join(dir, 'icons'), referencedFiles(config))
     }
   } else {
@@ -151,6 +173,8 @@ export async function applyPendingRestore(): Promise<void> {
   }
   await saveConfig(b.config)
   if (b.notes) await saveNotes(b.notes)
+  if (b.gamebook) await replaceGamebook(b.gamebook)
+  if (b.checkins) await replaceCheckins(b.checkins)
   log('restore applied', summarize(b))
 }
 
@@ -205,8 +229,10 @@ export function runAutoBackup(why: string): Promise<void> {
       const settings = withDefaults(config.settings)
       if (!settings.autoBackup) return
       const notes = await loadNotes()
+      const gamebook = await getGamebook()
+      const checkins = await getCheckins()
       const sig = createHash('sha1')
-        .update(JSON.stringify([config, notes]))
+        .update(JSON.stringify([config, notes, gamebook, checkins]))
         .digest('hex')
       const state = await readState()
       const day = localDay()
@@ -216,6 +242,8 @@ export function runAutoBackup(why: string): Promise<void> {
         exportedAt: new Date().toISOString(),
         config,
         notes,
+        gamebook,
+        checkins,
         files: {}
       }
       await fs.mkdir(backupsDir(), { recursive: true })

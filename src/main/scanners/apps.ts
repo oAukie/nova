@@ -6,6 +6,7 @@ import { join } from 'path'
 import { promisify } from 'util'
 import type { StartApp } from '@shared/types'
 import { paths } from '../store'
+import { DEMO } from '../demo'
 import scanScript from '../../../resources/scan-apps.ps1?asset&asarUnpack'
 
 const execFileP = promisify(execFile)
@@ -36,6 +37,7 @@ function sourceOf(appId: string): StartApp['source'] {
 
 /** Every Start menu app with an icon. Cached; pass force to rescan. */
 export function scanStartApps(force = false): Promise<StartApp[]> {
+  if (DEMO) return Promise.resolve([]) // screenshot mode: no real Start menu apps in search
   if (cache && !force) return Promise.resolve(cache)
   if (inFlight) return inFlight
   inFlight = runScan(['-Mode', 'apps'])

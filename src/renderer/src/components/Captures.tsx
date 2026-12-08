@@ -162,7 +162,7 @@ function CapturesWidgetView({ size = 'm' }: { size?: WidgetSize }): React.JSX.El
         }
       >
         {items ? (
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="capture-grid">
             {items.slice(0, THUMBS[size]).map((i) => (
               <Thumb key={i.id} item={i} onMenu={open} />
             ))}

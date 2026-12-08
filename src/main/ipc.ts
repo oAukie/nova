@@ -1,15 +1,29 @@
 // IPC handlers behind window.api (see src/preload/index.ts and NovaApi in src/shared/types.ts).
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, shell, type OpenDialogOptions } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeImage,
+  shell,
+  type OpenDialogOptions
+} from 'electron'
 import { promises as fs } from 'fs'
 import { basename, extname, join } from 'path'
 import { applyPendingRestore, exportBackup, readRestoreSource } from './backup'
-import type { HubCommand, LaunchResult, PickedPath, ThemeExport, ThemeImport } from '@shared/types'
+import type { LaunchResult, PickedPath, ThemeExport, ThemeImport } from '@shared/types'
 import { findItem, getConfig, paths, saveConfig } from './store'
 import { appInfo, showWindow } from './behavior'
-import { launchItem, revealItem } from './launcher'
+import { launchItem, openWebAddress, revealItem } from './launcher'
 import { iconsForPaths, scanStartApps } from './scanners/apps'
 import { scanGames } from './scanners/games'
-import { fetchFavicon, importBackground, importBackgroundData, importImage, MAX_BACKGROUND } from './icons'
+import {
+  fetchFavicon,
+  importBackground,
+  importBackgroundData,
+  importImage,
+  MAX_BACKGROUND
+} from './icons'
 import { steamPlaytime, steamWideArt } from './scanners/steam'
 import { achievementDetail, scanAchievements } from './scanners/achievements'
 import { epicWideArt } from './scanners/epic'
@@ -23,15 +37,17 @@ import { addToNotes, loadNotes, saveNotes, saveNotesSync } from './notes'
 import { checkForUpdates, getUpdateStatus, installUpdate } from './updater'
 import { log } from './log'
 import { DRY_LAUNCH } from './dev'
+import { DEMO } from './demo'
 import { listBrowsers } from './browsers'
 import { cleanColors, cleanTheme, withDefaults } from '@shared/settings'
 import { paletteFrom } from '@shared/palette'
 import { readThemeFile, THEME_FILE_MAX, themeFileOf } from '@shared/theme'
 import { randomUUID } from 'crypto'
 import { webTarget } from '@shared/search'
+import { matchSearchShortcut } from '@shared/searchKeys'
+import { cleanCommand } from '@shared/commands'
 
 const PROGRAM_EXTS = ['.exe', '.lnk', '.bat', '.cmd', '.url', '.appref-ms']
-const FOCUS_PRESETS = ['25/5', '50/10', '90/15']
 
 /** A name usable as a file name (no control characters or <>:"/\|?*), else `fallback`. */
 function fileSafe(name: string, fallback: string): string {
@@ -43,50 +59,6 @@ function fileSafe(name: string, fallback: string): string {
       .replace(/\.+$/, '')
       .slice(0, 80) || fallback
   )
-}
-
-/** Only well-formed commands reach the hub. */
-function cleanCommand(raw: unknown): HubCommand | null {
-  const c = raw as Partial<HubCommand> | null
-  switch (c?.type) {
-    case 'settings':
-    case 'storage':
-    case 'edit':
-    case 'screen-time':
-    case 'shortcuts':
-      return { type: c.type }
-    case 'work-mode':
-    case 'clock-seconds':
-      return { type: c.type, on: !!(c as { on?: unknown }).on }
-    case 'focus': {
-      const preset = (c as { preset?: unknown }).preset
-      return typeof preset === 'string' && FOCUS_PRESETS.includes(preset)
-        ? { type: 'focus', preset: preset as '25/5' }
-        : null
-    }
-    case 'copy-shot':
-      return { type: 'copy-shot' }
-    case 'recap': {
-      const p = (c as { period?: Record<string, unknown> }).period
-      const int = (v: unknown, lo: number, hi: number): v is number =>
-        typeof v === 'number' && Number.isInteger(v) && v >= lo && v <= hi
-      if (p?.kind === 'week' && int(p.back, 0, 60)) return { type: 'recap', period: { kind: 'week', back: p.back } }
-      if (p?.kind === 'year' && int(p.year, 2000, 2200))
-        return { type: 'recap', period: { kind: 'year', year: p.year } }
-      if (p?.kind === 'month' && (p.month === undefined || int(p.month, 1, 12)) && (p.year === undefined || int(p.year, 2000, 2200)))
-        return {
-          type: 'recap',
-          period: {
-            kind: 'month',
-            ...(p.month !== undefined ? { month: p.month as number } : {}),
-            ...(p.year !== undefined ? { year: p.year as number } : {})
-          }
-        }
-      return null
-    }
-    default:
-      return null
-  }
 }
 
 /**
@@ -192,7 +164,12 @@ export function registerIpc(): void {
     if (!command || !main) return
     // A focus round, Work Mode or the clock's seconds only change settings (the Quick bar says so itself); the others
     // open something in the hub, so the bar steps aside for it.
-    if (command.type !== 'focus' && command.type !== 'work-mode' && command.type !== 'clock-seconds') {
+    if (
+      command.type !== 'focus' &&
+      command.type !== 'work-mode' &&
+      command.type !== 'clock-seconds' &&
+      command.type !== 'side'
+    ) {
       if (senderRole(e.sender) === 'quick') hideQuick()
       showWindow()
     }
@@ -225,12 +202,26 @@ export function registerIpc(): void {
     return { ok: false, error: 'Unknown item.' }
   })
 
-  ipcMain.handle('web:search', async (_e, query: unknown) => {
-    if (typeof query !== 'string') return false
+  ipcMain.handle('web:search', async (e, query: unknown) => {
+    if (!isNovaSender(e.sender) || typeof query !== 'string') return false
     const target = webTarget(query, withDefaults(getConfig().settings).searchEngine)
     if (!target || !/^https?:\/\//i.test(target.url)) return false
+    if (DRY_LAUNCH) {
+      log('launch (dry): web search', target.url)
+      return true
+    }
     await shell.openExternal(target.url)
     return true
+  })
+
+  // 3.0: "yt lofi" → the shortcut's site. Main matches the text against its own settings, so the page can't send an
+  // address of its own.
+  ipcMain.handle('web:shortcut', async (e, query: unknown) => {
+    if (!isNovaSender(e.sender) || typeof query !== 'string' || query.length > 400) return false
+    const m = matchSearchShortcut(query, withDefaults(getConfig().settings).searchShortcuts)
+    if (!m) return false
+    const r = await openWebAddress(m.url, m.shortcut.name)
+    return r.ok
   })
 
   ipcMain.handle('item:reveal', (_e, id: string) => {
@@ -311,31 +302,39 @@ export function registerIpc(): void {
   })
   // Themes (2.6): a .novatheme file where the user picks. DRY_LAUNCH: no dialogs; export writes into the data folder
   // and import reads theme-import.novatheme from there.
-  ipcMain.handle('theme:export', async (e, raw: unknown, withPicture: unknown): Promise<ThemeExport> => {
-    const win = isNovaSender(e.sender) ? BrowserWindow.fromWebContents(e.sender) : null
-    const theme = cleanTheme(raw)
-    if (!win || !theme) return { ok: false, error: 'That theme can’t be exported.' }
-    let picture: string | undefined
-    if (withPicture === true && theme.backgroundImage) {
-      const data = await fs.readFile(join(paths.icons, theme.backgroundImage)).catch(() => null)
-      if (data && data.length <= MAX_BACKGROUND) picture = data.toString('base64')
+  ipcMain.handle(
+    'theme:export',
+    async (e, raw: unknown, withPicture: unknown): Promise<ThemeExport> => {
+      const win = isNovaSender(e.sender) ? BrowserWindow.fromWebContents(e.sender) : null
+      const theme = cleanTheme(raw)
+      if (!win || !theme) return { ok: false, error: 'That theme can’t be exported.' }
+      let picture: string | undefined
+      if (withPicture === true && theme.backgroundImage) {
+        const data = await fs.readFile(join(paths.icons, theme.backgroundImage)).catch(() => null)
+        if (data && data.length <= MAX_BACKGROUND) picture = data.toString('base64')
+      }
+      const base = `${fileSafe(theme.name, 'Nova theme')}.novatheme`
+      let target: string | undefined
+      if (DRY_LAUNCH) target = join(paths.root, base)
+      else {
+        const res = await dialog.showSaveDialog(win, {
+          title: 'Export theme',
+          defaultPath: join(app.getPath('documents'), base),
+          filters: [{ name: 'Nova theme', extensions: ['novatheme'] }]
+        })
+        target = res.canceled ? undefined : res.filePath
+      }
+      if (!target) return { ok: false }
+      await fs.writeFile(target, JSON.stringify(themeFileOf(theme, picture), null, 1), 'utf8')
+      log(
+        'theme: exported',
+        theme.name,
+        picture ? '(with its picture)' : '',
+        DRY_LAUNCH ? target : ''
+      )
+      return { ok: true, name: basename(target) }
     }
-    const base = `${fileSafe(theme.name, 'Nova theme')}.novatheme`
-    let target: string | undefined
-    if (DRY_LAUNCH) target = join(paths.root, base)
-    else {
-      const res = await dialog.showSaveDialog(win, {
-        title: 'Export theme',
-        defaultPath: join(app.getPath('documents'), base),
-        filters: [{ name: 'Nova theme', extensions: ['novatheme'] }]
-      })
-      target = res.canceled ? undefined : res.filePath
-    }
-    if (!target) return { ok: false }
-    await fs.writeFile(target, JSON.stringify(themeFileOf(theme, picture), null, 1), 'utf8')
-    log('theme: exported', theme.name, picture ? '(with its picture)' : '', DRY_LAUNCH ? target : '')
-    return { ok: true, name: basename(target) }
-  })
+  )
   ipcMain.handle('theme:import', async (e): Promise<ThemeImport> => {
     const win = isNovaSender(e.sender) ? BrowserWindow.fromWebContents(e.sender) : null
     if (!win) return { ok: false }
@@ -352,7 +351,8 @@ export function registerIpc(): void {
     if (!file) return { ok: false }
     const stat = await fs.stat(file).catch(() => null)
     if (!stat?.isFile()) return { ok: false, error: 'That file couldn’t be read.' }
-    if (stat.size > THEME_FILE_MAX) return { ok: false, error: 'That file is too big to be a Nova theme.' }
+    if (stat.size > THEME_FILE_MAX)
+      return { ok: false, error: 'That file is too big to be a Nova theme.' }
     let parsed: unknown
     try {
       parsed = JSON.parse((await fs.readFile(file, 'utf8')).trimStart())
@@ -373,14 +373,22 @@ export function registerIpc(): void {
   // and the hub's choice passed on to the dock and the Quick bar.
   const palettes = new Map<string, [string, string] | null>()
   ipcMain.handle('art:palette', (e, file: unknown) => {
-    if (!isNovaSender(e.sender) || typeof file !== 'string' || !/^[\w.-]{1,160}$/.test(file) || file.startsWith('.'))
+    if (
+      !isNovaSender(e.sender) ||
+      typeof file !== 'string' ||
+      !/^[\w.-]{1,160}$/.test(file) ||
+      file.startsWith('.')
+    )
       return null
     if (palettes.has(file)) return palettes.get(file) ?? null
     let colors: [string, string] | null = null
     try {
       const img = nativeImage.createFromPath(join(paths.icons, file))
       if (!img.isEmpty())
-        colors = paletteFrom(img.resize({ width: 32, height: 32, quality: 'good' }).toBitmap(), 'bgra')
+        colors = paletteFrom(
+          img.resize({ width: 32, height: 32, quality: 'good' }).toBitmap(),
+          'bgra'
+        )
     } catch {
       colors = null
     }
@@ -407,9 +415,10 @@ export function registerIpc(): void {
   ipcMain.handle('games:stats', () => steamPlaytime().catch(() => ({})))
   ipcMain.handle('games:art', async (_e, key: unknown) => {
     if (typeof key !== 'string') return null
-    const steam = /^steam:(\d+)$/.exec(key)
+    // Demo mode (dev): the made-up library carries its own art; Steam and Epic are never asked.
+    const steam = DEMO ? null : /^steam:(\d+)$/.exec(key)
     if (steam) return steamWideArt(steam[1]).catch(() => null)
-    const epic = /^epic:([\w.-]+)$/.exec(key)
+    const epic = DEMO ? null : /^epic:([\w.-]+)$/.exec(key)
     if (epic) return epicWideArt(epic[1]).catch(() => null)
     // Others: whatever wide art the library entry carries.
     const g = (await scanGames()).find((x) => x.key === key)
@@ -417,15 +426,23 @@ export function registerIpc(): void {
   })
 
   // Steam achievement progress (read from Steam's local stats files).
-  ipcMain.handle('games:achievements', (e) => (isNovaSender(e.sender) ? scanAchievements().catch(() => ({})) : {}))
+  ipcMain.handle('games:achievements', (e) =>
+    isNovaSender(e.sender) ? scanAchievements().catch(() => ({})) : {}
+  )
   ipcMain.handle('games:achievement-detail', (e, key: unknown) =>
-    isNovaSender(e.sender) && typeof key === 'string' ? achievementDetail(key).catch(() => null) : null
+    isNovaSender(e.sender) && typeof key === 'string'
+      ? achievementDetail(key).catch(() => null)
+      : null
   )
 
   ipcMain.handle('notes:get', () => loadNotes())
   ipcMain.handle('notes:save', (_e, data: unknown) => saveNotes(data))
-  ipcMain.handle('notes:add-todo', (e, text: unknown) => (isNovaSender(e.sender) ? addToNotes('todo', text) : undefined))
-  ipcMain.handle('notes:append', (e, text: unknown) => (isNovaSender(e.sender) ? addToNotes('note', text) : undefined))
+  ipcMain.handle('notes:add-todo', (e, text: unknown) =>
+    isNovaSender(e.sender) ? addToNotes('todo', text) : undefined
+  )
+  ipcMain.handle('notes:append', (e, text: unknown) =>
+    isNovaSender(e.sender) ? addToNotes('note', text) : undefined
+  )
   ipcMain.on('notes:save-sync', (e, data: unknown) => {
     try {
       saveNotesSync(data)

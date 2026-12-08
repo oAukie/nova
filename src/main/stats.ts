@@ -2,15 +2,15 @@
 // - CPU load and memory come from Node's own counters (no processes spawned).
 // - GPU load/temp/VRAM come from nvidia-smi (~60ms) when an NVIDIA card is present.
 // - Disk space uses fs.statfs (no processes); the drive list is read once.
-// Sampling only runs while someone is looking: a renderer has subscribed, the window is
-// shown and not minimized, and the page itself is visible.
-import { BrowserWindow, ipcMain } from 'electron'
+// Sampling only runs while someone is looking: a page has subscribed, its window is shown
+// and not minimized, and the page itself is visible (any Nova window: the hub or the side screen).
 import { execFile } from 'child_process'
 import { existsSync, promises as fs } from 'fs'
 import os from 'os'
 import { join } from 'path'
 import si from 'systeminformation'
 import type { SystemStats } from '@shared/types'
+import { broadcast, liveFeed } from './windows'
 
 const INTERVAL_MS = 2000
 const DISK_EVERY_MS = 30_000
@@ -28,7 +28,8 @@ function cpuSample(): SystemStats['cpu'] {
   }
   const prev = prevCpu
   prevCpu = { idle, total }
-  const load = prev && total > prev.total ? 100 * (1 - (idle - prev.idle) / (total - prev.total)) : 0
+  const load =
+    prev && total > prev.total ? 100 * (1 - (idle - prev.idle) / (total - prev.total)) : 0
   const mhz = cpus.reduce((s, c) => s + c.speed, 0) / Math.max(cpus.length, 1)
   return {
     load: Math.max(0, Math.min(100, load)),
@@ -42,17 +43,30 @@ function nvidiaSample(): Promise<SystemStats['gpu'] | undefined> {
   return new Promise((resolve) => {
     execFile(
       NVIDIA_SMI,
-      ['--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total', '--format=csv,noheader,nounits'],
+      [
+        '--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total',
+        '--format=csv,noheader,nounits'
+      ],
       { windowsHide: true, timeout: 1500 },
       (err, stdout) => {
         if (err) return resolve(undefined)
-        const [name, load, temp, used, total] = stdout.split('\n')[0].split(',').map((s) => s.trim())
-        const num = (s: string): number | undefined => (Number.isFinite(Number(s)) && s !== '' ? Number(s) : undefined)
+        const [name, load, temp, used, total] = stdout
+          .split('\n')[0]
+          .split(',')
+          .map((s) => s.trim())
+        const num = (s: string): number | undefined =>
+          Number.isFinite(Number(s)) && s !== '' ? Number(s) : undefined
         const mib = (s: string): number | undefined => {
           const n = num(s)
           return n === undefined ? undefined : n * 2 ** 20
         }
-        resolve({ name, load: num(load), temp: num(temp), memUsed: mib(used), memTotal: mib(total) })
+        resolve({
+          name,
+          load: num(load),
+          temp: num(temp),
+          memUsed: mib(used),
+          memTotal: mib(total)
+        })
       }
     )
   })
@@ -112,10 +126,14 @@ async function sample(): Promise<SystemStats> {
   }
 }
 
-/** Wires the poller to a window. Sampling runs only while it's actually visible to the user. */
-export function setupStats(win: BrowserWindow): void {
-  let subscribers = 0 // each onStats() call in the renderer counts once
-  let pageVisible = true
+/**
+ * One poller for every window that shows the System widget (the hub, the side screen): it runs only while some window
+ * that subscribed is on screen with its page visible (windows.ts liveFeed), and each reading goes to every window.
+ */
+let started = false
+export function initStats(): void {
+  if (started) return
+  started = true
   let timer: ReturnType<typeof setInterval> | null = null
   let busy = false
   let last: SystemStats | null = null
@@ -125,7 +143,7 @@ export function setupStats(win: BrowserWindow): void {
     busy = true
     try {
       last = await sample()
-      if (!win.isDestroyed()) win.webContents.send('stats:update', last)
+      broadcast('stats:update', last)
     } catch (err) {
       console.error('Stats sample failed:', err)
     } finally {
@@ -134,7 +152,7 @@ export function setupStats(win: BrowserWindow): void {
   }
 
   const update = (): void => {
-    const run = subscribers > 0 && pageVisible && !win.isDestroyed() && win.isVisible() && !win.isMinimized()
+    const run = wanted()
     if (run && !timer) {
       prevCpu = null // the first sample after a pause would average over the whole pause
       cpuSample()
@@ -145,30 +163,8 @@ export function setupStats(win: BrowserWindow): void {
       timer = null
     }
   }
-
-  ipcMain.on('stats:subscribe', (e, on: boolean) => {
-    if (e.sender !== win.webContents) return
-    subscribers = Math.max(0, subscribers + (on ? 1 : -1))
-    if (on && last) win.webContents.send('stats:update', last)
-    update()
-  })
-  // A reload drops every renderer subscription without unsubscribing; start counting again.
-  win.webContents.on('did-start-loading', () => {
-    subscribers = 0
-    pageVisible = true
-    update()
-  })
-  ipcMain.on('stats:active', (e, visible: boolean) => {
-    if (e.sender !== win.webContents) return
-    pageVisible = !!visible
-    update()
-  })
-  win.on('minimize', update)
-  win.on('restore', update)
-  win.on('show', update)
-  win.on('hide', update)
-  win.on('closed', () => {
-    if (timer) clearInterval(timer)
-    timer = null
+  // A page that subscribes gets the last reading at once.
+  const wanted = liveFeed('stats', update, (sender) => {
+    if (last && !sender.isDestroyed()) sender.send('stats:update', last)
   })
 }

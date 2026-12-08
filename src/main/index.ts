@@ -10,7 +10,7 @@ import type { Settings } from '@shared/types'
 import { handleIconProtocol, pruneBackgrounds, registerIconScheme } from './icons'
 import { registerIpc } from './ipc'
 import { scanStartApps } from './scanners/apps'
-import { setupStats } from './stats'
+import { initStats } from './stats'
 import { loadWindowState, trackWindowState } from './windowState'
 import { applySettings, initBehavior, showWindow } from './behavior'
 import { initUpdater } from './updater'
@@ -28,15 +28,21 @@ import { ALWAYS_VISIBLE, QUIET } from './dev'
 import { log } from './log'
 import { initHealth, setQuitReason } from './health'
 import { applyQuickSettings, destroyQuick, initQuick } from './quick'
+import { applyPanelSettings, destroyPanel, initPanel } from './panel'
+import { applySideSettings, destroySide, initSide } from './side'
 import { applyTileHotkeys, initHotkeys } from './hotkeys'
 import { initFiles } from './files'
+import { applyFileSearchSetting, initFileSearch } from './fileSearch'
+import { initGamebook, refreshDailiesAlert } from './gamebook'
+import { initCheckins } from './checkins'
+import { initWebPanels } from './webpanels'
 import { backupSoon, initAutoBackup } from './backup'
 import { handleArgs, refreshJumpList } from './jumplist'
 
-/** Nova's own shortcuts (hub, dock, Quick bar): a tile can't take one of these. */
+/** Nova's own shortcuts (hub, dock, Quick bar, copy screenshot, in-game panel): a tile can't take one of these. */
 const reservedHotkeys = (settings: Settings | undefined): string[] => {
   const s = withDefaults(settings ?? {})
-  return [s.hotkey, s.dockHotkey, s.quickHotkey, s.shotHotkey].filter(Boolean)
+  return [s.hotkey, s.dockHotkey, s.quickHotkey, s.shotHotkey, s.panelHotkey].filter(Boolean)
 }
 
 // Data folder: %APPDATA%\Nova for the installed app, %APPDATA%\Nova Dev when running from source.
@@ -131,7 +137,9 @@ function createWindow(): BrowserWindow {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      // 3.0 web panels: <webview> in the hub only; main/webpanels.ts locks every one down.
+      webviewTag: true
     }
   })
 
@@ -141,11 +149,13 @@ function createWindow(): BrowserWindow {
     mainWindow.show()
   })
 
-  // Nova's other windows (dock, Quick bar) mustn't keep it running once the hub is really closed.
+  // Nova's other windows (dock, Quick bar, panel) mustn't keep it running once the hub is really closed.
   mainWindow.on('closed', destroyQuick)
+  mainWindow.on('closed', destroyPanel)
+  mainWindow.on('closed', destroySide)
   trackWindowState(mainWindow)
   registerWindow('main', mainWindow)
-  setupStats(mainWindow)
+  initStats()
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
     shell.openExternal(details.url)
@@ -185,8 +195,14 @@ if (isPrimary) {
     initSchedule()
     initEvents()
     initQuick()
+    initPanel()
+    initSide()
     initHotkeys()
     initFiles()
+    initFileSearch()
+    initGamebook()
+    initCheckins()
+    initWebPanels()
     initAutoBackup()
     applyShotSettings(withDefaults(getConfig().settings))
     applyTileHotkeys(reservedHotkeys(getConfig().settings))
@@ -201,9 +217,13 @@ if (isPrimary) {
       applySettings(next.settings) // hotkeys / tray / start-at-login follow the settings
       applyDockSettings(withDefaults(next.settings)) // the dock's shortcut
       applyQuickSettings(withDefaults(next.settings)) // the Quick bar's shortcut
+      applyPanelSettings(withDefaults(next.settings)) // the in-game panel's shortcut (3.0)
+      applySideSettings(withDefaults(next.settings)) // the side screen on / off, its monitor (3.0)
       applyShotSettings(withDefaults(next.settings)) // copy the newest screenshot (2.5)
       applyTileHotkeys(reserved) // …then claim the ones Nova just let go of
       refreshJumpList() // most used tiles, names
+      applyFileSearchSetting() // switched off: the helper stops at once
+      refreshDailiesAlert() // the dailies reminder was switched on or off
       const backups = (c: typeof next | null): string =>
         JSON.stringify([c?.settings?.autoBackup, c?.settings?.backupFolder])
       if (prev && backups(prev) !== backups(next)) backupSoon() // switched on, or a new folder picked

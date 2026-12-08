@@ -3,9 +3,8 @@
 // descriptions), screenshots & clips, events for it, size on disk and its folder. "Uninstall…" only opens Steam's
 // own uninstall window or Windows' Installed apps; Nova never deletes game files.
 import { useContext, useEffect, useMemo, useState } from 'react'
-import { CalendarClock, FolderOpen, Lock, Play, Trash2, Trophy, X } from 'lucide-react'
+import { CalendarClock, FolderOpen, Lock, Play, Trash2, Trophy } from 'lucide-react'
 import {
-  LEFT_OFF_MAX,
   type BacklogStatus,
   type GameDetail,
   type GameEvent,
@@ -25,6 +24,8 @@ import { libraryItem } from '../lib/search'
 import { iconUrl } from '../lib/visuals'
 import { useClock } from '../state/clock'
 import { todayKey, whenShort } from '../lib/time'
+import { DailiesSection, NotebookSection } from './Gamebook'
+import { LeftOffField } from './LeftOffField'
 
 interface Props {
   /** The game (library key) to show; null closes the page. */
@@ -37,83 +38,13 @@ interface Props {
   onLaunch: (item: LaunchItem) => void
   onStatus: (key: string, status: BacklogStatus | null) => void
   onLeftOff: (key: string, text: string | null) => void
+  /** 3.0: open with this part in view (smart search "notebook <game>"). */
+  focus?: 'notebook' | 'dailies' | null
   onClose: () => void
 }
 
 /** Achievements unlocked within this long get a "New" chip. */
 const NEW_MS = 86_400_000
-
-/** "Where you left off": one line, saved on Enter / blur, Esc puts the old text back, ✕ clears it. */
-function LeftOffField({
-  gameKey,
-  leftOff,
-  at,
-  onSave
-}: {
-  gameKey: string
-  leftOff: GameMeta['leftOff']
-  at: number
-  onSave: (key: string, text: string | null) => void
-}): React.JSX.Element {
-  const [text, setText] = useState(leftOff?.text ?? '')
-  const [was, setWas] = useState(leftOff?.text)
-  // The saved line changed elsewhere (the recap card): follow it.
-  if (leftOff?.text !== was) {
-    setWas(leftOff?.text)
-    setText(leftOff?.text ?? '')
-  }
-  const save = (): void => {
-    const t = text.trim()
-    if (t !== (leftOff?.text ?? '')) onSave(gameKey, t || null)
-  }
-  return (
-    <section className="mt-4">
-      <div className="mb-1.5 flex items-baseline gap-2">
-        <h3 className="gp-h">Where you left off</h3>
-        {leftOff && at > 0 && (
-          <span className="text-[11.5px] text-ink-faint">{formatAgo(leftOff.at, at)}</span>
-        )}
-      </div>
-      <div className="recap-leftoff !mt-0 !max-w-none">
-        <input
-          value={text}
-          maxLength={LEFT_OFF_MAX}
-          placeholder="A note for next time, e.g. at the castle, need 3 more keys"
-          spellCheck={false}
-          aria-label="Where you left off"
-          data-keycapture={text !== (leftOff?.text ?? '') ? 'true' : undefined}
-          onChange={(e) => setText(e.target.value)}
-          onBlur={save}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              e.currentTarget.blur()
-            } else if (e.key === 'Escape' && text !== (leftOff?.text ?? '')) {
-              // First Esc puts the saved line back; a second one closes the page as usual.
-              e.preventDefault()
-              e.stopPropagation()
-              setText(leftOff?.text ?? '')
-            }
-          }}
-        />
-        {leftOff && (
-          <button
-            className="icon-btn absolute right-1 !h-6 !w-6"
-            title="Clear"
-            aria-label="Clear where you left off"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              setText('')
-              onSave(gameKey, null)
-            }}
-          >
-            <X size={13} />
-          </button>
-        )}
-      </div>
-    </section>
-  )
-}
 
 interface Loaded {
   key: string
@@ -134,6 +65,7 @@ export function GamePage({
   onLaunch,
   onStatus,
   onLeftOff,
+  focus,
   onClose
 }: Props): React.JSX.Element {
   // Keep showing the last game while the dialog fades out.
@@ -168,6 +100,21 @@ export function GamePage({
       live = false
     }
   }, [openKey])
+
+  // "notebook <game>" / "dailies <game>": bring that part into view and put the cursor in it once the page is up.
+  useEffect(() => {
+    if (!openKey || !focus) return
+    const t = setTimeout(() => {
+      const field = document.querySelector<HTMLElement>(
+        focus === 'notebook'
+          ? '[role=dialog] section[aria-label="Notebook"] textarea'
+          : '[role=dialog] section[aria-label="Dailies"] input[aria-label="Add a daily"]'
+      )
+      field?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+      field?.focus({ preventScroll: true })
+    }, 260)
+    return () => clearTimeout(t)
+  }, [openKey, focus])
 
   const { stats, achievements } = useContext(GameStatsContext)
   const clock = useClock()
@@ -316,6 +263,9 @@ export function GamePage({
             onSave={onLeftOff}
           />
 
+          {/* Dailies & resets (3.0) */}
+          <DailiesSection key={`d-${key}`} bookKey={key} />
+
           {/* Last 14 days */}
           <section className="mt-5">
             <div className="mb-2 flex items-baseline gap-2">
@@ -345,6 +295,9 @@ export function GamePage({
               </div>
             </section>
           )}
+
+          {/* Notebook (3.0) */}
+          <NotebookSection key={`n-${key}`} bookKey={key} />
 
           {ach && ach.total > 0 && (
             <section className="mt-5">

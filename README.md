@@ -9,7 +9,7 @@
   <a href="https://oaukie.github.io/nova/"><b>Download for Windows</b></a>
 </p>
 
-![Nova's window with pinned apps, game covers, websites, a now-playing bar, and system stats](docs/assets/hub.jpg)
+![Nova's window with page tabs, game covers, app tiles, a now-playing bar, and widgets for focus, events, a day timeline and game dailies](docs/assets/hub.jpg)
 
 Nova is a launcher hub for Windows 10 and 11. Pin your apps, games, websites, and folders into sections, then
 open anything with a click or by typing its name. It's a normal app window with Windows 11 frosted glass. It
@@ -18,6 +18,15 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 ## Features
 
 - **Pin anything:** desktop and Store apps (with their real icons), websites, folders, and files.
+- **Pages and columns:** lay out your sections, widgets and shelves in up to three columns, on up to eight pages,
+  separate for each profile. Switch pages with a click, Ctrl+PageUp / Ctrl+PageDown, or `page play`.
+- **Controller view:** press any button on a controller while Nova is in front for a big-screen view of your games
+  and apps, driven entirely by the controller. Nova never reads the controller while it's in the background.
+- **In-game panel:** press **Ctrl+Alt+G** over a windowed or borderless game for a panel with where you left off,
+  that game's dailies and notebook, the next event, the focus timer, your music and your newest screenshot.
+- **Game notebook & dailies:** notes for each game, plus daily and weekly to-dos that reset on the game's own schedule
+  (local time or UTC). Covers show how many are left, and an optional reminder comes an hour before the reset.
+- **Side screen:** put one of your pages on your other monitor as a full-screen dashboard.
 - **Profiles:** separate layouts (say Work and Gaming), switched from the title bar or the tray, automatically
   while a game is running, or on a weekly schedule (School on weekdays 8:00–15:00).
 - **Work Mode:** a profile switch that hides games, launchers, chat apps, and entertainment sites so you can focus on
@@ -44,8 +53,11 @@ doesn't replace the Start menu, the taskbar, or your desktop.
   `remind me in 20 min to stretch`, `timer 5m`, `raid at 9pm`, `every Tue 8pm weekly reset`.
 - **Game-time reminder:** an optional nudge once a day when your games pass a limit you pick.
 - **See what's open:** a glowing dot on tiles whose app or game is running.
-- **Type to launch anything:** start typing anywhere. Nova searches your tiles, every app and game on your PC, and
-  falls back to a web search (Google, Bing, or DuckDuckGo). Press Enter to open the top match.
+- **Type to launch anything:** start typing anywhere. Nova searches your tiles, every app and game on your PC, your
+  files (through Windows' own search index), and falls back to a web search (Google, Bing, or DuckDuckGo). Press Enter
+  to open the top match.
+- **Search shortcuts:** `yt lofi`, `w moon`, `r keyboards` search YouTube, Wikipedia or Reddit straight away. Add your
+  own in Settings → Behavior.
 - **Quick search:** press **Ctrl+Alt+K** in any app for a small search bar with the same search, without opening the
   big window.
 - **A shortcut for any tile:** give a tile or launch group its own global shortcut (right-click → Edit → Shortcut).
@@ -59,15 +71,17 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 - **Jump back in:** a row of the tiles you open most, and the documents you opened lately. It learns your habits
   (your Friday-evening game, your morning email) and puts them first at those times.
 - **Peek into folders:** hover a folder tile to see its newest files, and drag one straight into another app.
-- **Widgets:** clock and greeting (12- or 24-hour, with optional seconds), live CPU / memory / GPU / disk, a focus timer, to-do and notes, screen time
-  (how long your apps and games are open), and your latest screenshots and clips from Steam, Xbox Game Bar, NVIDIA,
+- **Widgets:** clock and greeting (12- or 24-hour, with optional seconds), live CPU / memory / GPU / disk, a focus
+  timer, to-do and notes, screen time (how long your apps and games are open), a day timeline of what was in front of
+  you each hour, a habit tracker with streaks, your games' dailies, live web panels, and your latest screenshots and clips from Steam, Xbox Game Bar, NVIDIA,
   Medal, Overwolf, and AMD Radeon. Star your favorites, browse them by game, and copy the newest one with a shortcut.
 - **Quick setup:** the first launch walks you through pinning your apps, games, and sites.
 - **Updates itself** from this repo's releases.
 - **Opens when you sign in**, and **Ctrl+Alt+O** brings it forward from anywhere. Right-click it on the taskbar for a
   jump list of your most used tiles.
 - **Make it yours:** drag tiles between sections, rename anything, pick a tile size and a solid, frosted-glass, or
-  picture background. In edit mode, drag, hide and resize (S / M / L) your widgets and games shelves.
+  picture background. In edit mode's Layout half, move sections, widgets and shelves between columns and pages, and
+  pick S / M / L sizes.
 - **Stacks:** put several tiles behind one (drag a tile onto another in edit mode and hold); click it for a small
   panel of its tiles. Search, shortcuts, the mini dock and Work Mode still see every tile inside.
 - **Themes:** seven to start (accent, background and darkness together), your own colors, saved themes, `.novatheme`
@@ -94,7 +108,8 @@ you reinstall; delete that folder to remove it too.
 
 Nova runs on your PC and has no accounts or analytics. It only goes online to fetch a website's icon when you pin
 it, to download Epic Games cover art, and to check GitHub for Nova updates. A web search is only sent when you press
-Enter on it. Screen time, game sessions, achievements, captures, and recent files are read from your PC and stay on it.
+Enter on it, and a web panel only loads the site you put in it. Screen time, the day timeline, game sessions,
+achievements, captures, recent files, and file search results are read from your PC and stay on it.
 
 ## Build from source
 

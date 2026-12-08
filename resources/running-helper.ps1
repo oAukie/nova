@@ -4,6 +4,8 @@
 # image path, the same information Task Manager shows) and prints:
 #   P <path>|<path>|...      when the set changes (lowercase, sorted, no duplicates)
 #   W <path>|<path>|...      when it changes: the programs among them that have a real window (screen time)
+#   F <path>                 when it changes: the program whose window is in front (3.0 day timeline; empty when
+#                            nothing is, e.g. the desktop or a locked screen)
 #   T <0|1 x,y|x,y>          after every look: a heartbeat, and 1 while a full-screen window (a game, a video)
 #                            is on top of some monitor, with each such monitor's centre in real pixels
 # Programs Nova itself started (its other helpers) are left out.
@@ -57,6 +59,7 @@ public static class NovaProcs {
   const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 
   [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, WindowProc cb, IntPtr lParam);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] static extern int GetWindowTextLengthW(IntPtr h);
 
   /** pid → lowercase exe path, from the last Paths() snapshot. */
@@ -121,6 +124,27 @@ public static class NovaProcs {
     var arr = new string[set.Count]; set.CopyTo(arr); return arr;
   }
 
+  // The program whose window is in front (read-only GetForegroundWindow), as a path from the last Paths() snapshot.
+  // A Store app's frame (ApplicationFrameHost) is resolved to the app inside it. "" for none or an unknown process.
+  public static string Foreground() {
+    IntPtr h = GetForegroundWindow();
+    if (h == IntPtr.Zero) return "";
+    uint pid; GetWindowThreadProcessId(h, out pid);
+    string p;
+    if (!pidPaths.TryGetValue(pid, out p)) return "";
+    if (p.EndsWith("\\applicationframehost.exe")) {
+      uint host = pid; string inner = null;
+      EnumChildWindows(h, (c, l2) => {
+        uint cp; GetWindowThreadProcessId(c, out cp);
+        string cpath;
+        if (cp != host && pidPaths.TryGetValue(cp, out cpath)) { inner = cpath; return false; }
+        return true;
+      }, IntPtr.Zero);
+      return inner ?? "";
+    }
+    return p;
+  }
+
   // Which monitors have a full-screen window on top (a game, a full-screen video): walking the windows from the
   // top down, the first real window on each monitor decides it. It counts as full screen when it covers the whole
   // monitor and isn't simply maximized. Skipped: hidden/minimized/cloaked windows, tool windows and click-through
@@ -176,6 +200,7 @@ $stdin = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [Text
 $pending = $stdin.ReadLineAsync()
 $last = $null
 $lastW = $null
+$lastF = $null
 $nextPoll = [DateTime]::MinValue
 while ($true) {
   if ($pending.IsCompleted) {
@@ -193,6 +218,8 @@ while ($true) {
       if ($line -ne $last) { Write-Line $line; $last = $line }
       $wline = 'W ' + ([NovaProcs]::Windowed() -join '|')
       if ($wline -ne $lastW) { Write-Line $wline; $lastW = $wline }
+      $fline = 'F ' + [NovaProcs]::Foreground()
+      if ($fline -ne $lastF) { Write-Line $fline; $lastF = $fline }
       Write-Line ('T ' + [NovaProcs]::FullScreen($NovaPid))
     } catch { }
     $nextPoll = (Get-Date).AddMilliseconds($IntervalMs)

@@ -3,7 +3,7 @@
 // hugs it. Drag any empty part of the bar to move it.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MoreVertical, Pause, Play, SkipForward } from 'lucide-react'
-import type { LaunchItem, MediaState, NovaConfig, TimerState } from '@shared/types'
+import type { LaunchItem, NovaConfig, TimerState } from '@shared/types'
 import { withDefaults } from '@shared/settings'
 import { allItems, sectionTiles } from '@shared/profiles'
 import { isDistraction, workModeReason, workSections } from '@shared/workMode'
@@ -12,6 +12,7 @@ import { recentItems } from '../lib/search'
 import { useRunning } from '../state/board'
 import { useTimerState } from '../state/timer'
 import { useHabits, type Habits } from '../state/habits'
+import { useMedia, useNow } from '../state/media'
 import { ItemIcon } from './ItemIcon'
 import { NovaLogo } from './TitleBar'
 
@@ -32,39 +33,6 @@ function dockItems(config: NovaConfig | null, work: boolean, habits: Habits): La
   const sections = work ? workSections(config.sections) : config.sections
   const recent = recentItems(sections, 6, habits)
   return recent.length ? recent : sections.flatMap(sectionTiles).slice(0, 6)
-}
-
-function useMedia(enabled: boolean): MediaState | null {
-  const [media, setMedia] = useState<MediaState | null>(null)
-  useEffect(() => {
-    if (!enabled) return
-    const off = window.api.onMedia(setMedia)
-    const onVisibility = (): void => window.api.setMediaActive(!document.hidden)
-    onVisibility()
-    document.addEventListener('visibilitychange', onVisibility)
-    return () => {
-      off()
-      document.removeEventListener('visibilitychange', onVisibility)
-      setMedia(null)
-    }
-  }, [enabled])
-  return enabled ? media : null
-}
-
-function useNow(ticking: boolean): number {
-  const [now, setNow] = useState(0)
-  useEffect(() => {
-    if (!ticking) return
-    const tick = (): void => setNow(Date.now())
-    tick()
-    const id = setInterval(tick, 1000)
-    document.addEventListener('visibilitychange', tick) // throttled while hidden: catch up when shown
-    return () => {
-      clearInterval(id)
-      document.removeEventListener('visibilitychange', tick)
-    }
-  }, [ticking])
-  return now
 }
 
 const clock = (ms: number): string => {

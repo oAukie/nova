@@ -6,11 +6,13 @@ import type {
   LaunchItem,
   LibraryGame,
   NovaConfig,
+  Page,
   ProfileMeta,
   Section,
   Settings
 } from '@shared/types'
 import { libraryKeyOf } from '@shared/games'
+import { nudgeBlock, pagesOf, placeBlock, placeSwitchedOn, withPages } from '@shared/layout'
 import { withActiveProfile } from '@shared/profiles'
 import { insertTile, mapTiles, removeTile, type TilePlace } from '@shared/stacks'
 import { LEFT_OFF_MAX } from '@shared/types'
@@ -34,9 +36,13 @@ export interface NovaActions {
   changeSections(fn: (sections: Section[]) => Section[]): void
   /** Replace all sections at once (used by drag-and-drop). */
   setSections(sections: Section[]): void
-  addSection(title: string, layout: Section['layout']): string
+  /** Adds a section (on the given page's first wide column; else wherever cleanPages puts it) and returns its id. */
+  addSection(title: string, layout: Section['layout'], pageId?: string): string
   updateSection(id: string, patch: Partial<Pick<Section, 'title' | 'layout'>>): void
+  /** One place up or down in its column (3.0). */
   moveSection(id: string, delta: -1 | 1): void
+  /** The active profile's pages (3.0; shared/layout.ts). */
+  setPages(pages: Page[]): void
   removeSection(id: string): void
   /** Profiles. Switching goes through main (it swaps the layouts and pushes the new config back). */
   switchProfile(id: string): void
@@ -60,10 +66,10 @@ export interface NovaActions {
 }
 
 /** A copy of a layout with fresh ids (tile ids must stay unique across profiles). */
-function cloneSections(sections: Section[]): Section[] {
+function cloneSections(sections: Section[], ids?: Map<string, string>): Section[] {
   return sections.map((s) => ({
     ...s,
-    id: newId(),
+    id: ids ? ids.set(s.id, newId()).get(s.id)! : newId(),
     items: s.items.map((i) => ({
       ...i,
       id: newId(),
@@ -194,11 +200,16 @@ export function useNova(): {
 
       setSections: (sections) => commit((c) => ({ ...c, sections })),
 
-      addSection: (title, layout) => {
+      addSection: (title, layout, pageId) => {
         const id = newId()
-        commit((c) => ({ ...c, sections: [...c.sections, { id, title, layout, items: [] }] }))
+        commit((c) => {
+          const next = { ...c, sections: [...c.sections, { id, title, layout, items: [] }] }
+          return pageId ? withPages(next, placeBlock(pagesOf(next), { type: 'section', id }, pageId)) : next
+        })
         return id
       },
+
+      setPages: (pages) => commit((c) => withPages(c, pages)),
 
       updateSection: (id, patch) =>
         commit((c) => ({
@@ -207,19 +218,19 @@ export function useNova(): {
         })),
 
       moveSection: (id, delta) =>
-        commit((c) => {
-          const i = c.sections.findIndex((s) => s.id === id)
-          const j = i + delta
-          if (i < 0 || j < 0 || j >= c.sections.length) return c
-          const sections = [...c.sections]
-          ;[sections[i], sections[j]] = [sections[j], sections[i]]
-          return { ...c, sections }
-        }),
+        commit((c) => withPages(c, nudgeBlock(pagesOf(c), `s:${id}`, delta))),
 
       removeSection: (id) =>
         commit((c) => ({ ...c, sections: c.sections.filter((s) => s.id !== id) })),
 
-      updateSettings: (patch) => commit((c) => ({ ...c, settings: { ...c.settings, ...patch } })),
+      updateSettings: (patch) =>
+        commit((c) => {
+          const next = { ...c, settings: { ...c.settings, ...patch } }
+          // A widget / shelf switched on while it isn't on any page comes back on the first page (3.0).
+          const pages = pagesOf(next)
+          const placed = placeSwitchedOn(pages, patch)
+          return placed === pages ? next : withPages(next, placed)
+        }),
 
       switchProfile: (id) => {
         window.api.switchProfile(id).catch((e: Error) => setError(e.message))
@@ -227,17 +238,29 @@ export function useNova(): {
 
       addProfile: (name, copyCurrent) => {
         const id = newId().slice(0, 8)
-        commit((c) => ({
-          ...c,
-          profiles: [
-            ...c.profiles,
-            {
-              id,
-              name: name.trim() || 'Profile',
-              sections: copyCurrent ? cloneSections(c.sections) : starterSections()
-            }
-          ]
-        }))
+        commit((c) => {
+          // A copy keeps the pages too (with the copied sections' new ids); a new profile starts with one page.
+          const ids = new Map<string, string>()
+          const sections = copyCurrent ? cloneSections(c.sections, ids) : starterSections()
+          const pages = copyCurrent
+            ? pagesOf(c).map((p) => ({
+                ...p,
+                columns: p.columns.map((col) => ({
+                  ...col,
+                  blocks: col.blocks.map((b) =>
+                    b.type === 'section' ? { ...b, id: ids.get(b.id) ?? b.id } : b
+                  )
+                }))
+              }))
+            : undefined
+          return {
+            ...c,
+            profiles: [
+              ...c.profiles,
+              { id, name: name.trim() || 'Profile', sections, ...(pages ? { pages } : {}) }
+            ]
+          }
+        })
         return id
       },
 

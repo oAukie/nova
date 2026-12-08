@@ -2,6 +2,7 @@
 import type { BacklogStatus, GameMeta, LaunchItem, LibraryGame, Section } from '@shared/types'
 import { sectionTiles } from '@shared/profiles'
 import { libraryKeyOf } from '@shared/games'
+import { tileBookKey } from '@shared/gamebook'
 
 export const BACKLOG: { id: BacklogStatus; label: string; hint: string }[] = [
   { id: 'playing', label: 'Playing', hint: 'You’re in the middle of it' },
@@ -28,9 +29,8 @@ export function pinnedByKey(sections: Section[], library: LibraryGame[]): Map<st
   return map
 }
 
-/** Library entries that aren't really games (tools, runtimes, soundtracks). */
-export const NOT_A_GAME =
-  /redistributable|steamworks|steamvr|wallpaper engine|soundtrack|dedicated server|\bsdk\b|benchmark|proton|runtime/i
+/** Library entries that aren't really games (tools, runtimes, soundtracks): in shared/games.ts since 3.0. */
+export { NOT_A_GAME } from '@shared/games'
 
 /**
  * The game spotlight's pick (also the adaptive accent's game, 2.6): a pinned game that's running right now, else
@@ -97,4 +97,25 @@ export function minutesPerDay(
       if (overlap > 0) d.minutes += overlap / 60_000
     }
   return out.map((d) => ({ day: d.day, minutes: Math.round(d.minutes) }))
+}
+
+/**
+ * What can have a notebook and dailies (3.0): every installed library game (by its key), then every pinned program
+ * that isn't one ("tile:<id>"), each once.
+ */
+export function bookTargets(
+  sections: Section[],
+  library: LibraryGame[]
+): { key: string; name: string; tile?: boolean }[] {
+  const out: { key: string; name: string; tile?: boolean }[] = library.map((g) => ({ key: g.key, name: g.name }))
+  const seen = new Set(out.map((o) => o.key))
+  for (const s of sections)
+    for (const i of sectionTiles(s)) {
+      if ((i.kind !== 'app' && i.kind !== 'game') || libraryKeyOf(i.target, library)) continue
+      const key = tileBookKey(i.id)
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push({ key, name: i.name, tile: true })
+    }
+  return out
 }

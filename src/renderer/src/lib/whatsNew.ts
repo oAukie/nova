@@ -9,6 +9,18 @@ export interface WhatsNew {
 }
 
 export const WHATS_NEW: Record<string, WhatsNew> = {
+  '3.0.0': {
+    title: 'Nova 3.0: Nova Home',
+    points: [
+      'Pages: edit mode → Layout puts sections, widgets and shelves in up to three columns, on up to eight pages.',
+      'Controller view: press any button on a controller while Nova is in front (or type “controller”).',
+      'In-game panel: Ctrl + Alt + G over a game for where you left off, dailies, its notebook, timer and music.',
+      'Each game gets a notebook and dailies that reset on their own schedule; covers show how many are left.',
+      'New widgets in Layout → Add to this page: day timeline, habits, dailies and live web panels.',
+      'Search shortcuts (“yt lofi”), files in search, and a side screen for your other monitor (Settings → Side screen).'
+    ],
+    tryThis: 'controller view'
+  },
   '2.6.0': {
     title: 'Nova 2.6: Make it yours',
     points: [

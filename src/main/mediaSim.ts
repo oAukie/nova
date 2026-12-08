@@ -2,6 +2,7 @@
 // A pretend player that supports everything (seek, shuffle, repeat), so the now-playing card can be tested
 // without touching the user's real music apps. Speaks the same line format as the helper.
 import { nativeImage } from 'electron'
+import { DEMO } from './demo'
 
 export interface MediaSim {
   send(line: string): void
@@ -65,7 +66,7 @@ export function createMediaSim(emit: (line: Record<string, unknown>) => void): M
     if (only === 'spotify') return emit({ none: true })
     const t = TRACKS[i]
     emit({
-      appId: 'Test Player',
+      appId: DEMO ? 'Music' : 'Test Player',
       title: t.title,
       artist: t.artist,
       playing,

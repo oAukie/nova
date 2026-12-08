@@ -15,6 +15,7 @@ import { isNovaSender, liveFeed, broadcast } from './windows'
 import { DRY_LAUNCH, QUIET } from './dev'
 import { showNotification } from './notify'
 import { log } from './log'
+import { DEMO } from './demo'
 
 const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'])
 const VIDEO = new Set(['.mp4', '.mkv', '.mov', '.webm', '.avi'])
@@ -59,8 +60,9 @@ export async function captureSources(): Promise<CaptureSource[]> {
     { id: 'overwolf', label: 'Overwolf / Outplayed', path: join(videos, 'Overwolf') },
     { id: 'radeon', label: 'AMD Radeon ReLive', path: join(videos, 'Radeon ReLive') }
   ]
+  // Screenshot mode (demo) only reads the folders its config names, never the real capture folders.
   const found = known
-    .filter((k) => existsSync(k.path))
+    .filter((k) => !DEMO && existsSync(k.path))
     .map((k) => ({ ...k, on: !s.captureOff.includes(k.id), custom: false }))
   const custom = s.captureFolders.map((p, i) => ({
     id: `custom:${i}`,

@@ -1,5 +1,14 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { MediaState, NovaApi, SystemStats, TimerState, UpdateStatus } from '@shared/types'
+import type {
+  Checkins,
+  GamebookEntry,
+  MediaState,
+  NovaApi,
+  PanelState,
+  SystemStats,
+  TimerState,
+  UpdateStatus
+} from '@shared/types'
 
 // The only bridge between the UI and the system. Every call is a narrow, typed IPC request.
 const api: NovaApi = {
@@ -8,6 +17,7 @@ const api: NovaApi = {
   launch: (itemId) => ipcRenderer.invoke('item:launch', itemId),
   launchFound: (kind, key) => ipcRenderer.invoke('found:launch', kind, key),
   webSearch: (query) => ipcRenderer.invoke('web:search', query),
+  searchShortcut: (query) => ipcRenderer.invoke('web:shortcut', query),
   reveal: (itemId) => ipcRenderer.invoke('item:reveal', itemId),
   scanApps: (force) => ipcRenderer.invoke('apps:scan', force),
   scanGames: (force) => ipcRenderer.invoke('games:scan', force),
@@ -124,6 +134,24 @@ const api: NovaApi = {
   openGameFolder: (key) => ipcRenderer.invoke('games:open-folder', key),
   uninstallGame: (key) => ipcRenderer.invoke('games:uninstall', key),
 
+  getGamebook: () => ipcRenderer.invoke('gamebook:get'),
+  setGameNotes: (key, text) => ipcRenderer.invoke('gamebook:notes', key, text),
+  setDailies: (key, dailies) => ipcRenderer.invoke('gamebook:dailies', key, dailies),
+  tickDaily: (key, id, done) => ipcRenderer.invoke('gamebook:tick', key, id, done),
+  openWebPanel: (url) => ipcRenderer.invoke('webpanel:open', url),
+  getCheckins: () => ipcRenderer.invoke('checkins:get'),
+  setHabits: (habits) => ipcRenderer.invoke('checkins:habits', habits),
+  checkHabit: (id, date, done) => ipcRenderer.invoke('checkins:check', id, date, done),
+  onCheckinsChanged: (callback) => {
+    const listener = (_e: IpcRendererEvent, c: Checkins): void => callback(c)
+    ipcRenderer.on('checkins:changed', listener)
+    return () => ipcRenderer.removeListener('checkins:changed', listener)
+  },
+  onGamebookChanged: (callback) => {
+    const listener = (_e: IpcRendererEvent, key: string, entry: GamebookEntry | null): void => callback(key, entry)
+    ipcRenderer.on('gamebook:changed', listener)
+    return () => ipcRenderer.removeListener('gamebook:changed', listener)
+  },
   onNotesChanged: (callback) => listen('notes:changed', callback),
   addTodo: (text) => ipcRenderer.invoke('notes:add-todo', text),
   appendNote: (text) => ipcRenderer.invoke('notes:append', text),
@@ -138,9 +166,24 @@ const api: NovaApi = {
   quickHide: () => ipcRenderer.send('quick:hide'),
   quickFit: (height) => ipcRenderer.send('quick:fit', height),
   onQuickShown: (callback) => listen('quick:shown', () => callback()),
+  togglePanel: () => ipcRenderer.send('panel:toggle'),
+  panelHide: () => ipcRenderer.send('panel:hide'),
+  getPanelState: () => ipcRenderer.invoke('panel:state'),
+  onPanelState: (callback) => {
+    const listener = (_e: IpcRendererEvent, state: PanelState, shown: boolean): void => callback(state, !!shown)
+    ipcRenderer.on('panel:state', listener)
+    return () => {
+      ipcRenderer.removeListener('panel:state', listener)
+    }
+  },
+  saveLeftOff: (key, text) => ipcRenderer.invoke('games:left-off', key, text),
   hubCommand: (command) => ipcRenderer.send('hub:command', command),
   onHubCommand: (callback) => listen('hub:command', callback),
   addEvent: (event) => ipcRenderer.invoke('events:add', event),
+  saveEventMain: (event) => ipcRenderer.invoke('events:save', event),
+  removeEventMain: (id) => ipcRenderer.invoke('events:remove', id),
+  sideDisplays: () => ipcRenderer.invoke('side:displays'),
+  patchSettings: (patch) => ipcRenderer.invoke('settings:patch', patch),
   onItemLaunched: (callback) => listen('item:launched', callback),
   onUnlocked: (callback) => listen('achievements:unlocked', callback),
   weekRecap: (back) => ipcRenderer.invoke('history:week', back),
@@ -155,6 +198,7 @@ const api: NovaApi = {
 
   peekFolder: (itemId) => ipcRenderer.invoke('files:peek', itemId),
   recentFiles: () => ipcRenderer.invoke('files:recent'),
+  searchFiles: (text) => ipcRenderer.invoke('files:search', text),
   openFile: (id) => ipcRenderer.invoke('files:open', id),
   revealFile: (id) => ipcRenderer.send('files:reveal', id),
   dragFile: (id) => ipcRenderer.send('files:drag', id),

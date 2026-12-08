@@ -35,7 +35,8 @@ export function StackPopover({
   anchor: DOMRect
   onLaunch: (item: LaunchItem) => void
   onContext: (item: LaunchItem, x: number, y: number) => void
-  onEdit: (stack: LaunchItem) => void
+  /** Absent on the side screen (no editing there). */
+  onEdit?: (stack: LaunchItem) => void
   onClose: () => void
 }): React.JSX.Element {
   const kids = stack.items ?? []
@@ -125,17 +126,19 @@ export function StackPopover({
         <span className="min-w-0 flex-1 truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-faint">
           {stack.name} <span className="tabular-nums opacity-70">· {kids.length}</span>
         </span>
-        <button
-          className="peek-reveal !opacity-100"
-          title="Edit this stack"
-          aria-label={`Edit ${stack.name}`}
-          onClick={() => {
-            onClose()
-            onEdit(stack)
-          }}
-        >
-          <Pencil size={13} />
-        </button>
+        {onEdit && (
+          <button
+            className="peek-reveal !opacity-100"
+            title="Edit this stack"
+            aria-label={`Edit ${stack.name}`}
+            onClick={() => {
+              onClose()
+              onEdit(stack)
+            }}
+          >
+            <Pencil size={13} />
+          </button>
+        )}
       </div>
       <div
         className="stack-pop-grid"
