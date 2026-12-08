@@ -69,7 +69,7 @@ import {
   unstack,
   withChildren
 } from '@shared/stacks'
-import { WHATS_NEW } from './lib/whatsNew'
+import { whatsNewFor } from './lib/whatsNew'
 import { ARROW_DIRECTIONS, moveFocus } from './lib/boardNav'
 import { useRecentFiles } from './state/files'
 import { reservedShortcuts } from './lib/shortcuts'
@@ -1053,10 +1053,14 @@ function App(): React.JSX.Element {
       show({ message: 'Nova is in the tray now: reminders keep working', tone: 'success' }, 3000)
   }
 
-  // What's new, once per update. A fresh install (still on the welcome) and versions without notes are marked
-  // as seen quietly.
+  // What's new, once per update: the newest card not seen yet (a patch without notes of its own still shows the
+  // card of the version it brings, e.g. 2.6 → 3.0.1). A fresh install (still on the welcome) and an update with
+  // nothing new to show are marked as seen quietly.
   const version = appInfo?.version ?? ''
-  const whatsNew = version && settings.seenVersion !== version ? WHATS_NEW[version] : undefined
+  const whatsNew =
+    version && settings.seenVersion !== version
+      ? whatsNewFor(version, settings.seenVersion)
+      : undefined
   const freshInstall =
     !settings.welcomed && sections.every((s) => s.items.every((i) => i.kind === 'path'))
   const quietlySeen = !!version && settings.seenVersion !== version && (!whatsNew || freshInstall)

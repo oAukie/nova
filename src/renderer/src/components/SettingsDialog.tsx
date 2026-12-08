@@ -614,14 +614,8 @@ function updateText(s: UpdateStatus | null): string {
   }
 }
 
-/** Version status, Check now / Restart to update, and the auto-update switch. */
-function UpdatesSection({
-  auto,
-  onAuto
-}: {
-  auto: boolean
-  onAuto: (on: boolean) => void
-}): React.JSX.Element {
+/** The updater's status in main (null until it answers), kept current while the caller is mounted. */
+function useUpdateStatus(): UpdateStatus | null {
   const [status, setStatus] = useState<UpdateStatus | null>(null)
   useEffect(() => {
     let live = true
@@ -635,7 +629,18 @@ function UpdatesSection({
       off()
     }
   }, [])
+  return status
+}
 
+/** Version status, Check now / Restart to update, and the auto-update switch. */
+function UpdatesSection({
+  auto,
+  onAuto
+}: {
+  auto: boolean
+  onAuto: (on: boolean) => void
+}): React.JSX.Element {
+  const status = useUpdateStatus()
   const state = status?.state
   return (
     <Section title="Updates">
@@ -663,6 +668,64 @@ function UpdatesSection({
         <Switch label="Update automatically" on={auto} onChange={onAuto} />
       </Row>
     </Section>
+  )
+}
+
+/** The short status after the footer's Check for updates button ('' = nothing to say). */
+function versionNote(s: UpdateStatus | null): string {
+  switch (s?.state) {
+    case 'checking':
+      return 'Checking…'
+    case 'downloading':
+      return `Downloading Nova ${s.version}… ${s.percent}%`
+    case 'none':
+      return 'You’re up to date.'
+    case 'error':
+      return s.message
+    case 'disabled':
+      return 'Only the installed Nova checks for updates.'
+    default:
+      return ''
+  }
+}
+
+/**
+ * The footer (3.0.1): Nova's version with its own Check for updates button, the same check as Updates → Check now.
+ * A downloaded update turns it into Restart to update.
+ */
+function VersionLine({ info }: { info: AppInfo | null }): React.JSX.Element {
+  const status = useUpdateStatus()
+  const state = status?.state
+  const busy = state === 'checking' || state === 'downloading'
+  const note = versionNote(status)
+  return (
+    <span className="flex min-w-0 items-center gap-2.5">
+      <span className="shrink-0">
+        Nova {info?.version ?? ''}
+        {info && !info.packaged ? ' (running from source)' : ''}
+      </span>
+      {status?.state === 'ready' ? (
+        <button
+          className="flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-accent hover:bg-white/5"
+          onClick={() => window.api.installUpdate()}
+        >
+          <RotateCw size={12} /> Restart to update to {status.version}
+        </button>
+      ) : (
+        <button
+          className="flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-ink-dim hover:bg-white/5 hover:text-ink disabled:pointer-events-none disabled:opacity-50"
+          disabled={!status || state === 'disabled' || busy}
+          onClick={() => window.api.checkForUpdates().catch(() => {})}
+        >
+          <RefreshCw size={12} className={busy ? 'animate-spin' : ''} /> Check for updates
+        </button>
+      )}
+      {note && (
+        <span className="truncate" aria-live="polite">
+          {note}
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -1749,13 +1812,10 @@ export function SettingsDialog({
 
         <DataSection settings={settings} change={change} />
 
-        <div className="flex items-center justify-between pb-1 pt-3 text-[12px] text-ink-faint">
-          <span>
-            Nova {info?.version ?? ''}
-            {info && !info.packaged ? ' (running from source)' : ''}
-          </span>
+        <div className="flex items-center justify-between gap-3 pb-1 pt-3 text-[12px] text-ink-faint">
+          <VersionLine info={info} />
           <button
-            className="flex items-center gap-1.5 hover:text-ink"
+            className="flex shrink-0 items-center gap-1.5 hover:text-ink"
             onClick={() => window.api.openDataFolder()}
           >
             <FolderOpen size={13} /> Open data folder

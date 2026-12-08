@@ -35,7 +35,28 @@ export function getUpdateStatus(): UpdateStatus {
   return status
 }
 
+/** Dev only (NOVA_FAKE_UPDATE=check:<version>): the version a click on Check pretends to find. */
+let fakeVersion = ''
+
+/** Dev: checking (1 s) → downloading 0–100 % (about 3 s) → ready, with nothing downloaded or installed. */
+function fakeCheck(): void {
+  if (status.state === 'checking' || status.state === 'downloading' || status.state === 'ready') return
+  log('updater: (dev) pretend check, finds', fakeVersion)
+  set({ state: 'checking' })
+  setTimeout(() => {
+    let percent = 0
+    set({ state: 'downloading', version: fakeVersion, percent })
+    const tick = setInterval(() => {
+      percent = Math.min(100, percent + 20)
+      if (percent < 100) return set({ state: 'downloading', version: fakeVersion, percent })
+      clearInterval(tick)
+      set({ state: 'ready', version: fakeVersion })
+    }, 600)
+  }, 1000)
+}
+
 export async function checkForUpdates(): Promise<void> {
+  if (fakeVersion) return fakeCheck()
   if (!initialized) return
   // Nothing to do while a download is running or an update is waiting to install.
   if (status.state === 'checking' || status.state === 'downloading' || status.state === 'ready') return
@@ -87,8 +108,13 @@ export function initUpdater(window: BrowserWindow): void {
   if (!app.isPackaged) {
     log('updater: skipped (not packaged)')
     // Dev only: NOVA_FAKE_UPDATE=1.2.9 pretends that version finished downloading, to test the "ready" notice.
-    const fake = process.env.NOVA_FAKE_UPDATE ?? ''
-    if (/^\d+\.\d+\.\d+$/.test(fake)) setTimeout(() => set({ state: 'ready', version: fake }), 4000)
+    // NOVA_FAKE_UPDATE=check:1.2.9 waits for a click on Check now / Check for updates and then pretends to find,
+    // download and get that version ready (3.0.1).
+    const fake = /^(check:)?(\d+\.\d+\.\d+)$/.exec(process.env.NOVA_FAKE_UPDATE ?? '')
+    if (fake?.[1]) {
+      fakeVersion = fake[2]
+      status = { state: 'idle' }
+    } else if (fake) setTimeout(() => set({ state: 'ready', version: fake[2] }), 4000)
     return
   }
   autoUpdater.logger = {

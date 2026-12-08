@@ -1,5 +1,6 @@
-// The "What's new" card shown once after an update (2.3). Only versions listed here get a card; a patch release
-// without an entry just updates quietly.
+// The "What's new" card shown once after an update (2.3). Only versions listed here get a card. A patch release
+// without an entry of its own shows the newest card you haven't seen yet (2.6 → 3.0.1 still shows 3.0's), else it
+// updates quietly (3.0.0 → 3.0.1).
 
 export interface WhatsNew {
   title: string
@@ -68,4 +69,33 @@ export const WHATS_NEW: Record<string, WhatsNew> = {
     ],
     tryThis: 'remind me in 20 min to stretch'
   }
+}
+
+const versionParts = (v: string): number[] => v.split('.').map((n) => Number.parseInt(n, 10) || 0)
+
+/** Negative when a is older than b, 0 when they're the same version, positive when a is newer ('3.0.1' vs '3.0.0'). */
+export function compareVersions(a: string, b: string): number {
+  const x = versionParts(a)
+  const y = versionParts(b)
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0)
+    if (d) return d
+  }
+  return 0
+}
+
+/**
+ * The card to show after an update: the newest notes up to the running version that are newer than the last version
+ * whose card was seen. Undefined = nothing new to show.
+ */
+export function whatsNewFor(
+  version: string,
+  seen: string | undefined,
+  notes: Record<string, WhatsNew> = WHATS_NEW
+): WhatsNew | undefined {
+  const fits = Object.keys(notes)
+    .filter((v) => compareVersions(v, version) <= 0 && (!seen || compareVersions(v, seen) > 0))
+    .sort(compareVersions)
+  const newest = fits[fits.length - 1]
+  return newest ? notes[newest] : undefined
 }
