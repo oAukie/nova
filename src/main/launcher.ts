@@ -19,7 +19,8 @@ import { log } from './log'
 
 const isUri = (t: string): boolean => /^[a-z][a-z0-9+.-]*:\/\//i.test(t)
 const isPath = (t: string): boolean => isAbsolute(t) && /^([a-z]:\\|\\\\)/i.test(t)
-const BLOCKED_SCHEMES = /^(javascript|data|vbscript|file):/i
+// 3.1: also Windows link types known from attacks (a tile could come from someone else's backup).
+const BLOCKED_SCHEMES = /^(javascript|data|vbscript|file|ms-msdt|search-ms|search|ms-officecmd|ms-appinstaller):/i
 
 /** Start menu apps (Win32, Store/UWP, anything with an AppID) open through the shell's Apps folder. */
 function openAppsFolderItem(appId: string): void {

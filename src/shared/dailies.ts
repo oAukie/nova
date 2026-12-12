@@ -3,6 +3,7 @@
 // Local times walk calendar days (new Date(y, m, d, h, mi)), so a reset stays at the same wall-clock time across
 // daylight-saving changes; a time that doesn't exist that night (spring forward) lands where Date puts it.
 import type { Dailies, DailyItem, ResetRule } from './types'
+import { countdownLabel } from './events'
 
 export const DAILIES_MAX = 20
 export const DAILY_TEXT_MAX = 80
@@ -127,4 +128,9 @@ export function cleanDailies(raw: unknown): Dailies | null {
     if (items.length >= DAILIES_MAX) break
   }
   return items.length ? { rule: cleanRule(r.rule), items } : null
+}
+
+/** 3.1: the dailies reminder's title with the real time left (a check after sleep or unlock can run late). */
+export function dailiesAlertTitle(resetAt: number, now: number): string {
+  return resetAt > now ? `Dailies reset in ${countdownLabel(resetAt - now)}` : 'Dailies reset now'
 }

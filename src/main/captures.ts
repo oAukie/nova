@@ -15,6 +15,7 @@ import { isNovaSender, liveFeed, broadcast } from './windows'
 import { DRY_LAUNCH, QUIET } from './dev'
 import { showNotification } from './notify'
 import { log } from './log'
+import { importBackground } from './icons'
 import { DEMO } from './demo'
 
 const IMAGE = new Set(['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif'])
@@ -473,6 +474,15 @@ export function initCaptures(): void {
     const p = isNovaSender(e.sender) && typeof id === 'string' ? byId.get(id) : undefined
     if (!p || !IMAGE.has(extname(p).toLowerCase())) return false
     return copyImage(p)
+  })
+  // 3.1: "Use as Nova's background": a COPY of the screenshot goes into Nova's own folder as bg-<hash> (≤ 40 MB, a real
+  // picture by its first bytes); the screenshot itself is never touched.
+  ipcMain.handle('captures:as-background', async (e, id: unknown) => {
+    const p = isNovaSender(e.sender) && typeof id === 'string' ? byId.get(id) : undefined
+    if (!p || !IMAGE.has(extname(p).toLowerCase())) return null
+    const name = await importBackground(p).catch(() => null)
+    log('captures: used a screenshot as the background', name ? 'ok' : 'refused')
+    return name
   })
   ipcMain.handle('captures:copy-last', (e) => (isNovaSender(e.sender) ? copyLastShot() : { ok: false }))
   ipcMain.handle('captures:favorite', async (e, id: unknown, on: unknown) => {

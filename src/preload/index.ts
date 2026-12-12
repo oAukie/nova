@@ -123,6 +123,7 @@ const api: NovaApi = {
   openCapture: (id) => ipcRenderer.send('captures:open', id),
   revealCapture: (id) => ipcRenderer.send('captures:reveal', id),
   copyCapture: (id) => ipcRenderer.invoke('captures:copy', id),
+  captureAsBackground: (id) => ipcRenderer.invoke('captures:as-background', id),
 
   achievements: () => ipcRenderer.invoke('games:achievements'),
   achievementDetail: (key) => ipcRenderer.invoke('games:achievement-detail', key),

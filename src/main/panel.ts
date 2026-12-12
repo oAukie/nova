@@ -12,7 +12,7 @@ import { is } from '@electron-toolkit/utils'
 import { LEFT_OFF_MAX, type GameMeta, type PanelState } from '@shared/types'
 import { withDefaults, type FullSettings } from '@shared/settings'
 import { getConfig, saveConfig } from './store'
-import { broadcast, isNovaSender, registerWindow, senderRole } from './windows'
+import { broadcast, isNovaSender, novaWebPreferences, registerWindow, senderRole } from './windows'
 import { currentGame, onCurrentGameChange, setPanelWatching } from './activity'
 import { QUIET } from './dev'
 import { log } from './log'
@@ -51,10 +51,7 @@ function create(): BrowserWindow {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
-    }
+    webPreferences: novaWebPreferences()
   })
   w.setAlwaysOnTop(true, 'pop-up-menu')
   registerWindow('panel', w)

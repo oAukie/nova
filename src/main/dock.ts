@@ -10,7 +10,7 @@ import { is } from '@electron-toolkit/utils'
 import { withDefaults, type FullSettings } from '@shared/settings'
 import { allItems } from '@shared/profiles'
 import { getConfig, paths, saveConfig } from './store'
-import { broadcast, getWindow, isNovaSender, registerWindow, senderRole } from './windows'
+import { broadcast, getWindow, isNovaSender, novaWebPreferences, registerWindow, senderRole } from './windows'
 import { getFullscreen, onFullscreenChange, setDockWatching, type Fullscreen } from './activity'
 import { addTrayExtras, refreshTrayMenu, showWindow } from './behavior'
 import { log } from './log'
@@ -111,10 +111,7 @@ function create(): BrowserWindow {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
-    }
+    webPreferences: novaWebPreferences()
   })
   keepOnTop(win)
   registerWindow('dock', win)

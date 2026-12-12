@@ -2,9 +2,10 @@
 import { net, protocol } from 'electron'
 import { createHash } from 'crypto'
 import { promises as fs } from 'fs'
-import { basename, extname, join } from 'path'
+import { basename, join } from 'path'
 import { pathToFileURL } from 'url'
 import { paths } from './store'
+import { iconImageExt, MAX_IMAGE, pictureExt } from '@shared/pictures'
 
 export const ICON_SCHEME = 'nova-icon'
 
@@ -36,27 +37,19 @@ const IMAGE_EXT: Record<string, string> = {
   'image/gif': '.gif'
 }
 
-/** Copies a user-chosen image into the icons folder. Returns the new file name. */
-export async function importImage(src: string): Promise<string> {
+/**
+ * Copies a user-chosen icon or cover into the icons folder. Returns the new file name, or null when it's over
+ * 10 MB or not a real picture (3.1: checked by its first bytes, so a renamed file can't pass as one).
+ */
+export async function importImage(src: string): Promise<string | null> {
+  const stat = await fs.stat(src)
+  if (!stat.isFile() || stat.size > MAX_IMAGE) return null
   const data = await fs.readFile(src)
-  const ext = extname(src).toLowerCase() || '.png'
+  const ext = iconImageExt(data)
+  if (!ext) return null
   const name = `custom-${hash(data)}${ext}`
   await fs.writeFile(join(paths.icons, name), data)
   return name
-}
-
-/** Picture type from its first bytes (Windows' own wallpaper copy has no file extension). */
-function pictureExt(data: Buffer): string | null {
-  if (data[0] === 0xff && data[1] === 0xd8) return '.jpg'
-  if (data.subarray(0, 4).toString('hex') === '89504e47') return '.png'
-  if (data.subarray(0, 2).toString('latin1') === 'BM') return '.bmp'
-  if (data.subarray(0, 3).toString('latin1') === 'GIF') return '.gif'
-  if (
-    data.subarray(0, 4).toString('latin1') === 'RIFF' &&
-    data.subarray(8, 12).toString('latin1') === 'WEBP'
-  )
-    return '.webp'
-  return null
 }
 
 export const MAX_BACKGROUND = 40 * 1024 * 1024
@@ -117,7 +110,9 @@ function iconCandidates(html: string, base: string): string[] {
     if (/\.svg(\?|$)/i.test(href)) score = 150 // scalable; good but apple-touch icons look nicer on tiles
     if (rel.includes('mask-icon')) score = 1 // single-color silhouettes
     try {
-      found.push({ href: new URL(href, base).toString(), score })
+      const url = new URL(href, base)
+      // 3.1: only web addresses; a page can't make Nova copy a local file (file:, data:, …).
+      if (/^https?:$/.test(url.protocol)) found.push({ href: url.toString(), score })
     } catch {
       /* ignore bad hrefs */
     }

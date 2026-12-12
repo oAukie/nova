@@ -1,6 +1,7 @@
 import { useEffect, useState, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'motion/react'
-import { CornerDownLeft, Search } from 'lucide-react'
+import { CornerDownLeft, History, Search, X } from 'lucide-react'
 import { clockParts, greetingFor } from '../lib/time'
 import { useClock } from '../state/clock'
 import { NowPlaying, type NowPlayingPrefs } from './NowPlaying'
@@ -99,6 +100,64 @@ interface SearchProps {
   onMove: (delta: number) => void
   topMatch?: string
   inputRef: RefObject<HTMLInputElement | null>
+  /** 3.1: recent searches, listed under the empty box while it has focus; ↑ brings the newest back. */
+  recent?: string[]
+  onRemoveRecent?: (query: string) => void
+  onClearRecent?: () => void
+}
+
+/** Recent searches under the search box: portaled with no-drag like every menu (see ContextMenu). */
+function RecentSearchList({
+  rect,
+  list,
+  onPick,
+  onRemove,
+  onClear
+}: {
+  rect: DOMRect
+  list: string[]
+  onPick: (q: string) => void
+  onRemove?: (q: string) => void
+  onClear?: () => void
+}): React.JSX.Element {
+  // Clicks must not take focus from the box (the list closes when it loses focus).
+  const keep = (e: React.MouseEvent): void => e.preventDefault()
+  return createPortal(
+    <div
+      className="recent-searches modal no-drag fixed z-50 rounded-xl p-1.5"
+      style={{ left: rect.left, top: rect.bottom + 6, width: rect.width }}
+      onMouseDown={keep}
+      role="listbox"
+      aria-label="Recent searches"
+    >
+      <div className="recent-searches-head">
+        <span>Recent searches</span>
+        {onClear && (
+          <button className="recent-searches-clear" onClick={onClear}>
+            Clear
+          </button>
+        )}
+      </div>
+      {list.map((q) => (
+        <div key={q} className="recent-search-row" role="option" aria-selected={false}>
+          <button className="recent-search-pick" onClick={() => onPick(q)} title={q}>
+            <History size={14} strokeWidth={1.8} className="shrink-0 text-ink-faint" />
+            <span className="truncate">{q}</span>
+          </button>
+          {onRemove && (
+            <button
+              className="recent-search-remove"
+              aria-label={`Forget ${q}`}
+              onClick={() => onRemove(q)}
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
+      ))}
+    </div>,
+    document.body
+  )
 }
 
 function SearchBar({
@@ -107,10 +166,30 @@ function SearchBar({
   onSubmit,
   onMove,
   topMatch,
-  inputRef
+  inputRef,
+  recent,
+  onRemoveRecent,
+  onClearRecent
 }: SearchProps): React.JSX.Element {
+  // Where the box is (read when it gets focus, in the handler; the list closes on blur, resize and scroll).
+  const [boxRect, setBoxRect] = useState<DOMRect | null>(null)
+  useEffect(() => {
+    if (!boxRect) return
+    const close = (): void => setBoxRect(null)
+    window.addEventListener('resize', close)
+    window.addEventListener('scroll', close, true)
+    return () => {
+      window.removeEventListener('resize', close)
+      window.removeEventListener('scroll', close, true)
+    }
+  }, [boxRect])
+  const showRecent = !!boxRect && !query && !!recent?.length
   return (
-    <label className="glass spot group flex h-12 w-[440px] max-w-full items-center gap-3 rounded-2xl px-4 transition-colors focus-within:border-accent/60">
+    <label
+      className="glass spot group flex h-12 w-[440px] max-w-full items-center gap-3 rounded-2xl px-4 transition-colors focus-within:border-accent/60"
+      onFocus={(e) => setBoxRect(e.currentTarget.getBoundingClientRect())}
+      onBlur={() => setBoxRect(null)}
+    >
       <Search
         size={18}
         strokeWidth={1.8}
@@ -129,10 +208,14 @@ function SearchBar({
             e.key === 'ArrowLeft'
           ) {
             if (!query) {
-              // An empty box: ↓ goes down into the board (App moves focus to the first tile).
+              // An empty box: ↓ goes down into the board (App moves focus to the first tile); ↑ brings back the
+              // newest recent search (3.1).
               if (e.key === 'ArrowDown') {
                 e.preventDefault()
                 onMove(1)
+              } else if (e.key === 'ArrowUp' && recent?.length) {
+                e.preventDefault()
+                onQuery(recent[0])
               }
               return
             }
@@ -160,6 +243,15 @@ function SearchBar({
         </span>
       ) : (
         <span className="kbd shrink-0">Ctrl K</span>
+      )}
+      {showRecent && boxRect && recent && (
+        <RecentSearchList
+          rect={boxRect}
+          list={recent}
+          onPick={onQuery}
+          onRemove={onRemoveRecent}
+          onClear={onClearRecent}
+        />
       )}
     </label>
   )

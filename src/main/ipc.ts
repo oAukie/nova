@@ -6,6 +6,8 @@ import {
   ipcMain,
   nativeImage,
   shell,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
   type OpenDialogOptions
 } from 'electron'
 import { promises as fs } from 'fs'
@@ -88,28 +90,56 @@ function desktopWallpaper(): Promise<string | null> {
   })
 }
 
+/** Channels a page that isn't one of Nova's windows tried (logged once each). */
+const refused = new Set<string>()
+function refuse(channel: string): void {
+  if (refused.has(channel)) return
+  refused.add(channel)
+  log('ipc: refused', channel, 'from a page that isn’t Nova')
+}
+
+type Invoke = (e: IpcMainInvokeEvent, ...args: never[]) => unknown
+type Message = (e: IpcMainEvent, ...args: never[]) => void
+
+/** 3.1: every channel answers Nova's own windows only (web panel guests and any other page get nothing). */
+function handle(channel: string, fn: Invoke): void {
+  ipcMain.handle(channel, (e, ...args: unknown[]) => {
+    if (!isNovaSender(e.sender)) return refuse(channel)
+    return (fn as (e: IpcMainInvokeEvent, ...a: unknown[]) => unknown)(e, ...args)
+  })
+}
+function on(channel: string, fn: Message): void {
+  ipcMain.on(channel, (e, ...args: unknown[]) => {
+    if (!isNovaSender(e.sender)) {
+      e.returnValue = false // a sendSync caller must never hang
+      return refuse(channel)
+    }
+    ;(fn as (e: IpcMainEvent, ...a: unknown[]) => void)(e, ...args)
+  })
+}
+
 export function registerIpc(): void {
-  ipcMain.handle('config:get', () => {
+  handle('config:get', () => {
     const c = getConfig()
     log('config sent to UI', c.sections.map((s) => `${s.title}:${s.items.length}`).join(' '))
     return c
   })
   // Follow-ups (settings, running apps, timer, old pictures) run as config save hooks (see index.ts).
-  ipcMain.handle('config:save', async (e, next: unknown) => {
+  handle('config:save', async (e, next: unknown) => {
     if (!isNovaSender(e.sender)) return
     const saving = saveConfig(next) // updates main's copy right away
     broadcastOthers(e.sender, 'config:changed', getConfig()) // e.g. the dock follows the hub's changes
     await saving
   })
-  ipcMain.handle('profile:switch', (e, id: unknown) => {
+  handle('profile:switch', (e, id: unknown) => {
     if (isNovaSender(e.sender) && typeof id === 'string') switchProfile(id, 'picked in Nova')
   })
-  ipcMain.handle('app:info', () => appInfo())
-  ipcMain.handle('app:open-data-folder', async () => {
+  handle('app:info', () => appInfo())
+  handle('app:open-data-folder', async () => {
     await shell.openPath(paths.root)
   })
 
-  ipcMain.handle('backup:export', async (e) => {
+  handle('backup:export', async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const stamp = new Date().toISOString().slice(0, 10)
     const options = {
@@ -123,7 +153,7 @@ export function registerIpc(): void {
     if (res.canceled || !res.filePath) return null
     return exportBackup(res.filePath)
   })
-  ipcMain.handle('backup:choose-restore', async (e) => {
+  handle('backup:choose-restore', async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const options: OpenDialogOptions = {
       title: 'Restore Nova from a backup',
@@ -136,15 +166,15 @@ export function registerIpc(): void {
     if (res.canceled || !res.filePaths[0]) return null
     return readRestoreSource(res.filePaths[0])
   })
-  ipcMain.handle('backup:apply-restore', async () => {
+  handle('backup:apply-restore', async () => {
     await applyPendingRestore() // saveConfig runs the save hooks (settings, tracking, …)
   })
 
-  ipcMain.handle('update:get', () => getUpdateStatus())
-  ipcMain.handle('update:check', () => checkForUpdates())
-  ipcMain.on('update:install', () => installUpdate())
+  handle('update:get', () => getUpdateStatus())
+  handle('update:check', () => checkForUpdates())
+  on('update:install', () => installUpdate())
 
-  ipcMain.handle('item:launch', async (e, id: string): Promise<LaunchResult> => {
+  handle('item:launch', async (e, id: string): Promise<LaunchResult> => {
     const item = findItem(id)
     if (!item) return { ok: false, error: 'That tile no longer exists.' }
     try {
@@ -158,7 +188,7 @@ export function registerIpc(): void {
   })
 
   // The Quick bar (or a jump list entry) asks the hub for something: bring it forward and pass the command on.
-  ipcMain.on('hub:command', (e, raw: unknown) => {
+  on('hub:command', (e, raw: unknown) => {
     const command = isNovaSender(e.sender) ? cleanCommand(raw) : null
     const main = getWindow('main')
     if (!command || !main) return
@@ -178,7 +208,7 @@ export function registerIpc(): void {
 
   // Search results that aren't pinned. The renderer only names them; main checks they really are a Start
   // menu app or an installed library game before opening anything.
-  ipcMain.handle('found:launch', async (_e, kind: unknown, key: unknown): Promise<LaunchResult> => {
+  handle('found:launch', async (_e, kind: unknown, key: unknown): Promise<LaunchResult> => {
     if (typeof key !== 'string' || !key) return { ok: false, error: 'Unknown item.' }
     try {
       if (kind === 'game') {
@@ -202,7 +232,7 @@ export function registerIpc(): void {
     return { ok: false, error: 'Unknown item.' }
   })
 
-  ipcMain.handle('web:search', async (e, query: unknown) => {
+  handle('web:search', async (e, query: unknown) => {
     if (!isNovaSender(e.sender) || typeof query !== 'string') return false
     const target = webTarget(query, withDefaults(getConfig().settings).searchEngine)
     if (!target || !/^https?:\/\//i.test(target.url)) return false
@@ -216,7 +246,7 @@ export function registerIpc(): void {
 
   // 3.0: "yt lofi" → the shortcut's site. Main matches the text against its own settings, so the page can't send an
   // address of its own.
-  ipcMain.handle('web:shortcut', async (e, query: unknown) => {
+  handle('web:shortcut', async (e, query: unknown) => {
     if (!isNovaSender(e.sender) || typeof query !== 'string' || query.length > 400) return false
     const m = matchSearchShortcut(query, withDefaults(getConfig().settings).searchShortcuts)
     if (!m) return false
@@ -224,15 +254,15 @@ export function registerIpc(): void {
     return r.ok
   })
 
-  ipcMain.handle('item:reveal', (_e, id: string) => {
+  handle('item:reveal', (_e, id: string) => {
     const item = findItem(id)
     if (item) revealItem(item)
   })
 
-  ipcMain.handle('apps:scan', (_e, force?: boolean) => scanStartApps(!!force))
-  ipcMain.handle('games:scan', (_e, force?: boolean) => scanGames(!!force))
+  handle('apps:scan', (_e, force?: boolean) => scanStartApps(!!force))
+  handle('games:scan', (_e, force?: boolean) => scanGames(!!force))
 
-  ipcMain.handle(
+  handle(
     'paths:pick',
     async (e, kind: 'folder' | 'file' | 'program'): Promise<PickedPath[]> => {
       const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
@@ -268,7 +298,7 @@ export function registerIpc(): void {
     }
   )
 
-  ipcMain.handle('image:pick', async (e) => {
+  handle('image:pick', async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const options: OpenDialogOptions = {
       title: 'Choose an icon image',
@@ -279,15 +309,27 @@ export function registerIpc(): void {
       ? await dialog.showOpenDialog(win, options)
       : await dialog.showOpenDialog(options)
     if (res.canceled || !res.filePaths[0]) return null
-    return importImage(res.filePaths[0])
+    const name = await importImage(res.filePaths[0]).catch(() => null)
+    if (!name) {
+      log('image: refused a picture (too big or not a picture)')
+      const box = {
+        type: 'info' as const,
+        title: 'Nova',
+        message: 'That picture can’t be used.',
+        detail: 'Pick a PNG, JPG, WebP, GIF, ICO or SVG file under 10 MB.'
+      }
+      if (win) await dialog.showMessageBox(win, box)
+      else await dialog.showMessageBox(box)
+    }
+    return name
   })
 
-  ipcMain.handle('favicon:fetch', (_e, url: string) => fetchFavicon(url))
+  handle('favicon:fetch', (_e, url: string) => fetchFavicon(url))
   // 2.6: installed browsers for "Open in" (ids, names, icons; never the exe paths).
-  ipcMain.handle('browsers:list', (e) => (isNovaSender(e.sender) ? listBrowsers() : []))
+  handle('browsers:list', (e) => (isNovaSender(e.sender) ? listBrowsers() : []))
 
   // Settings → Background → Image.
-  ipcMain.handle('background:pick', async (e) => {
+  handle('background:pick', async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender) ?? undefined
     const options: OpenDialogOptions = {
       title: 'Choose a background picture',
@@ -302,7 +344,7 @@ export function registerIpc(): void {
   })
   // Themes (2.6): a .novatheme file where the user picks. DRY_LAUNCH: no dialogs; export writes into the data folder
   // and import reads theme-import.novatheme from there.
-  ipcMain.handle(
+  handle(
     'theme:export',
     async (e, raw: unknown, withPicture: unknown): Promise<ThemeExport> => {
       const win = isNovaSender(e.sender) ? BrowserWindow.fromWebContents(e.sender) : null
@@ -335,7 +377,7 @@ export function registerIpc(): void {
       return { ok: true, name: basename(target) }
     }
   )
-  ipcMain.handle('theme:import', async (e): Promise<ThemeImport> => {
+  handle('theme:import', async (e): Promise<ThemeImport> => {
     const win = isNovaSender(e.sender) ? BrowserWindow.fromWebContents(e.sender) : null
     if (!win) return { ok: false }
     let file: string | undefined
@@ -372,7 +414,7 @@ export function registerIpc(): void {
   // Adaptive accent (2.6): colors from a game cover (plain file names in the icons folder only; cached per file),
   // and the hub's choice passed on to the dock and the Quick bar.
   const palettes = new Map<string, [string, string] | null>()
-  ipcMain.handle('art:palette', (e, file: unknown) => {
+  handle('art:palette', (e, file: unknown) => {
     if (
       !isNovaSender(e.sender) ||
       typeof file !== 'string' ||
@@ -397,23 +439,23 @@ export function registerIpc(): void {
     return colors
   })
   let adaptive: [string, string] | null = null
-  ipcMain.on('look:accent', (e, raw: unknown) => {
+  on('look:accent', (e, raw: unknown) => {
     if (senderRole(e.sender) !== 'main') return
     const next = cleanColors(raw) ?? null
     if (next?.join() === adaptive?.join()) return
     adaptive = next
     broadcastOthers(e.sender, 'look:accent', adaptive)
   })
-  ipcMain.handle('look:get-accent', (e) => (isNovaSender(e.sender) ? adaptive : null))
+  handle('look:get-accent', (e) => (isNovaSender(e.sender) ? adaptive : null))
 
-  ipcMain.handle('background:wallpaper', async () => {
+  handle('background:wallpaper', async () => {
     const file = await desktopWallpaper()
     return file ? importBackground(file).catch(() => null) : null
   })
 
   // Steam playtime (fresh) and wide art for the game spotlight (copied/downloaded on demand).
-  ipcMain.handle('games:stats', () => steamPlaytime().catch(() => ({})))
-  ipcMain.handle('games:art', async (_e, key: unknown) => {
+  handle('games:stats', () => steamPlaytime().catch(() => ({})))
+  handle('games:art', async (_e, key: unknown) => {
     if (typeof key !== 'string') return null
     // Demo mode (dev): the made-up library carries its own art; Steam and Epic are never asked.
     const steam = DEMO ? null : /^steam:(\d+)$/.exec(key)
@@ -426,24 +468,24 @@ export function registerIpc(): void {
   })
 
   // Steam achievement progress (read from Steam's local stats files).
-  ipcMain.handle('games:achievements', (e) =>
+  handle('games:achievements', (e) =>
     isNovaSender(e.sender) ? scanAchievements().catch(() => ({})) : {}
   )
-  ipcMain.handle('games:achievement-detail', (e, key: unknown) =>
+  handle('games:achievement-detail', (e, key: unknown) =>
     isNovaSender(e.sender) && typeof key === 'string'
       ? achievementDetail(key).catch(() => null)
       : null
   )
 
-  ipcMain.handle('notes:get', () => loadNotes())
-  ipcMain.handle('notes:save', (_e, data: unknown) => saveNotes(data))
-  ipcMain.handle('notes:add-todo', (e, text: unknown) =>
+  handle('notes:get', () => loadNotes())
+  handle('notes:save', (_e, data: unknown) => saveNotes(data))
+  handle('notes:add-todo', (e, text: unknown) =>
     isNovaSender(e.sender) ? addToNotes('todo', text) : undefined
   )
-  ipcMain.handle('notes:append', (e, text: unknown) =>
+  handle('notes:append', (e, text: unknown) =>
     isNovaSender(e.sender) ? addToNotes('note', text) : undefined
   )
-  ipcMain.on('notes:save-sync', (e, data: unknown) => {
+  on('notes:save-sync', (e, data: unknown) => {
     try {
       saveNotesSync(data)
       e.returnValue = true

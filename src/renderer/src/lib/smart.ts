@@ -620,9 +620,8 @@ function action(q: string, ctx: SmartContext): SmartResult | null {
     return act(
       'Open the in-game panel',
       'Notes, dailies, timer and music over your game',
-      { type: 'panel' },
-      n !== 'panel'
-    ) // plain "panel": Control Panel & co. stay first
+      { type: 'panel' }
+    ) // 3.1: plain "panel" too (Control Panel & co. follow right after)
   if (
     /^(the )?(controller|gamepad|couch|tv)( view| mode)?$|^(open|show) (the )?(controller|gamepad|tv) (view|mode)$/.test(
       n
@@ -762,6 +761,9 @@ export function smartQuery(q: string, ctx: SmartContext): SmartResult | null {
   if (!q.trim() || q.length > 200) return null
   const a = action(q, ctx)
   if (a?.top) return a
+  // 3.1: Nova's own commands also beat a search shortcut when they aren't first in the list ("go to Play" with a
+  // "go" shortcut); only an unsure reminder ("r lofi at 9pm") gives way to the shortcut.
+  if (a?.kind === 'action' && a.action.type !== 'event') return a
   return shortcut(q, ctx) ?? a ?? conversion(q) ?? calc(q)
 }
 

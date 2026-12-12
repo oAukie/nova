@@ -27,6 +27,7 @@ import { allItems, MAIN_PROFILE, tidyProfiles } from '@shared/profiles'
 import { STACK_MAX } from '@shared/stacks'
 import { cleanLaunchOptions, withLaunchOptions } from '@shared/launch'
 import { cleanPages } from '@shared/layout'
+import { configBackupName } from '@shared/configFile'
 import { log } from './log'
 
 export const paths = {
@@ -316,17 +317,19 @@ export async function loadConfig(): Promise<NovaConfig> {
   try {
     const text = await fs.readFile(paths.config, 'utf8')
     const raw = JSON.parse(text) as { version?: number }
-    if (raw?.version !== 3) {
-      // First start of a new major version: keep the old file once (flag wx), in case anyone goes back.
-      // Nova 2.x files → config.v2-backup.json (3.0 pages); older ones → config.v1-backup.json (2.0 profiles).
-      const name = raw?.version === 2 ? 'config.v2-backup.json' : 'config.v1-backup.json'
-      const backup = join(paths.root, name)
+    // First start of a new major version: keep the old file once (flag wx), in case anyone goes back. 3.1: a file
+    // from a NEWER Nova is kept as config.v<N>-backup.json (not mistaken for a version 1 file).
+    const keep = configBackupName(raw?.version)
+    if (keep) {
+      const backup = join(paths.root, keep.name)
       await fs.writeFile(backup, text, { encoding: 'utf8', flag: 'wx' }).catch(() => {})
-      log('config: upgrading from version', raw?.version, `(kept a copy as ${name})`)
+      if (keep.newer)
+        log(`config: written by a newer Nova (version ${raw?.version}); kept a copy as ${keep.name}`)
+      else log('config: upgrading from version', raw?.version, `(kept a copy as ${keep.name})`)
     }
     current = normalizeConfig(raw)
     // Write the upgraded file at once, so the next start doesn't upgrade (and log) it again.
-    if (raw?.version !== 3) await saveConfig(current)
+    if (keep) await saveConfig(current)
     log(
       'config loaded',
       paths.config,

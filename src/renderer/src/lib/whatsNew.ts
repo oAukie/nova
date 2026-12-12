@@ -10,6 +10,17 @@ export interface WhatsNew {
 }
 
 export const WHATS_NEW: Record<string, WhatsNew> = {
+  '3.1.0': {
+    title: 'Nova 3.1',
+    points: [
+      'Right-click a screenshot → Use as Nova’s background (or with its colors too). Undo puts your old look back.',
+      'Recent searches: your last 5 wait under the empty search box and in the Quick bar; ↑ brings the last one back.',
+      'Tighter security: every Nova window is sandboxed, and nothing can steer Nova’s pages to another site.',
+      'Lighter on your PC: the GPU readings and the Steam update check do far less work in the background.',
+      'Fixes: the dailies reminder says the real time left, “panel” finds the in-game panel first, and more.'
+    ],
+    tryThis: 'game panel'
+  },
   '3.0.0': {
     title: 'Nova 3.0: Nova Home',
     points: [

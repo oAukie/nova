@@ -17,10 +17,11 @@ export function LeftOffField({
   onSave: (key: string, text: string | null) => void
 }): React.JSX.Element {
   const [text, setText] = useState(leftOff?.text ?? '')
-  const [was, setWas] = useState(leftOff?.text)
-  // The saved line changed elsewhere (the recap card): follow it.
-  if (leftOff?.text !== was) {
-    setWas(leftOff?.text)
+  const [was, setWas] = useState({ key: gameKey, text: leftOff?.text })
+  // The saved line changed elsewhere (the recap card), or it's another game now (the in-game panel follows the game
+  // in front, 3.1): start from that game's line, so unsaved text never lands on the wrong game.
+  if (leftOff?.text !== was.text || gameKey !== was.key) {
+    setWas({ key: gameKey, text: leftOff?.text })
     setText(leftOff?.text ?? '')
   }
   const save = (): void => {

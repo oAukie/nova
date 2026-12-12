@@ -3,6 +3,7 @@
 // Steam keeps art in <Steam>/appcache/librarycache/<appid>/ (newer clients put each file in a hashed
 // subfolder; older clients used flat "<appid>_library_600x900.jpg" names). We copy what we need into
 // Nova's icons folder so tiles keep working even if Steam clears its cache.
+import { app } from 'electron'
 import { execFile } from 'child_process'
 import { existsSync, promises as fs } from 'fs'
 import { join, normalize } from 'path'
@@ -11,6 +12,7 @@ import type { GameDownloads, GameStats, LibraryGame } from '@shared/types'
 import { steamDownloadState } from '@shared/games'
 import { paths } from '../store'
 import { DEMO, demoPlaytime } from '../demo'
+import { log } from '../log'
 
 const execFileP = promisify(execFile)
 
@@ -150,22 +152,44 @@ export async function scanSteam(): Promise<LibraryGame[]> {
  * Steam games that aren't ready to play (an update waiting, paused, downloading or installing), read from each
  * library's appmanifest_*.acf (read-only). Steam rewrites these every few seconds while it downloads.
  */
+/** 3.1: each manifest's last answer, by path; a file is only read again when its size or modified time changes. */
+const manifests = new Map<string, { mtimeMs: number; size: number; key: string | null; state: GameDownloads[string] | null }>()
+
 export async function steamDownloads(): Promise<GameDownloads> {
   const root = await steamRoot()
   const out: GameDownloads = {}
   if (!root) return out
+  const seen = new Set<string>()
+  let reads = 0
   for (const lib of await libraryFolders(root)) {
     const steamapps = join(lib, 'steamapps')
     const files = (await fs.readdir(steamapps).catch(() => [] as string[])).filter((f) => /^appmanifest_\d+\.acf$/i.test(f))
     for (const file of files) {
-      const text = await fs.readFile(join(steamapps, file), 'utf8').catch(() => '')
-      const appid = vdfValues(text, 'appid')[0]
-      if (!appid || NOT_GAME_IDS.has(appid)) continue
-      const n = (k: string): number => Number(vdfValues(text, k)[0]) || 0
-      const d = steamDownloadState(n('StateFlags'), n('BytesToDownload'), n('BytesDownloaded'), n('BytesToStage'), n('BytesStaged'))
-      if (d) out[`steam:${appid}`] = d
+      const path = join(steamapps, file)
+      seen.add(path)
+      const st = await fs.stat(path).catch(() => null)
+      if (!st) continue
+      let known = manifests.get(path)
+      if (!known || known.mtimeMs !== st.mtimeMs || known.size !== st.size) {
+        reads++
+        const text = await fs.readFile(path, 'utf8').catch(() => '')
+        const appid = vdfValues(text, 'appid')[0]
+        const n = (k: string): number => Number(vdfValues(text, k)[0]) || 0
+        known = {
+          mtimeMs: st.mtimeMs,
+          size: st.size,
+          key: appid && !NOT_GAME_IDS.has(appid) ? `steam:${appid}` : null,
+          state: appid
+            ? steamDownloadState(n('StateFlags'), n('BytesToDownload'), n('BytesDownloaded'), n('BytesToStage'), n('BytesStaged'))
+            : null
+        }
+        manifests.set(path, known)
+      }
+      if (known.key && known.state) out[known.key] = known.state
     }
   }
+  for (const path of manifests.keys()) if (!seen.has(path)) manifests.delete(path)
+  if (reads && !app.isPackaged) log('steam downloads: read', reads, 'manifest(s) of', seen.size)
   return out
 }
 

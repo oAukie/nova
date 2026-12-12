@@ -30,6 +30,11 @@ const guests = new Set<number>()
 function lockGuest(guest: WebContents): void {
   guests.add(guest.id)
   guest.once('destroyed', () => guests.delete(guest.id))
+  guest.on('select-bluetooth-device', (e, _devices, callback) => {
+    e.preventDefault()
+    log('web panel: refused a Bluetooth device request from', hostOf(guest.getURL()))
+    callback('')
+  })
   guest.setWindowOpenHandler(({ url }) => {
     if (isWeb(url)) {
       log('web panel: new window → browser', hostOf(url))
@@ -60,6 +65,26 @@ function lockSession(): void {
   })
   s.setPermissionCheckHandler(() => false)
   s.setDevicePermissionHandler(() => false)
+  // 3.1: Electron's device pickers would otherwise pick a device on their own; screen capture is never offered.
+  s.on('select-hid-device', (e, _details, callback) => {
+    e.preventDefault()
+    log('web panel: refused a HID device request')
+    callback(null)
+  })
+  s.on('select-serial-port', (e, _ports, wc, callback) => {
+    e.preventDefault()
+    log('web panel: refused a serial port request from', hostOf(wc?.getURL() ?? ''))
+    callback('')
+  })
+  s.on('select-usb-device', (e, _details, callback) => {
+    e.preventDefault()
+    log('web panel: refused a USB device request')
+    callback()
+  })
+  s.setDisplayMediaRequestHandler((request, callback) => {
+    log('web panel: refused screen capture for', hostOf(request.securityOrigin || request.frame?.url || ''))
+    callback({})
+  })
   s.on('will-download', (e, item, wc) => {
     e.preventDefault()
     item.cancel()

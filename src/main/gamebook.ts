@@ -8,7 +8,7 @@ import { promises as fs, renameSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { Dailies, Gamebook, GamebookEntry } from '@shared/types'
 import { cleanBookKey, cleanGamebook, cleanNotes, withEntry } from '@shared/gamebook'
-import { cleanDailies, dailyStatus } from '@shared/dailies'
+import { cleanDailies, dailiesAlertTitle, dailyStatus } from '@shared/dailies'
 import { withDefaults } from '@shared/settings'
 import { findItem, getConfig, paths } from './store'
 import { broadcast, isNovaSender } from './windows'
@@ -151,20 +151,20 @@ async function nameOf(key: string): Promise<string> {
 
 async function checkAlerts(): Promise<void> {
   const now = Date.now()
-  const due: { key: string; left: number }[] = []
+  const due: { key: string; left: number; at: number }[] = []
   if (withDefaults(getConfig().settings).dailiesAlert) {
     for (const [key, entry] of Object.entries(book.games)) {
       const st = dailyStatus(entry.dailies, now)
       const at = st.nextDaily - LEAD_MS
       // The reminder time fell between the last check and now, and the reset is still ahead.
-      if (st.dailyLeft > 0 && at > lastCheck && at <= now) due.push({ key, left: st.dailyLeft })
+      if (st.dailyLeft > 0 && at > lastCheck && at <= now) due.push({ key, left: st.dailyLeft, at: st.nextDaily })
     }
   }
   lastCheck = now
   if (due.length) {
     const names = await Promise.all(due.map((d) => nameOf(d.key)))
     const body = due.map((d, i) => `${names[i]}: ${d.left} left`).join(' · ')
-    const title = FAST_EVENTS ? 'Dailies reset in 1 min' : 'Dailies reset in 1 h'
+    const title = dailiesAlertTitle(Math.min(...due.map((d) => d.at)), now)
     log('dailies alert:', title, `(${due.length} game(s))`)
     if (!QUIET) showNotification(title, body, false)
   }

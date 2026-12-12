@@ -1,16 +1,21 @@
 // Live numbers for the System widget, kept cheap enough for an always-on app:
 // - CPU load and memory come from Node's own counters (no processes spawned).
-// - GPU load/temp/VRAM come from nvidia-smi (~60ms) when an NVIDIA card is present.
+// - GPU load/temp/VRAM come from nvidia-smi when an NVIDIA card is present. 3.1: ONE nvidia-smi keeps reporting
+//   every 2 s (-lms) while sampling runs, instead of a new process per reading; it's stopped when sampling stops.
 // - Disk space uses fs.statfs (no processes); the drive list is read once.
 // Sampling only runs while someone is looking: a page has subscribed, its window is shown
 // and not minimized, and the page itself is visible (any Nova window: the hub or the side screen).
-import { execFile } from 'child_process'
+import { app } from 'electron'
+import { spawn, type ChildProcess } from 'child_process'
+import { createInterface } from 'readline'
 import { existsSync, promises as fs } from 'fs'
 import os from 'os'
 import { join } from 'path'
 import si from 'systeminformation'
 import type { SystemStats } from '@shared/types'
+import { NVIDIA_QUERY, parseNvidiaLine } from '@shared/nvidia'
 import { broadcast, liveFeed } from './windows'
+import { log } from './log'
 
 const INTERVAL_MS = 2000
 const DISK_EVERY_MS = 30_000
@@ -39,37 +44,44 @@ function cpuSample(): SystemStats['cpu'] {
   }
 }
 
-function nvidiaSample(): Promise<SystemStats['gpu'] | undefined> {
-  return new Promise((resolve) => {
-    execFile(
-      NVIDIA_SMI,
-      [
-        '--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total',
-        '--format=csv,noheader,nounits'
-      ],
-      { windowsHide: true, timeout: 1500 },
-      (err, stdout) => {
-        if (err) return resolve(undefined)
-        const [name, load, temp, used, total] = stdout
-          .split('\n')[0]
-          .split(',')
-          .map((s) => s.trim())
-        const num = (s: string): number | undefined =>
-          Number.isFinite(Number(s)) && s !== '' ? Number(s) : undefined
-        const mib = (s: string): number | undefined => {
-          const n = num(s)
-          return n === undefined ? undefined : n * 2 ** 20
-        }
-        resolve({
-          name,
-          load: num(load),
-          temp: num(temp),
-          memUsed: mib(used),
-          memTotal: mib(total)
-        })
-      }
-    )
+let smi: ChildProcess | null = null
+let smiGpu: { gpu: SystemStats['gpu']; at: number } | null = null
+/** nvidia-smi exits we didn't ask for (no driver, a crash); after 5 Nova stops trying until it restarts. */
+let smiFailures = 0
+
+function startSmi(): void {
+  if (smi || smiFailures >= 5 || !existsSync(NVIDIA_SMI)) return
+  const p = spawn(NVIDIA_SMI, ['-i', '0', NVIDIA_QUERY, '--format=csv,noheader,nounits', '-lms', String(INTERVAL_MS)], {
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'ignore']
   })
+  smi = p
+  createInterface({ input: p.stdout }).on('line', (line) => {
+    const gpu = parseNvidiaLine(line)
+    if (gpu) smiGpu = { gpu, at: Date.now() }
+  })
+  p.on('error', () => {})
+  p.on('exit', (code) => {
+    if (smi !== p) return // stopped on purpose
+    smi = null
+    smiFailures++
+    log('stats: nvidia-smi ended on its own', code, `(${smiFailures} of 5)`)
+  })
+}
+
+function stopSmi(): void {
+  const p = smi
+  smi = null
+  smiGpu = null
+  p?.kill()
+}
+
+/** The newest reading, if it's recent. Right after nvidia-smi starts, waits up to 1.5 s for its first line. */
+async function nvidiaSample(): Promise<SystemStats['gpu'] | undefined> {
+  if (!smi) startSmi() // it ended on its own: try again (at most 5 times)
+  for (let waited = 0; smi && !smiGpu && waited < 1500; waited += 50)
+    await new Promise((r) => setTimeout(r, 50))
+  return smiGpu && Date.now() - smiGpu.at < INTERVAL_MS * 3 ? smiGpu.gpu : undefined
 }
 
 /** Static info read once (these calls start PowerShell, so never on the hot path). */
@@ -111,11 +123,7 @@ async function diskSample(): Promise<SystemStats['disks']> {
 
 async function sample(): Promise<SystemStats> {
   const cpu = cpuSample()
-  const [gpuLive, disks, info] = await Promise.all([
-    existsSync(NVIDIA_SMI) ? nvidiaSample() : Promise.resolve(undefined),
-    diskSample(),
-    getStaticInfo()
-  ])
+  const [gpuLive, disks, info] = await Promise.all([nvidiaSample(), diskSample(), getStaticInfo()])
   const total = os.totalmem()
   return {
     cpu,
@@ -134,6 +142,7 @@ let started = false
 export function initStats(): void {
   if (started) return
   started = true
+  app.on('will-quit', stopSmi)
   let timer: ReturnType<typeof setInterval> | null = null
   let busy = false
   let last: SystemStats | null = null
@@ -156,11 +165,13 @@ export function initStats(): void {
     if (run && !timer) {
       prevCpu = null // the first sample after a pause would average over the whole pause
       cpuSample()
+      startSmi()
       timer = setInterval(tick, INTERVAL_MS)
       setTimeout(tick, 400) // quick first reading
     } else if (!run && timer) {
       clearInterval(timer)
       timer = null
+      stopSmi()
     }
   }
   // A page that subscribes gets the last reading at once.

@@ -6,7 +6,7 @@
 // screen (Settings, edit mode, screen time, the shortcut sheet) or its saved settings (a focus preset, Work Mode) is
 // passed to the hub with hubCommand.
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, CornerDownLeft, FileText, Search, TriangleAlert } from 'lucide-react'
+import { Check, CornerDownLeft, FileText, History, Search, TriangleAlert } from 'lucide-react'
 import type { FileEntry, LaunchItem, LibraryGame, NovaConfig, StartApp } from '@shared/types'
 import { withDefaults } from '@shared/settings'
 import { activeProfileOf, allItems } from '@shared/profiles'
@@ -22,6 +22,7 @@ import { useTimerState } from '../state/timer'
 import { useFileSearch } from '../state/fileSearch'
 import { bookTargets } from '../lib/library'
 import { useCheckins } from '../state/checkins'
+import { useRecentSearches } from '../state/recentSearches'
 import { todayNow } from '@shared/checkins'
 import { ItemIcon } from './ItemIcon'
 import { NovaLogo } from './TitleBar'
@@ -36,6 +37,8 @@ type Row =
   | { type: 'smart'; result: SmartResult }
   | { type: 'file'; file: FileEntry }
   | { type: 'web' }
+  /** 3.1: an empty bar lists your recent searches; Enter or a click puts one back in the box. */
+  | { type: 'recent'; text: string }
 
 type Status = { tone: 'ok' | 'error'; text: string } | null
 
@@ -65,6 +68,8 @@ export function QuickBar(): React.JSX.Element {
     return window.api.onConfigChanged(setConfig)
   }, [])
   const settings = withDefaults(config?.settings ?? {})
+  const recentSearches = useRecentSearches(settings.recentSearches)
+  const addRecentSearch = recentSearches.add
   // The hub's adaptive accent (2.6) when it has one, else the look in use.
   const [adaptive, setAdaptive] = useState<[string, string] | null>(null)
   useEffect(() => window.api.onAdaptiveAccent(setAdaptive), [])
@@ -120,7 +125,8 @@ export function QuickBar(): React.JSX.Element {
   const files = useFileSearch(q, !!config && settings.fileSearch)
 
   const rows = useMemo((): Row[] => {
-    if (!q || !config) return []
+    if (!config) return []
+    if (!q) return recentSearches.list.map((text) => ({ type: 'recent', text }) as Row)
     const sections = work ? workSections(config.sections) : config.sections
     const inStack = stackNames(sections)
     const pinned = filterSections(sections, q).flatMap((s) =>
@@ -168,7 +174,8 @@ export function QuickBar(): React.JSX.Element {
     settings.searchEngine,
     settings.searchShortcuts,
     checkins.habits,
-    clock.hourCycle
+    clock.hourCycle,
+    recentSearches.list
   ])
 
   const selIdx = rows.length ? Math.min(sel, rows.length - 1) : 0
@@ -193,11 +200,16 @@ export function QuickBar(): React.JSX.Element {
     const found = foundKey(item.id)
     const run = found ? window.api.launchFound(found.kind, found.key) : window.api.launch(item.id)
     run
-      .then((r) => (r.ok ? finish(null) : fail(`Couldn’t open ${item.name}. ${r.error ?? ''}`)))
+      .then((r) => {
+        if (!r.ok) return fail(`Couldn’t open ${item.name}. ${r.error ?? ''}`)
+        addRecentSearch(q)
+        finish(null)
+      })
       .catch(() => fail(`Couldn’t open ${item.name}.`))
   }
 
   const runSmart = (result: SmartResult): void => {
+    addRecentSearch(q)
     if (result.kind !== 'action') {
       navigator.clipboard
         .writeText(result.copy)
@@ -315,18 +327,36 @@ export function QuickBar(): React.JSX.Element {
   const runWeb = (): void => {
     window.api
       .webSearch(q)
-      .then((ok) => (ok ? finish(null) : fail('Couldn’t open that.')))
+      .then((ok) => {
+        if (!ok) return fail('Couldn’t open that.')
+        addRecentSearch(q)
+        finish(null)
+      })
       .catch(() => fail('Couldn’t open that.'))
+  }
+
+  /** Puts a recent search back in the box (its results show at once). */
+  const fill = (text: string): void => {
+    setQuery(text)
+    setQueryAt(Date.now())
+    setSel(0)
+    setStatus(null)
+    input.current?.focus()
   }
 
   const run = (row: Row | undefined): void => {
     if (!row) return
-    if (row.type === 'item') launch(row.item)
+    if (row.type === 'recent') fill(row.text)
+    else if (row.type === 'item') launch(row.item)
     else if (row.type === 'smart') runSmart(row.result)
     else if (row.type === 'file')
       window.api
         .openFile(row.file.id)
-        .then((ok) => (ok ? finish(null) : fail(`Couldn’t open ${row.file.name}.`)))
+        .then((ok) => {
+          if (!ok) return fail(`Couldn’t open ${row.file.name}.`)
+          addRecentSearch(q)
+          finish(null)
+        })
         .catch(() => fail(`Couldn’t open ${row.file.name}.`))
     else runWeb()
   }
@@ -398,7 +428,9 @@ export function QuickBar(): React.JSX.Element {
                         ? row.item.id
                         : row.type === 'file'
                           ? `file:${row.file.id}`
-                          : 'web'
+                          : row.type === 'recent'
+                            ? `recent:${row.text}`
+                            : 'web'
                     }
                     className="quick-row"
                     data-match={i === selIdx}
@@ -424,6 +456,16 @@ export function QuickBar(): React.JSX.Element {
                           {row.file.name}
                         </span>
                         <span className="quick-where">{row.file.where ?? 'File'}</span>
+                      </>
+                    ) : row.type === 'recent' ? (
+                      <>
+                        <span className="grid h-[30px] w-[30px] shrink-0 place-items-center rounded-lg bg-white/[0.05] text-ink-faint">
+                          <History size={15} />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink">
+                          {row.text}
+                        </span>
+                        <span className="quick-where">Recent search</span>
                       </>
                     ) : row.type === 'item' ? (
                       <>

@@ -226,6 +226,8 @@ export interface Settings {
   searchShortcuts?: SearchShortcut[]
   /** Search files on this PC (3.0): Windows' own search index, read-only, your user folder only. */
   fileSearch?: boolean
+  /** Recent searches (3.1): the last 5 searches you acted on, in Nova's own storage (on by default). */
+  recentSearches?: boolean
   /** Dailies (3.0): a Windows notification an hour before a game's daily reset while some are left. Off by default. */
   dailiesAlert?: boolean
 }
@@ -1035,6 +1037,8 @@ export interface NovaApi {
   openCapture(id: string): void
   revealCapture(id: string): void
   copyCapture(id: string): Promise<boolean>
+  /** 3.1: copies a screenshot in as a background picture; its file name, or null (a clip, too big, not a picture). */
+  captureAsBackground(id: string): Promise<string | null>
 
   achievements(): Promise<Achievements>
   achievementDetail(key: string): Promise<AchievementDetail | null>

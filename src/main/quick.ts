@@ -9,7 +9,7 @@ import { join } from 'path'
 import { is } from '@electron-toolkit/utils'
 import { withDefaults, type FullSettings } from '@shared/settings'
 import { getConfig } from './store'
-import { registerWindow, senderRole } from './windows'
+import { novaWebPreferences, registerWindow, senderRole } from './windows'
 import { QUIET } from './dev'
 import { log } from './log'
 import icon from '../../resources/icon.png?asset'
@@ -49,10 +49,7 @@ function create(): BrowserWindow {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
-    }
+    webPreferences: novaWebPreferences()
   })
   w.setAlwaysOnTop(true, 'pop-up-menu')
   registerWindow('quick', w)

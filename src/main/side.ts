@@ -12,7 +12,7 @@ import type { Settings, SideDisplay } from '@shared/types'
 import { cleanSettings, SOLID_BG, withDefaults, type FullSettings } from '@shared/settings'
 import { getConfig, saveConfig } from './store'
 import { addTrayExtras, refreshTrayMenu } from './behavior'
-import { broadcast, isNovaSender, registerWindow } from './windows'
+import { broadcast, isNovaSender, novaWebPreferences, registerWindow } from './windows'
 import { QUIET, SIDE_WINDOWED } from './dev'
 import { log } from './log'
 import icon from '../../resources/icon.png?asset'
@@ -66,10 +66,7 @@ function create(d: Display): BrowserWindow {
     maximizable: false,
     fullscreenable: false,
     skipTaskbar: true,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
-    }
+    webPreferences: novaWebPreferences()
   })
   registerWindow('side', w)
   w.on('ready-to-show', () => {
@@ -78,6 +75,13 @@ function create(d: Display): BrowserWindow {
     w.setBounds(boundsOn(now))
     w.showInactive()
   })
+  // Windows signing out or shutting down closes windows without 'before-quit' (3.1): let it go and keep the setting,
+  // so the side screen comes back at the next sign-in.
+  const ending = (): void => {
+    closing = true
+  }
+  w.on('query-session-end', ending)
+  w.on('session-end', ending)
   // ✕ / Alt+F4 means "not now": switch it off (Settings and the tray can turn it back on).
   w.on('close', (e) => {
     if (closing) return

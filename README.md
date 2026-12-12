@@ -55,7 +55,7 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 - **See what's open:** a glowing dot on tiles whose app or game is running.
 - **Type to launch anything:** start typing anywhere. Nova searches your tiles, every app and game on your PC, your
   files (through Windows' own search index), and falls back to a web search (Google, Bing, or DuckDuckGo). Press Enter
-  to open the top match.
+  to open the top match. Your last few searches wait under the empty search box (↑ brings the last one back).
 - **Search shortcuts:** `yt lofi`, `w moon`, `r keyboards` search YouTube, Wikipedia or Reddit straight away. Add your
   own in Settings → Behavior.
 - **Quick search:** press **Ctrl+Alt+K** in any app for a small search bar with the same search, without opening the
@@ -80,7 +80,7 @@ doesn't replace the Start menu, the taskbar, or your desktop.
 - **Opens when you sign in**, and **Ctrl+Alt+O** brings it forward from anywhere. Right-click it on the taskbar for a
   jump list of your most used tiles.
 - **Make it yours:** drag tiles between sections, rename anything, pick a tile size and a solid, frosted-glass, or
-  picture background. In edit mode's Layout half, move sections, widgets and shelves between columns and pages, and
+  picture background (right-click any of your screenshots → Use as Nova's background). In edit mode's Layout half, move sections, widgets and shelves between columns and pages, and
   pick S / M / L sizes.
 - **Stacks:** put several tiles behind one (drag a tile onto another in edit mode and hold); click it for a small
   panel of its tiles. Search, shortcuts, the mini dock and Work Mode still see every tile inside.

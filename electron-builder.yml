@@ -43,6 +43,15 @@ nsis:
   deleteAppDataOnUninstall: false
   artifactName: Nova-Setup-${version}.${ext}
 npmRebuild: false
+# 3.1: Electron fuses (flipped in the packaged Nova.exe). Nova never runs Electron as plain Node, never takes
+# NODE_OPTIONS / --inspect, and only loads its code from app.asar. Web panel cookies are encrypted on disk.
+# file:// keeps its extra privileges (the renderer is loaded from a file).
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableCookieEncryption: true
+  onlyLoadAppFromAsar: true
 # Auto-update source (electron-updater). Builds write latest.yml + a .blockmap next to the installer; upload all
 # three to the GitHub release. Nothing is published by the build itself.
 publish:

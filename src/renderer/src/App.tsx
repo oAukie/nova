@@ -112,6 +112,8 @@ import { HabitsWidget } from './components/Habits'
 import { DailiesWidget, type DailyGame } from './components/Dailies'
 import { EventsWidget } from './components/Events'
 import { CapturesWidget } from './components/Captures'
+import { CaptureBackgroundContext } from './state/captureBackground'
+import { useRecentSearches } from './state/recentSearches'
 import { RecapCard } from './components/SessionRecap'
 import { PeriodCards } from './components/WeekCard'
 import { resolveAskNow, type RecapPeriod } from './lib/recap'
@@ -260,6 +262,13 @@ function App(): React.JSX.Element {
 
   // Settings with defaults filled in; the look (accent, glass, tile size) is applied as CSS variables.
   const settings = useMemo(() => withDefaults(config?.settings), [config?.settings])
+  // 3.1: searches you acted on (opened a result, ran a command, searched the web) are kept for the empty box.
+  const recentSearches = useRecentSearches(settings.recentSearches)
+  const addRecentSearch = recentSearches.add
+  const queryNow = useRef('')
+  useEffect(() => {
+    queryNow.current = query
+  }, [query])
   // Version, shortcut status, and Windows' own 12/24-hour format (the clock's "Auto"), read once from main. Read
   // again when the shortcut sheet opens, so "another app has it" is current.
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
@@ -326,6 +335,60 @@ function App(): React.JSX.Element {
   const look = lookOf(config)
   const { tint, surface, backgroundImage, backgroundBlur } = look
   const lookLoaded = !!config
+
+  // 3.1: a screenshot as Nova's background (and, if asked, its colors as the accent), with Undo. Reads the newest
+  // config through a ref so the context value stays the same object (the captures widget is memo'd).
+  const latestConfig = useRef(config)
+  useEffect(() => {
+    latestConfig.current = config
+  }, [config])
+  const captureAsBackground = useCallback(
+    async (id: string, withColors: boolean): Promise<void> => {
+      const name = await window.api.captureAsBackground(id).catch(() => null)
+      const c = latestConfig.current
+      if (!name || !c) {
+        show({ message: 'Couldn’t use that screenshot (it may be too big).', tone: 'error' }, 4000)
+        return
+      }
+      const colors = withColors ? await window.api.artPalette(name).catch(() => null) : null
+      const s = withDefaults(c.settings)
+      const before: Partial<Settings> = {
+        surface: s.surface,
+        backgroundImage: s.backgroundImage,
+        accent: s.accent,
+        accentCustom: s.accentCustom
+      }
+      // A profile with its own theme (or a pre-2.6 accent) would hide the change: it uses Nova's look from now on.
+      const p = activeProfileOf(c)
+      const own = { look: p.look, accent: p.accent }
+      actions.updateSettings({
+        surface: 'image',
+        backgroundImage: name,
+        ...(colors ? { accent: 'custom', accentCustom: colors } : {})
+      })
+      if (own.look || (colors && own.accent))
+        actions.updateProfile(p.id, { look: undefined, ...(colors ? { accent: undefined } : {}) })
+      show(
+        {
+          message: colors
+            ? 'Nova’s background and colors now come from this screenshot.'
+            : withColors
+              ? 'Nova’s background is now this screenshot. Its colors were too grey to use.'
+              : 'Nova’s background is now this screenshot.',
+          tone: 'success',
+          action: {
+            label: 'Undo',
+            run: () => {
+              actions.updateSettings(before)
+              if (own.look || (colors && own.accent)) actions.updateProfile(p.id, own)
+            }
+          }
+        },
+        8000
+      )
+    },
+    [actions, show]
+  )
 
   useSpotlight()
 
@@ -703,9 +766,11 @@ function App(): React.JSX.Element {
   const openFoundFile = (file: FileEntry): void => {
     window.api
       .openFile(file.id)
-      .then((ok) =>
-        ok ? setQuery('') : show({ message: `Couldn’t open ${file.name}.`, tone: 'error' }, 3000)
-      )
+      .then((ok) => {
+        if (!ok) return show({ message: `Couldn’t open ${file.name}.`, tone: 'error' }, 3000)
+        addRecentSearch(query)
+        setQuery('')
+      })
       .catch(() => {})
   }
 
@@ -730,6 +795,7 @@ function App(): React.JSX.Element {
       .webSearch(query)
       .then((ok) => {
         if (!ok) return
+        addRecentSearch(query)
         show(
           {
             message: web.isSite
@@ -746,6 +812,7 @@ function App(): React.JSX.Element {
 
   const runSmart = (): void => {
     if (!smart) return
+    addRecentSearch(query)
     if (smart.kind !== 'action') {
       if (!smart.copy) return
       navigator.clipboard
@@ -973,6 +1040,7 @@ function App(): React.JSX.Element {
         ? await window.api.launchFound(found.kind, found.key)
         : await window.api.launch(item.id)
       if (r.ok) {
+        addRecentSearch(queryNow.current)
         if (!found) actions.recordLaunch(item.id, r.newTarget)
         if (item.kind === 'group') groupNames.current.set(item.id, item.name)
         const count = item.kind === 'group' ? ` (${item.steps?.length ?? 0})` : ''
@@ -983,7 +1051,7 @@ function App(): React.JSX.Element {
         show({ message: `Couldn’t open ${item.name}. ${r.error}`, tone: 'error' }, 5000)
       }
     },
-    [actions, show]
+    [actions, show, addRecentSearch]
   )
   // Stable, so the memoized board tiles don't re-render for it.
   const openMenu = useCallback(
@@ -1685,6 +1753,7 @@ function App(): React.JSX.Element {
   return (
     <RunningIds.Provider value={running}>
       <LibraryContext.Provider value={libraryInfo}>
+        <CaptureBackgroundContext.Provider value={captureAsBackground}>
         <GameStatsContext.Provider value={gameStats}>
           <GamebookContext.Provider value={gamebook}>
             <ClockContext.Provider value={clock}>
@@ -1793,6 +1862,9 @@ function App(): React.JSX.Element {
                             (webSelected ? web?.short : undefined))
                       }
                       inputRef={searchRef}
+                      recent={recentSearches.list}
+                      onRemoveRecent={recentSearches.remove}
+                      onClearRecent={recentSearches.clear}
                     />
 
                     {config && page && !searching && (
@@ -2398,6 +2470,7 @@ function App(): React.JSX.Element {
             </ClockContext.Provider>
           </GamebookContext.Provider>
         </GameStatsContext.Provider>
+        </CaptureBackgroundContext.Provider>
       </LibraryContext.Provider>
     </RunningIds.Provider>
   )

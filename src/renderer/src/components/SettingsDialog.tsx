@@ -38,6 +38,7 @@ import {
   TINT_RANGE,
   type FullSettings
 } from '@shared/settings'
+import { clearRecentSearches } from '../state/recentSearches'
 import { DEFAULT_SCHEDULE, scheduleLabel } from '@shared/schedule'
 import { useDockOpen } from '../state/dock'
 import { Modal } from './Modal'
@@ -1769,6 +1770,25 @@ export function SettingsDialog({
               on={settings.fileSearch}
               onChange={(fileSearch) => change({ fileSearch })}
             />
+          </Row>
+          <Row
+            label="Remember recent searches"
+            hint="Your last 5 searches show under an empty search box (here and in the Quick bar); ↑ brings the last one back. Kept only on this PC, never in backups."
+          >
+            <div className="flex items-center gap-3">
+              <button
+                className="text-[12px] text-accent hover:underline disabled:opacity-40"
+                disabled={!settings.recentSearches}
+                onClick={clearRecentSearches}
+              >
+                Clear
+              </button>
+              <Switch
+                label="Remember recent searches"
+                on={settings.recentSearches}
+                onChange={(recentSearches) => change({ recentSearches })}
+              />
+            </div>
           </Row>
           <Row
             label="Open websites in"

@@ -23,6 +23,7 @@ import type {
 import { allItems, allSections, sectionTiles } from '@shared/profiles'
 import { withDefaults } from '@shared/settings'
 import { picturesInUse } from '@shared/theme'
+import { MAX_IMAGE } from '@shared/pictures'
 import { getConfig, normalizeConfig, paths, saveConfig } from './store'
 import { loadNotes, saveNotes } from './notes'
 import { getGamebook, replaceGamebook } from './gamebook'
@@ -31,7 +32,9 @@ import { isNovaSender } from './windows'
 import { log } from './log'
 
 const SAFE_NAME = /^[\w.-]+$/
-const MAX_FILE = 5_000_000
+const MAX_FILE = MAX_IMAGE // a custom icon or cover can be up to 10 MB (3.1)
+/** 3.1: a restore source bigger than this isn't read at all (a real backup with pictures is far smaller). */
+const MAX_RESTORE = 300 * 1024 * 1024
 const MAX_BACKGROUND = 25_000_000
 
 /**
@@ -100,6 +103,11 @@ export async function exportBackup(file: string): Promise<BackupSummary> {
 let pending: NovaBackup | null = null
 
 export async function readRestoreSource(file: string): Promise<BackupSummary> {
+  const size = (await fs.stat(file)).size
+  if (size > MAX_RESTORE) {
+    log('restore: refused a file of', Math.round(size / 1048576), 'MB')
+    throw new Error('That file is too big to be a Nova backup.')
+  }
   const raw = JSON.parse(
     (await fs.readFile(file, 'utf8')).trimStart() // trimStart also removes a byte-order mark
   ) as Partial<NovaBackup> & {

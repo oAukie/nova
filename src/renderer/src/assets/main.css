@@ -4098,3 +4098,56 @@ html[data-view='panel'] body {
     animation: none;
   }
 }
+
+/* Recent searches (3.1): under the empty search box (Header) while it has focus. */
+.recent-searches-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 8px 6px;
+  font-size: 11.5px;
+  color: var(--color-ink-faint);
+}
+.recent-searches-clear {
+  color: var(--accent);
+}
+.recent-searches-clear:hover {
+  text-decoration: underline;
+}
+.recent-search-row {
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+}
+.recent-search-row:hover {
+  background: rgb(255 255 255 / 0.06);
+}
+.recent-search-pick {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  font-size: 13.5px;
+  text-align: left;
+  color: var(--color-ink);
+}
+.recent-search-remove {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-right: 4px;
+  border-radius: 6px;
+  color: var(--color-ink-faint);
+  opacity: 0;
+}
+.recent-search-row:hover .recent-search-remove,
+.recent-search-remove:focus-visible {
+  opacity: 1;
+}
+.recent-search-remove:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: var(--color-ink);
+}

@@ -20,6 +20,8 @@ const IDLE_MS = 2 * 60_000
 const ANSWER_MS = 4000
 const RETRY_MS = 10 * 60_000
 const CACHE_MS = 15_000
+/** 3.1: the helper must say it's ready within this (a stuck Windows Search connection would block every search). */
+const READY_MS = 10_000
 
 let proc: ChildProcessWithoutNullStreams | null = null
 let ready: Promise<boolean> | null = null
@@ -49,6 +51,12 @@ function start(): Promise<boolean> {
     proc = p
     out = ''
     const t0 = Date.now()
+    const readyTimer = setTimeout(() => {
+      log('file search: the helper did not answer, trying again later')
+      unavailableUntil = Date.now() + RETRY_MS
+      p.kill()
+      resolve(false)
+    }, READY_MS)
     p.stdout.setEncoding('utf8')
     p.stdout.on('data', (chunk: string) => {
       out += chunk
@@ -58,6 +66,7 @@ function start(): Promise<boolean> {
         out = out.slice(i + 1)
         if (!msg) continue
         if (msg.kind === 'ready') {
+          clearTimeout(readyTimer)
           if (msg.ok) log(`file search: ready in ${Date.now() - t0} ms`)
           else {
             log('file search: Windows Search is unavailable:', msg.error ?? '')
@@ -75,11 +84,17 @@ function start(): Promise<boolean> {
     })
     p.stderr.on('data', () => {}) // PowerShell's own noise; the helper reports errors on stdout
     p.on('error', (err) => {
+      clearTimeout(readyTimer)
+      if (proc === p) {
+        proc = null
+        ready = null
+      }
       log('file search: could not start the helper', String(err))
       unavailableUntil = Date.now() + RETRY_MS
       resolve(false)
     })
     p.on('exit', () => {
+      clearTimeout(readyTimer)
       if (proc === p) {
         proc = null
         ready = null
@@ -104,10 +119,11 @@ export async function searchFiles(raw: string): Promise<FileEntry[] | null> {
   idleTimer = setTimeout(stop, IDLE_MS)
   if (!(await start()) || !proc) return null
   const id = nextId++
+  // null = no answer (timed out, helper gone): shown as no files, but never cached (3.1).
   const hits = await new Promise<FileHit[] | null>((resolve) => {
     const timer = setTimeout(() => {
       waiting.delete(id)
-      resolve([])
+      resolve(null)
     }, ANSWER_MS)
     waiting.set(id, (h) => {
       clearTimeout(timer)

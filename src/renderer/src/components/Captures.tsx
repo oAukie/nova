@@ -1,16 +1,18 @@
 // Screenshots & clips: the newest captures from Steam, Game Bar, NVIDIA, Medal… (src/main/captures.ts finds them).
 // The widget shows the latest six; "See all" opens a gallery: Recent (by day), By game (2.5 albums) and Favorites
 // (2.5). Click opens the file in its usual app; ★ (on hover, or right-click) keeps a favorite (Rewind shows those
-// first); right-click also offers Show in folder and Copy image.
-import { memo, useEffect, useMemo, useState } from 'react'
+// first); right-click also offers Show in folder and Copy image, and (3.1, hub only) Use as Nova's background.
+import { memo, useContext, useEffect, useMemo, useState } from 'react'
 import {
   ArrowLeft,
   Copy,
   FolderSearch,
   Images,
+  Palette,
   Play,
   SquareArrowOutUpRight,
-  Star
+  Star,
+  Wallpaper
 } from 'lucide-react'
 import type { CaptureAlbum, CaptureItem, WidgetSize } from '@shared/types'
 import { iconUrl } from '../lib/visuals'
@@ -19,6 +21,7 @@ import { useClock } from '../state/clock'
 import { Card } from './Widgets'
 import { Modal } from './Modal'
 import { ContextMenu } from './ContextMenu'
+import { CaptureBackgroundContext } from '../state/captureBackground'
 
 function useCaptures(): CaptureItem[] | null {
   const [items, setItems] = useState<CaptureItem[] | null>(null)
@@ -87,6 +90,7 @@ function useCaptureMenu(onChanged?: () => void): {
 } {
   const [menu, setMenu] = useState<{ item: CaptureItem; x: number; y: number } | null>(null)
   const [copied, setCopied] = useState(false)
+  const asBackground = useContext(CaptureBackgroundContext)
   return {
     open: (item, x, y) => {
       setCopied(false)
@@ -123,6 +127,18 @@ function useCaptureMenu(onChanged?: () => void): {
                 .then(setCopied)
                 .catch(() => {})
             }
+          },
+          {
+            label: 'Use as Nova’s background',
+            icon: Wallpaper,
+            hidden: menu.item.kind !== 'image' || !asBackground,
+            onSelect: () => asBackground?.(menu.item.id, false)
+          },
+          {
+            label: 'Use as background with its colors',
+            icon: Palette,
+            hidden: menu.item.kind !== 'image' || !asBackground,
+            onSelect: () => asBackground?.(menu.item.id, true)
           }
         ]}
       />

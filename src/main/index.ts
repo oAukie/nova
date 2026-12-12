@@ -1,4 +1,4 @@
-import { app, shell, BrowserWindow, nativeTheme } from 'electron'
+import { app, BrowserWindow, nativeTheme } from 'electron'
 import { join } from 'path'
 import { copyFileSync, cpSync, existsSync, mkdirSync } from 'fs'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
@@ -22,7 +22,7 @@ import { initHabits } from './habits'
 import { initLibrary } from './library'
 import { checkSchedule, initSchedule } from './schedule'
 import { initEvents, planEvents } from './events'
-import { registerWindow } from './windows'
+import { novaWebPreferences, registerWindow } from './windows'
 import { initTimer, refreshTimer } from './timer'
 import { ALWAYS_VISIBLE, QUIET } from './dev'
 import { log } from './log'
@@ -36,6 +36,7 @@ import { applyFileSearchSetting, initFileSearch } from './fileSearch'
 import { initGamebook, refreshDailiesAlert } from './gamebook'
 import { initCheckins } from './checkins'
 import { initWebPanels } from './webpanels'
+import { initNavigationGuard } from './guard'
 import { backupSoon, initAutoBackup } from './backup'
 import { handleArgs, refreshJumpList } from './jumplist'
 
@@ -133,14 +134,8 @@ function createWindow(): BrowserWindow {
       symbolColor: '#e8ebf5',
       height: TITLE_BAR_HEIGHT
     },
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
-      contextIsolation: true,
-      nodeIntegration: false,
-      // 3.0 web panels: <webview> in the hub only; main/webpanels.ts locks every one down.
-      webviewTag: true
-    }
+    // 3.0 web panels: <webview> in the hub only; main/webpanels.ts locks every one down.
+    webPreferences: novaWebPreferences({ webviewTag: true })
   })
 
   mainWindow.on('ready-to-show', () => {
@@ -157,11 +152,7 @@ function createWindow(): BrowserWindow {
   registerWindow('main', mainWindow)
   initStats()
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
-    return { action: 'deny' }
-  })
-
+  // 3.1: window.open and navigation for every Nova window are handled by guard.ts.
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
@@ -173,6 +164,7 @@ function createWindow(): BrowserWindow {
 if (isPrimary) {
   app.whenReady().then(async () => {
     electronApp.setAppUserModelId('com.nova.launcher')
+    initNavigationGuard()
 
     // F12 toggles DevTools in dev; Ctrl+R reload is blocked in production.
     app.on('browser-window-created', (_, window) => {
@@ -211,6 +203,7 @@ if (isPrimary) {
     handleArgs(process.argv)
 
     // Every config change (the UI, a profile switch, a restore) re-applies what depends on it.
+    let pruneTimer: ReturnType<typeof setTimeout> | undefined
     onConfigSaved((prev, next) => {
       const reserved = reservedHotkeys(next.settings)
       applyTileHotkeys(reserved) // first let go of a tile shortcut Nova itself now wants…
@@ -233,7 +226,11 @@ if (isPrimary) {
       planEvents() // an event was added, moved or removed
       const before = prev ? picturesInUse(prev.settings) : []
       const after = picturesInUse(next.settings)
-      if (prev && after.join('|') !== before.join('|')) pruneBackgrounds(after) // drop pictures no look uses
+      // Drop pictures no look uses, a minute later (3.1): Undo after "Use as background" can still go back.
+      if (prev && after.join('|') !== before.join('|')) {
+        clearTimeout(pruneTimer)
+        pruneTimer = setTimeout(() => pruneBackgrounds(picturesInUse(getConfig().settings)), 60_000)
+      }
       const sources = (c: typeof next | null): string =>
         JSON.stringify([c?.settings?.captureOff ?? [], c?.settings?.captureFolders ?? [], c?.settings?.showCaptures])
       if (prev && sources(prev) !== sources(next)) refreshCaptures() // capture folders switched on/off or added
